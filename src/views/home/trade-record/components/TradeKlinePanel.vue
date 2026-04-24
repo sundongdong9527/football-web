@@ -1,0 +1,559 @@
+<template>
+  <section class="kline-panel">
+    <header class="kline-panel__head">
+      <div>
+        <h2 class="kline-panel__title">行情走势</h2>
+        <p v-if="focusHint" class="kline-panel__hint">{{ focusHint }}</p>
+      </div>
+      <div class="kline-panel__legend">
+        <span class="dot kline">K线</span>
+        <span class="dot path">峰谷折线</span>
+        <span class="dot open">开仓</span>
+        <span class="dot close">平仓</span>
+      </div>
+    </header>
+    <div ref="chartRef" class="kline-panel__chart" />
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import dayjs from 'dayjs';
+import echarts from '@/common/echarts';
+import type { ECharts } from 'echarts/core';
+import type { TradeOrder } from '../mockData';
+
+/** OKX 默认 K 线语义：绿涨 / 红跌（与 Web/App 常见默认一致） */
+const OKX_RISE = '#0ECB81';
+const OKX_FALL = '#F5465C';
+const OPEN_CLOSE_LINK = '#fcaf17';
+const PEAK_VALLEY_COLOR = '#009ad6';
+
+interface DetailKlineItem {
+  dtime: string;
+  open: number | string;
+  high: number | string;
+  low: number | string;
+  close: number | string;
+}
+
+interface DetailPeakItem {
+  name?: string;
+  dtime?: string;
+  value?: number | string;
+  peakIndex?: number;
+  peakTime?: string;
+  peakValue?: number | string;
+  valleyIndex?: number;
+  valleyTime?: string;
+  valleyValue?: number | string;
+}
+
+interface TradeDetail {
+  openTime?: string | null;
+  closeTime?: string | null;
+  openPrice?: number | string | null;
+  closePrice?: number | string | null;
+  klineData?: DetailKlineItem[];
+  allPeaks?: DetailPeakItem[];
+  allValleys?: DetailPeakItem[];
+  peakValleys?: DetailPeakItem[];
+  peaksAndValleys?: DetailPeakItem[];
+  allPeakValleys?: DetailPeakItem[];
+  lastThreePeaks?: DetailPeakItem[];
+}
+
+const props = defineProps<{
+  orders: TradeOrder[];
+  /** 当前选中的订单 id，用于联动缩放与十字光标 */
+  selectedOrderId: string | null;
+  /** 当前选中订单的详情数据 */
+  detail: TradeDetail | null;
+}>();
+
+const chartRef = ref<HTMLElement | null>(null);
+const chart = shallowRef<ECharts | null>(null);
+let ro: ResizeObserver | null = null;
+
+const focusHint = computed(() => {
+  if (!props.selectedOrderId) return '';
+  const o = props.orders.find((x) => x.id === props.selectedOrderId);
+  if (!o) return '';
+  const openText = props.detail?.openTime ? `开仓：${props.detail.openTime}` : `下单：${o.timeLabel}`;
+  const closeText = props.detail?.closeTime ? ` ｜ 平仓：${props.detail.closeTime}` : ' ｜ 未平仓';
+  return `${openText}${closeText}`;
+});
+
+function normalizeNumber(value: number | string | null | undefined): number | null {
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
+function formatPrice(value: number): string {
+  return Number.isInteger(value) ? `${value}` : value.toFixed(6).replace(/\.?0+$/, '');
+}
+
+function toAxisTime(value?: string | null): string {
+  if (!value) return '';
+  const d = dayjs(value);
+  return d.isValid() ? d.format('YYYY-MM-DD HH:mm:ss') : value;
+}
+
+function snapToNearestAxisTime(targetTime: string, axisTimes: string[]): string {
+  if (!targetTime || !axisTimes.length) return '';
+  const target = dayjs(targetTime);
+  if (!target.isValid()) return '';
+
+  let nearest = axisTimes[0];
+  let minDiff = Math.abs(dayjs(axisTimes[0]).valueOf() - target.valueOf());
+  for (let i = 1; i < axisTimes.length; i++) {
+    const curr = axisTimes[i];
+    const diff = Math.abs(dayjs(curr).valueOf() - target.valueOf());
+    if (diff < minDiff) {
+      minDiff = diff;
+      nearest = curr;
+    }
+  }
+  return nearest;
+}
+
+function resolvePeakValleySource(detail: TradeDetail | null): DetailPeakItem[] {
+  if (!detail) return [];
+  const candidates = [
+    detail.allPeakValleys,
+    detail.peaksAndValleys,
+    detail.peakValleys,
+    detail.lastThreePeaks,
+  ];
+  for (const arr of candidates) {
+    if (Array.isArray(arr) && arr.length) return arr;
+  }
+  return [];
+}
+
+interface PeakLinePoint {
+  time: string;
+  value: number;
+  name?: string;
+}
+
+function buildPeakValleyLineData(detail: TradeDetail | null, dates: string[]): PeakLinePoint[] {
+  const source = resolvePeakValleySource(detail);
+  const points: PeakLinePoint[] = [];
+
+  for (const row of source) {
+    const peakTime = snapToNearestAxisTime(toAxisTime(row.peakTime ?? ''), dates);
+    const peakValue = normalizeNumber(row.peakValue);
+    if (peakTime && peakValue !== null) {
+      points.push({ time: peakTime, value: peakValue, name: row.name });
+    }
+
+    const valleyTime = snapToNearestAxisTime(toAxisTime(row.valleyTime ?? ''), dates);
+    const valleyValue = normalizeNumber(row.valleyValue);
+    if (valleyTime && valleyValue !== null) {
+      points.push({ time: valleyTime, value: valleyValue, name: row.name });
+    }
+  }
+
+  // 新格式：allPeaks = [{ name, value, dtime }, ...]
+  for (const row of detail?.allPeaks ?? []) {
+    const t = snapToNearestAxisTime(toAxisTime(row.dtime ?? ''), dates);
+    const v = normalizeNumber(row.value);
+    if (t && v !== null) points.push({ time: t, value: v, name: row.name });
+  }
+  // 兼容旧格式 allPeaks = [{ peakTime, peakValue }, ...]
+  for (const row of detail?.allPeaks ?? []) {
+    const t = snapToNearestAxisTime(toAxisTime(row.peakTime ?? ''), dates);
+    const v = normalizeNumber(row.peakValue);
+    if (t && v !== null) points.push({ time: t, value: v, name: row.name });
+  }
+
+  for (const row of detail?.allValleys ?? []) {
+    const t = snapToNearestAxisTime(toAxisTime(row.valleyTime ?? ''), dates);
+    const v = normalizeNumber(row.valleyValue);
+    if (t && v !== null) points.push({ time: t, value: v, name: row.name });
+  }
+
+  points.sort((a, b) => dayjs(a.time).valueOf() - dayjs(b.time).valueOf());
+
+  const seen = new Set<string>();
+  const lineData: PeakLinePoint[] = [];
+  for (const p of points) {
+    const key = `${p.time}_${p.value}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    lineData.push(p);
+  }
+  return lineData;
+}
+
+function buildOption(detail: TradeDetail | null) {
+  const source = Array.isArray(detail?.klineData) ? detail!.klineData : [];
+  const bars = source.map((row) => ({
+    date: toAxisTime(row.dtime),
+    open: normalizeNumber(row.open) ?? 0,
+    high: normalizeNumber(row.high) ?? 0,
+    low: normalizeNumber(row.low) ?? 0,
+    close: normalizeNumber(row.close) ?? 0,
+  }));
+
+  const dates = bars.map((b) => b.date);
+  const ohlc = bars.map((b) => [b.open, b.close, b.low, b.high]);
+
+  const peakLine = buildPeakValleyLineData(detail, dates);
+  const peakLineSeriesData = peakLine.map((item) => ({
+    value: [item.time, item.value],
+    label: {
+      show: Boolean(item.name),
+      position: 'top',
+      color: PEAK_VALLEY_COLOR,
+      fontSize: 10,
+      formatter: item.name ?? '',
+    },
+  }));
+
+  const openTime = snapToNearestAxisTime(toAxisTime(detail?.openTime ?? ''), dates);
+  const closeTime = snapToNearestAxisTime(toAxisTime(detail?.closeTime ?? ''), dates);
+  const openPrice = normalizeNumber(detail?.openPrice);
+  const closePrice = normalizeNumber(detail?.closePrice);
+
+  const openMark =
+    openTime && openPrice !== null
+      ? [
+          {
+            value: [openTime, openPrice],
+            label: {
+              show: true,
+              position: 'top',
+              color: '#121214',
+              fontSize: 40,
+              fontWeight: 800,
+              formatter: `开 ${formatPrice(openPrice)}`,
+            },
+          },
+        ]
+      : [];
+  const closeMark =
+    closeTime && closePrice !== null
+      ? [
+          {
+            value: [closeTime, closePrice],
+            label: {
+              show: true,
+              position: 'bottom',
+              color: '#121214',
+              fontSize: 40,
+              fontWeight: 800,
+              formatter: `平 ${formatPrice(closePrice)}`,
+            },
+          },
+        ]
+      : [];
+  const openCloseLinkData =
+    openTime && closeTime && openPrice !== null && closePrice !== null
+      ? [
+          [openTime, openPrice],
+          [closeTime, closePrice],
+        ]
+      : [];
+  const timeMarkLine: Array<{ xAxis: string; lineStyle?: Record<string, unknown>; label?: Record<string, unknown> }> = [];
+  if (openTime) {
+    timeMarkLine.push({
+      xAxis: openTime,
+      lineStyle: { color: OKX_RISE, width: 1.2, type: 'dashed' },
+      label: { show: true, formatter: `开仓 ${toAxisTime(detail?.openTime ?? '')}`, color: OKX_RISE },
+    });
+  }
+  if (closeTime) {
+    timeMarkLine.push({
+      xAxis: closeTime,
+      lineStyle: { color: OKX_FALL, width: 1.2, type: 'dashed' },
+      label: { show: true, formatter: `平仓 ${toAxisTime(detail?.closeTime ?? '')}`, color: OKX_FALL },
+    });
+  }
+
+  return {
+    backgroundColor: 'transparent',
+    animationDurationUpdate: 280,
+    textStyle: { fontFamily: 'inherit' },
+    axisPointer: {
+      link: [{ xAxisIndex: 'all' }],
+      type: 'cross',
+      lineStyle: { color: '#c9cdd4', width: 1, type: 'dashed' },
+      crossStyle: { color: '#c9cdd4' },
+    },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'cross' },
+      backgroundColor: 'rgba(255, 255, 255, 0.96)',
+      borderColor: '#ebedf0',
+      textStyle: { color: '#121214', fontSize: 12 },
+      extraCssText: 'box-shadow:0 4px 16px rgba(18,18,20,0.08);',
+      formatter(params: unknown) {
+        const list = Array.isArray(params) ? params : [params];
+        const first = list[0] as { axisValue?: string };
+        const axis = first?.axisValue ?? '';
+        const rows = [`<div style="font-weight:600;margin-bottom:6px">${axis}</div>`];
+        const k = list.find((p) => (p as { seriesName?: string }).seriesName === 'K线') as
+          | { data?: number[] }
+          | undefined;
+        if (k?.data && Array.isArray(k.data)) {
+          const [op, cl, lo, hi] = k.data as number[];
+          rows.push(`开 ${op}　收 ${cl}<br/>低 ${lo}　高 ${hi}`);
+        }
+        return rows.join('<br/>');
+      },
+    },
+    legend: { show: false },
+    grid: { left: 56, right: 28, top: 16, bottom: 72 },
+    dataZoom: [
+      {
+        type: 'inside',
+        xAxisIndex: 0,
+        filterMode: 'filter',
+        zoomOnMouseWheel: true,
+        moveOnMouseMove: true,
+        moveOnMouseWheel: false,
+      },
+      {
+        type: 'slider',
+        xAxisIndex: 0,
+        bottom: 12,
+        height: 22,
+        borderColor: '#ebedf0',
+        backgroundColor: '#f2f3f5',
+        fillerColor: 'rgba(14, 203, 129, 0.22)',
+        handleStyle: { color: '#fff', borderColor: '#c9cdd4' },
+        textStyle: { color: '#707a8a' },
+      },
+    ],
+    xAxis: {
+      type: 'category',
+      data: dates,
+      boundaryGap: true,
+      axisLine: { lineStyle: { color: '#ebedf0' } },
+      axisLabel: { color: '#707a8a', fontSize: 11 },
+      splitLine: { show: false },
+    },
+    yAxis: {
+      scale: true,
+      axisLine: { show: false },
+      splitLine: { lineStyle: { color: '#ebedf0', type: 'dashed' } },
+      axisLabel: { color: '#707a8a', fontSize: 11 },
+    },
+    series: [
+      {
+        name: 'K线',
+        type: 'candlestick',
+        data: ohlc,
+        markLine: {
+          symbol: ['none', 'none'],
+          precision: 6,
+          data: timeMarkLine,
+        },
+        itemStyle: {
+          color: OKX_RISE,
+          color0: OKX_FALL,
+          borderColor: OKX_RISE,
+          borderColor0: OKX_FALL,
+        },
+      },
+      {
+        name: '峰谷折线',
+        type: 'line',
+        data: peakLineSeriesData,
+        connectNulls: false,
+        showSymbol: true,
+        symbol: 'circle',
+        symbolSize: 7,
+        lineStyle: { width: 2, color: PEAK_VALLEY_COLOR, type: 'solid' },
+        itemStyle: { color: PEAK_VALLEY_COLOR },
+        z: 5,
+      },
+      {
+        name: '开平仓连线',
+        type: 'line',
+        data: openCloseLinkData,
+        connectNulls: false,
+        showSymbol: false,
+        lineStyle: { width: 3, color: OPEN_CLOSE_LINK, type: 'solid' },
+        z: 9,
+      },
+      {
+        name: '开仓',
+        type: 'scatter',
+        data: openMark,
+        symbol: 'triangle',
+        symbolSize: 26,
+        label: {
+          show: true,
+          position: 'top',
+          color: '#121214',
+          fontSize: 40,
+          fontWeight: 800,
+        },
+        itemStyle: { color: OKX_RISE, borderColor: '#0a5c40', borderWidth: 1 },
+        z: 10,
+      },
+      {
+        name: '平仓',
+        type: 'scatter',
+        data: closeMark,
+        symbol: 'triangle',
+        symbolRotate: 180,
+        symbolSize: 26,
+        label: {
+          show: true,
+          position: 'bottom',
+          color: '#121214',
+          fontSize: 40,
+          fontWeight: 800,
+        },
+        itemStyle: { color: OKX_FALL, borderColor: '#8f1f2b', borderWidth: 1 },
+        z: 10,
+      },
+    ],
+  };
+}
+
+function focusBarByTime(targetTime?: string | null) {
+  if (!targetTime) return;
+  const c = chart.value;
+  const source = Array.isArray(props.detail?.klineData) ? props.detail!.klineData : [];
+  const dates = source.map((row) => toAxisTime(row.dtime));
+  if (!c || !dates.length) return;
+
+  const target = toAxisTime(targetTime);
+  const barIndex = dates.findIndex((d) => d === target);
+  if (barIndex < 0) return;
+  const span = Math.max(14, Math.floor(dates.length * 0.22));
+  const startIdx = Math.max(0, barIndex - Math.floor(span / 2));
+  const endIdx = Math.min(dates.length - 1, startIdx + span - 1);
+  const startValue = dates[startIdx];
+  const endValue = dates[endIdx];
+
+  c.dispatchAction({ type: 'dataZoom', startValue, endValue });
+  c.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: barIndex });
+}
+
+function render() {
+  const c = chart.value;
+  if (!c) return;
+  c.setOption(buildOption(props.detail), { notMerge: true });
+}
+
+onMounted(() => {
+  if (!chartRef.value) return;
+  chart.value = echarts.init(chartRef.value, undefined, { renderer: 'canvas' });
+  render();
+  ro = new ResizeObserver(() => {
+    chart.value?.resize();
+  });
+  ro.observe(chartRef.value);
+  void nextTick(() => {
+    focusBarByTime(props.detail?.openTime);
+  });
+});
+
+onBeforeUnmount(() => {
+  ro?.disconnect();
+  ro = null;
+  chart.value?.dispose();
+  chart.value = null;
+});
+
+watch(
+  () => props.detail,
+  () => {
+    render();
+    focusBarByTime(props.detail?.openTime);
+  },
+  { deep: true },
+);
+
+watch(
+  () => props.selectedOrderId,
+  () => {
+    if (!chart.value) return;
+    focusBarByTime(props.detail?.openTime);
+  },
+);
+</script>
+
+<style scoped lang="less">
+.kline-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  background: #fff;
+}
+
+.kline-panel__head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 16px 20px 8px;
+  gap: 16px;
+}
+
+.kline-panel__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--tr-text);
+}
+
+.kline-panel__hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--tr-muted);
+}
+
+.kline-panel__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  font-size: 12px;
+  color: var(--tr-muted);
+}
+
+.kline-panel__legend .dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+
+  &::before {
+    content: '';
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+  }
+
+  &.kline::before {
+    background: #9aa1ae;
+  }
+
+  &.open::before {
+    background: var(--okx-rise);
+    clip-path: polygon(50% 0%, 0% 100%, 100% 100%);
+  }
+
+  &.close::before {
+    background: var(--okx-fall);
+    clip-path: polygon(0% 0%, 100% 0%, 50% 100%);
+  }
+
+  &.path::before {
+    background: var(--okx-path);
+    height: 3px;
+    border-radius: 1px;
+  }
+}
+
+.kline-panel__chart {
+  flex: 1;
+  min-height: 360px;
+}
+</style>
