@@ -28,6 +28,7 @@
 
 <script lang="ts" setup>
   import { ElMessage, FormInstance, FormRules } from 'element-plus';
+  import { useRouter } from 'vue-router';
   import { useUserStore } from '@/store';
 
   const router = useRouter();

@@ -1,11 +1,13 @@
 <template>
   <div class="user-list-container">
     <el-card shadow="always" class="page-card">
-      <div slot="header" class="card-header">
-        <h2>用户管理</h2>
-        <p>展示、查询和管理系统用户信息</p>
-      </div>
-      
+      <template #header>
+        <div class="card-header">
+          <h2>用户管理</h2>
+          <p>展示、查询和管理系统用户信息</p>
+        </div>
+      </template>
+
       <!-- 查询表单 -->
       <el-form :inline="true" :model="searchForm" class="search-form" label-width="80px">
         <el-form-item label="用户名">

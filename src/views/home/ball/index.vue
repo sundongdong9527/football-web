@@ -136,7 +136,6 @@ const latestMatches = ref([
 const showHistoryModal = ref(false);
 const currentTeams = ref({ home: '', away: '' });
 const teamHistory = ref([]);
-const teamHistory1 = ref([]);
 const teamHistory2 = ref([]);
 const teamHistory3 = ref([]);
 const cardIndex=ref(0);

@@ -4,8 +4,7 @@
  */
 
 import AutoImport from 'unplugin-auto-import/vite';
-import { ElementPlusResolver, AntDesignVueResolver, TDesignResolver } from 'unplugin-vue-components/resolvers';
-import { VueRouterAutoImports } from 'unplugin-vue-router';
+import { ElementPlusResolver } from 'unplugin-vue-components/resolvers';
 
 export const AutoImportDeps = () => {
   return AutoImport({
@@ -19,15 +18,7 @@ export const AutoImportDeps = () => {
       {
         'naive-ui': ['useDialog', 'useMessage', 'useNotification', 'useLoadingBar'],
       },
-      VueRouterAutoImports,
     ],
-    resolvers: [
-      ElementPlusResolver(),
-      AntDesignVueResolver(),
-      TDesignResolver({
-        library: 'vue-next',
-      }),
-      // ArcoResolver(),
-    ],
+    resolvers: [ElementPlusResolver()],
   });
 };

@@ -5,7 +5,8 @@ import { getToken } from '@/utils/auth';
 
 const service: AxiosInstance = axios.create({
   baseURL: import.meta.env.VITE_APP_API_BASEURL || '/api',
-  timeout: 10000,
+  /** 全局请求超时（毫秒），60s */
+  timeout: 60_000,
 });
 
 // axios实例拦截请求

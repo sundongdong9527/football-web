@@ -5,7 +5,8 @@
     element-loading-text="数据加载中..."
     element-loading-background="rgba(255,255,255,0.72)"
   >
-    <OrderListPanel v-model="selectedId" :orders="orders" @select="handleOrderSelect" />
+    <!-- 详情只由下方 watch(selectedId) 拉取，避免与 @select 重复请求 -->
+    <OrderListPanel v-model="selectedId" :orders="orders" />
     <TradeKlinePanel :orders="orders" :selected-order-id="selectedId" :detail="selectedDetail" />
   </div>
 </template>
@@ -152,11 +153,6 @@ async function fetchOrderDetail(orderId: string) {
   } finally {
     detailLoading.value = false;
   }
-}
-
-function handleOrderSelect(orderId: string) {
-  // 每次点击左侧项都触发详情请求（即使点击的是当前已选项）
-  void fetchOrderDetail(orderId);
 }
 
 onMounted(() => {

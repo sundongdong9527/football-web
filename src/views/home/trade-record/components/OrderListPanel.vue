@@ -55,7 +55,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:modelValue': [id: string | null];
-  select: [id: string];
 }>();
 
 const statusFilter = ref<'ALL' | 'OPEN' | 'CLOSED'>('CLOSED');
@@ -75,7 +74,6 @@ watch(
     const exists = list.some((item) => item.id === currentId);
     if (!exists) {
       emit('update:modelValue', list[0].id);
-      emit('select', list[0].id);
     }
   },
   { immediate: true },
@@ -83,7 +81,6 @@ watch(
 
 function handleSelect(id: string) {
   emit('update:modelValue', id);
-  emit('select', id);
 }
 </script>
 

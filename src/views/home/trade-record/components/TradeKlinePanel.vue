@@ -291,16 +291,52 @@ function buildOption(detail: TradeDetail | null) {
       extraCssText: 'box-shadow:0 4px 16px rgba(18,18,20,0.08);',
       formatter(params: unknown) {
         const list = Array.isArray(params) ? params : [params];
-        const first = list[0] as { axisValue?: string };
-        const axis = first?.axisValue ?? '';
-        const rows = [`<div style="font-weight:600;margin-bottom:6px">${axis}</div>`];
-        const k = list.find((p) => (p as { seriesName?: string }).seriesName === 'K线') as
-          | { data?: number[] }
+        // axis 上多系列时 params[0] 可能不是 K 线，必须从「K线」项取 dataIndex，否则会错算涨跌幅
+        const kParam = list.find((p) => (p as { seriesName?: string }).seriesName === 'K线') as
+          | { axisValue?: string; dataIndex?: number }
           | undefined;
-        if (k?.data && Array.isArray(k.data)) {
-          const [op, cl, lo, hi] = k.data as number[];
-          rows.push(`开 ${op}　收 ${cl}<br/>低 ${lo}　高 ${hi}`);
+        const axis =
+          kParam?.axisValue ??
+          (list[0] as { axisValue?: string })?.axisValue ??
+          '';
+        const dataIndex = typeof kParam?.dataIndex === 'number' ? kParam.dataIndex : -1;
+        const rows = [`<div style="font-weight:600;margin-bottom:6px">${axis}</div>`];
+
+        if (dataIndex < 0 || dataIndex >= bars.length) {
+          return rows.join('<br/>');
         }
+
+        const { open: op, close: cl, low: lo, high: hi } = bars[dataIndex];
+        rows.push(`开 ${formatPrice(op)} 收 ${formatPrice(cl)}<br/>低 ${formatPrice(lo)} 高 ${formatPrice(hi)}`);
+
+        // OKX / TradingView 单根 K 线常用：涨跌额、涨跌幅相对「前一根 K 线收盘价」；首根无前收则相对「本根开盘价」
+        let base: number | null = null;
+        let baseLabel = '';
+        if (dataIndex > 0) {
+          base = bars[dataIndex - 1].close;
+          baseLabel = '前收';
+        } else if (op !== 0 && Number.isFinite(op)) {
+          base = op;
+          baseLabel = '开盘';
+        }
+
+        if (base !== null && base !== 0 && Number.isFinite(cl)) {
+          const chg = cl - base;
+          const pct = (chg / base) * 100;
+          const sign = chg >= 0 ? '+' : '';
+          const color = chg >= 0 ? OKX_RISE : OKX_FALL;
+          const chgStr = Number.isInteger(chg) ? `${sign}${chg}` : `${sign}${chg.toFixed(6).replace(/\.?0+$/, '')}`;
+          rows.push(
+            `<span style="color:${color};font-weight:600">涨跌 ${chgStr} (${sign}${pct.toFixed(2)}%)</span><span style="color:#707a8a;font-size:11px"> 相对${baseLabel}</span>`,
+          );
+        }
+
+        // 振幅：(高-低)/基准价，与常见行情展示一致
+        if (base !== null && base !== 0 && Number.isFinite(hi) && Number.isFinite(lo)) {
+          const ampPct = ((hi - lo) / base) * 100;
+          rows.push(`<span style="color:#707a8a;font-size:11px">振幅 ${ampPct.toFixed(2)}%</span>`);
+        }
+
         return rows.join('<br/>');
       },
     },
