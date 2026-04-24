@@ -3,7 +3,7 @@ import root from './root'; // 导入手动路由
 import NProgress from 'nprogress';
 import 'nprogress/nprogress.css';
 
-const baseURL = import.meta.env.DEV ? '/' : import.meta.env.VITE_BASE_URL;
+const baseURL = '/';
 
 const router = createRouter({
   history: createWebHashHistory(baseURL),

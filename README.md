@@ -1,5 +1,5 @@
 <div align="center">
-    <img src="https://cdn.jsdelivr.net/gh/fonghehe/picture/fast-vue/fast-vue3.jpeg" width="450" />
+    <img src="https://cdn.jsdelivr.net/gh/fonghehe/picture/fast-vue/football-web.jpeg" width="450" />
 </div>
 
 <p align="center">
@@ -16,7 +16,7 @@
     <img src="" alt="">
 </p>
 
-一个开箱即用，快速搭建大型应用的 Vue3 + Vite4.0 + TypeScript+...模板框架。集成了各类插件，并进行了模块化和按需加载的优化，可以放心使用。 [文档](https://tobe-fe-dalao.github.io/fast-vue3-site/)
+一个开箱即用，快速搭建大型应用的 Vue3 + Vite4.0 + TypeScript+...模板框架。集成了各类插件，并进行了模块化和按需加载的优化，可以放心使用。 [文档](https://tobe-fe-dalao.github.io/football-web-site/)
 
 简体中文 | [English](./README-en.md) | [日本語](./README.ja-JP.md)。
 
@@ -40,10 +40,10 @@ pnpm dev
 
 并感谢我们所有的支持者! 🙏
 
-<a href="https://github.com/study-vue3/fast-vue3/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=study-vue3/fast-vue3" />
+<a href="https://github.com/MaleWeb/football-web/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=MaleWeb/football-web" />
 </a>
 
 # Star History
 
-[![Star History Chart](https://api.star-history.com/svg?repos=tobe-fe-dalao/fast-vue3&type=Timeline)](https://star-history.com/#tobe-fe-dalao/fast-vue3&Timeline)
+[![Star History Chart](https://api.star-history.com/svg?repos=MaleWeb/football-web&type=Timeline)](https://star-history.com/#MaleWeb/football-web&Timeline)

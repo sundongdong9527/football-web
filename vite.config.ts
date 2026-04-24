@@ -1,5 +1,5 @@
 import { UserConfig, ConfigEnv, loadEnv } from 'vite';
-import { createVitePlugins } from './build/vite/plugins';
+import { createVitePlugins } from './build/vite/plugins/index';
 import { fileURLToPath, URL } from 'node:url';
 import proxy from './build/vite/proxy';
 import { wrapperEnv } from './build/utils';
@@ -12,8 +12,8 @@ export default ({ command, mode }: ConfigEnv): UserConfig => {
   const viteEnv = wrapperEnv(env);
 
   return {
-    // 开发环境固定根路径，避免本地访问 localhost 时资源 404 导致白屏
-    base: isBuild ? process.env.VITE_BASE_URL : '/',
+    // 统一使用根路径，确保打包后可直接从 / 访问
+    base: '/',
     resolve: {
       alias: {
         '@': fileURLToPath(new URL('./src', import.meta.url)),

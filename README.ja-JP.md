@@ -1,5 +1,5 @@
 <div align="center">
-    <img src="https://cdn.jsdelivr.net/gh/fonghehe/picture/fast-vue/fast-vue3.jpeg" width="450" />
+    <img src="https://cdn.jsdelivr.net/gh/fonghehe/picture/fast-vue/football-web.jpeg" width="450" />
 </div>
 
 <p align="center">
@@ -16,7 +16,7 @@
     <img src="" alt="">
 </p>
 
-大規模なアプリケーションを素早く構築するための、Vue3+Vite4.0+TypeScript などのテンプレートフレームワークがあります。さまざまなプラグインが統合され、モジュール化とオンデマンドリードに最適化されているため、安心して使用できます。 [ドキュメント](https://tobe-fe-dalao.github.io/fast-vue3-site/)
+大規模なアプリケーションを素早く構築するための、Vue3+Vite4.0+TypeScript などのテンプレートフレームワークがあります。さまざまなプラグインが統合され、モジュール化とオンデマンドリードに最適化されているため、安心して使用できます。 [ドキュメント](https://tobe-fe-dalao.github.io/football-web-site/)
 
 [English](./README-en.md) | [简体中文](./README.md) | 日本語
 
@@ -26,8 +26,8 @@
 
 そして、すべてのサポーターに感謝します！
 
-<a href="https://github.com/study-vue3/fast-vue3/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=study-vue3/fast-vue3" />
+<a href="https://github.com/MaleWeb/football-web/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=MaleWeb/football-web" />
 </a>
 
 <p>

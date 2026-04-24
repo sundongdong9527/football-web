@@ -1,5 +1,5 @@
 <div align="center">
-    <img src="https://cdn.jsdelivr.net/gh/fonghehe/picture/fast-vue/fast-vue3.jpeg" width="450" />
+    <img src="https://cdn.jsdelivr.net/gh/fonghehe/picture/fast-vue/football-web.jpeg" width="450" />
 </div>
 
 <p align="center">  
@@ -15,7 +15,7 @@
     <img src="https://img.shields.io/badge/-Tailwind%20CSS-06B6D4?logo=Tailwind%20CSS&logoColor=white" alt="Taiwind">
 </p>
 
-An out-of-the-box Vue3+Vite4.0+TypeScript, etc. template framework for quickly building large-scale applications. Various plugins are integrated and optimized for modularization and lead-on-demand, so you can use it with confidence. [Document](https://tobe-fe-dalao.github.io/fast-vue3-site/)
+An out-of-the-box Vue3+Vite4.0+TypeScript, etc. template framework for quickly building large-scale applications. Various plugins are integrated and optimized for modularization and lead-on-demand, so you can use it with confidence. [Document](https://tobe-fe-dalao.github.io/football-web-site/)
 
 English | [简体中文](./README.md) | [日本語](./README.ja-JP.md)
 
@@ -25,13 +25,13 @@ This project exists thanks to all the people who contribute.
 
 And thank you to all our backers! 🙏
 
-<a href="https://github.com/study-vue3/fast-vue3/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=study-vue3/fast-vue3" />
+<a href="https://github.com/MaleWeb/football-web/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=MaleWeb/football-web" />
 </a>
 
 # Star History
 
-[![Star History Chart](https://api.star-history.com/svg?repos=tobe-fe-dalao/fast-vue3&type=Timeline)](https://star-history.com/#tobe-fe-dalao/fast-vue3&Timeline)
+[![Star History Chart](https://api.star-history.com/svg?repos=MaleWeb/football-web&type=Timeline)](https://star-history.com/#MaleWeb/football-web&Timeline)
 
 <p>
 <img width="360" src="https://cdn.jsdelivr.net/gh/MaleWeb/picture/images/techblog/varqun.jpg">
