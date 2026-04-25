@@ -6,7 +6,7 @@
     element-loading-background="rgba(255,255,255,0.72)"
   >
     <!-- 详情只由下方 watch(selectedId) 拉取，避免与 @select 重复请求 -->
-    <OrderListPanel v-model="selectedId" :orders="orders" />
+    <OrderListPanel v-model="selectedId" v-model:query-date="queryDate" :orders="orders" />
     <TradeKlinePanel :orders="orders" :selected-order-id="selectedId" :detail="selectedDetail" />
   </div>
 </template>
@@ -70,6 +70,7 @@ interface OkxOrderDetailResponse {
 const orders = ref<TradeOrder[]>([]);
 const selectedId = ref<string | null>(null);
 const selectedDetail = ref<OkxOrderDetail | null>(null);
+const queryDate = ref(dayjs().format('YYYY-MM-DD'));
 const listLoading = ref(false);
 const detailLoading = ref(false);
 const pageLoading = computed(() => listLoading.value || detailLoading.value);
@@ -127,7 +128,10 @@ function toTradeOrder(item: OkxPaperOrderItem, index: number): TradeOrder {
 async function fetchOrderList() {
   listLoading.value = true;
   try {
-    const res = await post<OkxPaperOrderResponse>({ url: '/okx/okxPaperOrdersWeek', data: {} });
+    const res = await post<OkxPaperOrderResponse>({
+      url: '/okx/okxPaperOrdersWeek',
+      data: { queryDate: queryDate.value },
+    });
     const list = Array.isArray(res?.data) ? res.data : [];
     orders.value = list.map(toTradeOrder).sort((a, b) => b.timestamp - a.timestamp);
     selectedId.value = orders.value[0]?.id ?? null;
@@ -158,6 +162,13 @@ async function fetchOrderDetail(orderId: string) {
 onMounted(() => {
   void fetchOrderList();
 });
+
+watch(
+  () => queryDate.value,
+  () => {
+    void fetchOrderList();
+  },
+);
 
 watch(
   () => selectedId.value,

@@ -89,5 +89,8 @@
     "*.md": [
       "prettier --write"
     ]
+  },
+  "overrides": {
+    "unconfig": "^7.5.0"
   }
 }
