@@ -48,6 +48,14 @@ export default [
         },
         component: () => import('@/views/home/trade-record/index.vue'),
       },
+      {
+        path: 'trade-stats',
+        name: 'trade-stats',
+        meta: {
+          title: '交易统计',
+        },
+        component: () => import('@/views/home/trade-stats/index.vue'),
+      },
     ],
   },
 ];

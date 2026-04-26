@@ -1,8 +1,8 @@
 // 引入 echarts 核心模块，核心模块提供了 echarts 使用必须要的接口。
 import * as echarts from 'echarts/core';
 
-/** 引入柱状图、折线图、K 线、散点 */
-import { BarChart, CandlestickChart, LineChart, ScatterChart } from 'echarts/charts';
+/** 引入柱状图、折线图、K 线、散点、饼图 */
+import { BarChart, CandlestickChart, LineChart, PieChart, ScatterChart } from 'echarts/charts';
 
 // 引入提示框，标题，直角坐标系，数据集，内置数据转换器组件，组件后缀都为 Component
 import {
@@ -35,6 +35,7 @@ echarts.use([
   BarChart,
   CandlestickChart,
   LineChart,
+  PieChart,
   ScatterChart,
   LabelLayout,
   UniversalTransition,
