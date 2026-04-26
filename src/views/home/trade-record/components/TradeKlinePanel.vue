@@ -28,6 +28,8 @@ const OKX_RISE = '#0ECB81';
 const OKX_FALL = '#F5465C';
 const OPEN_CLOSE_LINK = '#fcaf17';
 const PEAK_VALLEY_COLOR = '#009ad6';
+/** 默认展示更宽区间，避免进入页面时K线过于放大 */
+const DEFAULT_VISIBLE_RATIO = 1;
 
 interface DetailKlineItem {
   dtime: string;
@@ -462,7 +464,7 @@ function focusBarByTime(targetTime?: string | null) {
   const target = toAxisTime(targetTime);
   const barIndex = dates.findIndex((d) => d === target);
   if (barIndex < 0) return;
-  const span = Math.max(14, Math.floor(dates.length * 0.22));
+  const span = Math.max(24, Math.floor(dates.length * DEFAULT_VISIBLE_RATIO));
   const startIdx = Math.max(0, barIndex - Math.floor(span / 2));
   const endIdx = Math.min(dates.length - 1, startIdx + span - 1);
   const startValue = dates[startIdx];

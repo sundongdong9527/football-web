@@ -4,18 +4,16 @@
       <div class="order-panel__head-main">
         <div class="order-panel__title-row">
           <span class="order-panel__title">成交订单</span>
-          <el-config-provider :locale="zhCnLocale">
-            <el-date-picker
-              ref="datePickerRef"
-              :model-value="queryDate"
-              type="date"
-              value-format="YYYY-MM-DD"
-              format="YYYY-MM-DD"
-              :clearable="false"
-              class="order-panel__date"
-              @update:model-value="handleDateChange"
-            />
-          </el-config-provider>
+          <el-date-picker
+            ref="datePickerRef"
+            v-model="localQueryDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            format="YYYY-MM-DD"
+            :clearable="false"
+            class="order-panel__date"
+            @change="handleDateChange"
+          />
         </div>
         <span class="order-panel__sub">{{ filteredOrders.length }} 笔</span>
       </div>
@@ -68,13 +66,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import dayjs from 'dayjs';
-import 'dayjs/locale/zh-cn';
-import zhCn from 'element-plus/es/locale/lang/zh-cn';
 import type { TradeOrder } from '../mockData';
-
-dayjs.locale('zh-cn');
-const zhCnLocale = zhCn;
 
 const props = defineProps<{
   orders: TradeOrder[];
@@ -90,6 +82,7 @@ const emit = defineEmits<{
 const statusFilter = ref<'ALL' | 'OPEN' | 'CLOSED'>('CLOSED');
 const closeReasonFilter = ref<string>('ALL');
 const datePickerRef = ref<{ handleClose?: () => void } | null>(null);
+const localQueryDate = ref(props.queryDate);
 
 const closeReasonOptions = computed(() => {
   const set = new Set<string>();
@@ -127,11 +120,22 @@ watch(
   { immediate: true },
 );
 
+watch(
+  () => props.queryDate,
+  (val) => {
+    if (val && val !== localQueryDate.value) {
+      localQueryDate.value = val;
+    }
+  },
+);
+
 function handleSelect(id: string) {
   emit('update:modelValue', id);
 }
 
-function handleDateChange(date: string) {
+function handleDateChange(date: string | null) {
+  if (!date) return;
+  localQueryDate.value = date;
   datePickerRef.value?.handleClose?.();
   setTimeout(() => {
     emit('update:queryDate', date);
@@ -146,7 +150,8 @@ function handleDateChange(date: string) {
   height: 100%;
   min-width: 0;
   border-right: 1px solid var(--tr-border);
-  background: var(--tr-surface);
+  /* 左侧整块白底，与顶栏一致 */
+  background: #ffffff;
 }
 
 .order-panel__head {
@@ -279,6 +284,7 @@ function handleDateChange(date: string) {
   padding: 10px 8px 16px;
   overflow-y: auto;
   list-style: none;
+  background: #ffffff;
 }
 
 .order-item {

@@ -1,96 +1,224 @@
 <template>
-  <header class="antialiased bg-white Male text-slate-500 dark:text-slate-400 dark:bg-slate-900">
-    <div
-      class="sticky top-0 z-40 w-full backdrop-blur flex-none transition-colors duration-500 lg:z-50 lg:border-b lg:border-slate-900/10 dark:border-slate-50/[0.06] bg-white/95 supports-backdrop-blur:bg-white/60 dark:bg-transparent"
-    >
-      <div class="mx-auto max-w-8xl">
-        <div class="px-4 py-4 border-b border-slate-900/10 lg:px-8 lg:border-0 dark:border-slate-300/10">
-          <div class="relative flex items-center text-2xl sm:text-2xl font-blimone">
-            <router-link to="/home/contain" class="mr-3 flex-none w-[2.0625rem] md:w-auto leading-6 dark:text-slate-200">football-web</router-link>
-            <div class="relative items-center hidden ml-auto lg:flex">
-              <nav class="text-sm font-semibold leading-6 text-slate-700 dark:text-slate-200">
-                <ul class="flex space-x-8 tag">
-                  <li>
-                    <router-link to="/home/contain" class="hover:text-sky-500 dark:hover:text-sky-400">echartsNav</router-link>
-                  </li>
-                  <li>
-                    <router-link to="/home/ball" class="hover:text-sky-500 dark:hover:text-sky-400">ComponentDemo</router-link>
-                  </li>
-                  <li>
-                    <router-link to="/home/trade-record" class="hover:text-sky-500 dark:hover:text-sky-400">GithubDemo</router-link>
-                  </li>
-                  <li>
-                    <router-link to="/login" class="hover:text-sky-500 dark:hover:text-sky-400">Login</router-link>
-                  </li>
-                </ul>
-              </nav>
-              <div class="flex items-center pl-6 ml-6 border-l border-slate-200 dark:border-slate-800">
-                <el-tooltip :content="theme === 'light' ? '设置暗黑主题' : '设置明亮主题'">
-                  <el-button
-                    class="nav-btn"
-                    :shape="'circle'"
-                    type="info"
-                    plain
-                    :icon="theme === 'dark' ? Sunny : Moon"
-                    circle
-                    size="small"
-                    @click="toggleTheme()"
-                  />
-                </el-tooltip>
-                <a
-                  href="https://github.com/MaleWeb/football-web"
-                  target="_bank"
-                  class="block ml-6 text-slate-400 hover:text-slate-500 dark:hover:text-slate-300"
-                >
-                  <SvgIcon name="svg-github" size="small" color="#999999" />
-                </a>
-              </div>
-            </div>
-          </div>
-        </div>
+  <header class="app-header">
+    <div class="app-header__inner">
+      <router-link to="/home" class="app-header__brand">
+        <span class="app-header__logo">⚽</span>
+        <span class="app-header__title">Football Web</span>
+        <span class="app-header__subtitle">交易与数据工作台</span>
+      </router-link>
+
+      <div class="app-header__right">
+        <nav class="app-header__nav" aria-label="主导航">
+          <router-link to="/home" class="app-header__link" :class="{ 'is-active': isHome }">首页</router-link>
+          <router-link to="/app/contain" class="app-header__link" :class="{ 'is-active': isApp }">全部功能</router-link>
+        </nav>
+        <el-tooltip :content="theme === 'light' ? '切换深色' : '切换浅色'">
+          <el-button
+            class="app-header__theme-btn"
+            type="info"
+            plain
+            :icon="theme === 'dark' ? Sunny : Moon"
+            circle
+            size="small"
+            @click="toggleTheme()"
+          />
+        </el-tooltip>
+        <a
+          href="https://github.com/MaleWeb/football-web"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="app-header__github"
+          aria-label="GitHub"
+        >
+          <SvgIcon name="svg-github" size="small" color="currentColor" />
+        </a>
       </div>
     </div>
   </header>
 </template>
 
 <script setup lang="ts">
-  import SvgIcon from '../SvgIcon/index.vue';
-  // import { ref } from 'vue'
-  import { useDark, useToggle } from '@vueuse/core';
-  import { useAppStore } from '@/store';
-  import { Sunny, Moon } from '@element-plus/icons-vue';
+import { computed } from 'vue';
+import { useRoute } from 'vue-router';
+import SvgIcon from '../SvgIcon/index.vue';
+import { useDark, useToggle } from '@vueuse/core';
+import { useAppStore } from '@/store';
+import { Sunny, Moon } from '@element-plus/icons-vue';
 
-  // const title = ref('I want to study typescript')
-  // 检测浏览器系统主题
-  // const darkThemeMq = window.matchMedia('(prefers-color-scheme: dark)')
-  const appStore = useAppStore();
-  // const useStore = useUserStore()
-  const theme = computed(() => {
-    return appStore.theme;
-  });
-  const isDark = useDark({
-    selector: 'body',
-    onChanged(dark: boolean) {
-      appStore.toggleTheme(dark);
-    },
-  });
-  const toggleTheme = useToggle(isDark);
+const route = useRoute();
+const appStore = useAppStore();
+const theme = computed(() => appStore.theme);
+
+const isHome = computed(() => {
+  const p = route.path;
+  return p === '/home' || p === '/home/';
+});
+
+const isApp = computed(() => route.path.startsWith('/app'));
+
+const isDark = useDark({
+  selector: 'body',
+  onChanged(dark: boolean) {
+    appStore.toggleTheme(dark);
+  },
+});
+const toggleTheme = useToggle(isDark);
 </script>
 
 <style lang="less" scoped>
-  .tag {
-    margin-bottom: 0;
-  }
+.app-header {
+  flex-shrink: 0;
+  width: 100%;
+  box-sizing: border-box;
+  background: #ffffff;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+}
 
-  html.dark {
-    a {
-      color: white !important;
-    }
-  }
+:global(html.dark) .app-header {
+  background: #ffffff;
+  border-bottom-color: rgba(15, 23, 42, 0.1);
+}
 
-  html {
-    a {
-      color: black !important;
-    }
+.app-header__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0 20px;
+  box-sizing: border-box;
+}
+
+.app-header__right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-left: auto;
+}
+
+.app-header__brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  text-decoration: none;
+  color: inherit;
+}
+
+.app-header__logo {
+  font-size: 26px;
+  line-height: 1;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.08));
+}
+
+.app-header__title {
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #0f172a;
+}
+
+:global(html.dark) .app-header__title {
+  color: #f1f5f9;
+}
+
+.app-header__subtitle {
+  display: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: #64748b;
+  padding-left: 12px;
+  margin-left: 12px;
+  border-left: 1px solid #e2e8f0;
+}
+
+@media (min-width: 900px) {
+  .app-header__subtitle {
+    display: inline;
   }
+}
+
+:global(html.dark) .app-header__subtitle {
+  color: #94a3b8;
+  border-left-color: #334155;
+}
+
+.app-header__nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.app-header__link {
+  padding: 8px 18px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #475569;
+  text-decoration: none;
+  transition:
+    color 0.2s,
+    background 0.2s;
+}
+
+.app-header__link:hover {
+  color: #0f766e;
+  background: rgba(13, 148, 136, 0.08);
+}
+
+.app-header__link.is-active {
+  color: #0d9488;
+  background: rgba(13, 148, 136, 0.12);
+}
+
+:global(html.dark) .app-header__link {
+  color: #cbd5e1;
+}
+
+:global(html.dark) .app-header__link:hover {
+  color: #2dd4bf;
+  background: rgba(45, 212, 191, 0.1);
+}
+
+:global(html.dark) .app-header__link.is-active {
+  color: #5eead4;
+  background: rgba(45, 212, 191, 0.15);
+}
+
+.app-header__theme-btn {
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.app-header__github {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  color: #64748b;
+  transition:
+    color 0.2s,
+    background 0.2s;
+}
+
+.app-header__github:hover {
+  color: #0f172a;
+  background: rgba(15, 23, 42, 0.06);
+}
+
+:global(html.dark) .app-header__github {
+  color: #94a3b8;
+}
+
+:global(html.dark) .app-header__github:hover {
+  color: #f1f5f9;
+  background: rgba(255, 255, 255, 0.08);
+}
 </style>

@@ -5,24 +5,46 @@ export default [
       hidden: true,
       title: 'root-redirect',
     },
-    redirect: '/login',
+    redirect: '/home',
   },
   {
     path: '/login',
     name: 'index',
     meta: {
-      title: '首页',
+      hidden: true,
+      title: '登录',
     },
     component: () => import('@/views/login/index.vue'),
   },
+  /** 独立首页：仅顶栏 + 大图，无左侧菜单 */
   {
     path: '/home',
-    name: '/home',
+    name: 'home-landing-root',
     meta: {
-      title: '导航页',
+      hidden: true,
+      title: '首页',
+    },
+    component: () => import('@/layouts/LandingLayout.vue'),
+    children: [
+      {
+        path: '',
+        name: 'home-landing',
+        meta: {
+          title: '首页',
+        },
+        component: () => import('@/views/home/landing.vue'),
+      },
+    ],
+  },
+  /** 全部功能：顶栏 + 左侧菜单 + 内容区 */
+  {
+    path: '/app',
+    name: 'app-root',
+    meta: {
+      title: '全部功能',
     },
     component: () => import('@/views/home/index.vue'),
-    redirect: '/home/contain',
+    redirect: '/app/contain',
     children: [
       {
         path: 'contain',

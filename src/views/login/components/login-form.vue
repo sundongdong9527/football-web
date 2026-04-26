@@ -62,7 +62,7 @@
         ElMessage.success('欢迎使用');
         userStore.login(userFormData);
         userStore.info();
-        router.push('/home/trade-record');
+        router.push('/app/trade-record');
       } else {
         ElMessage.error('错误信息');
       }

@@ -1,5 +1,10 @@
 <template>
-  <div class="trade-stats-page" v-loading="loading">
+  <div
+    class="trade-stats-page"
+    v-loading="loading"
+    element-loading-text="数据加载中..."
+    element-loading-background="rgba(255,255,255,0.72)"
+  >
     <el-card shadow="never" class="stats-filter-card">
       <div class="stats-filter-row">
         <el-select v-model="filters.instId" clearable placeholder="合约ID筛选" class="filter-item">
@@ -26,7 +31,7 @@
           class="filter-item filter-item--range"
         />
         <div class="filter-actions">
-          <el-button type="primary" @click="fetchStats">筛选</el-button>
+          <el-button type="primary" @click="() => fetchStats()">筛选</el-button>
           <el-button @click="resetFilters">重置</el-button>
         </div>
       </div>
@@ -59,7 +64,7 @@
       </el-card>
       <el-card shadow="hover" class="stats-card">
         <div class="stats-card__label">胜率</div>
-        <div class="stats-card__value">{{ summary.winRate.toFixed(2) }}%</div>
+        <div class="stats-card__value">{{ summary.winRate.toFixed(RATE_DECIMALS) }}%</div>
       </el-card>
     </section>
 
@@ -76,9 +81,14 @@
         <template #header>盈亏趋势（按日期）</template>
         <div ref="trendRef" class="chart"></div>
       </el-card>
-      <el-card shadow="never" class="chart-card">
-        <template #header>每日交易次数</template>
-        <div ref="dailyCountRef" class="chart"></div>
+      <el-card shadow="never" class="chart-card chart-card--daily-count">
+        <template #header>
+          <div class="chart-card__header-row">
+            <span>每日交易次数</span>
+            <span class="chart-card__hint">蓝=当日净盈利，黄=净亏损，灰=持平；点击柱子跳转该日交易记录</span>
+          </div>
+        </template>
+        <div ref="dailyCountRef" class="chart chart--bar-clickable"></div>
       </el-card>
     </section>
   </div>
@@ -87,9 +97,19 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import dayjs from 'dayjs';
+import { useRouter } from 'vue-router';
 import { post } from '@/utils/http/axios';
 import echarts from '@/common/echarts';
 import type { ECharts } from 'echarts/core';
+
+/** 金额类展示统一保留小数位 */
+const MONEY_DECIMALS = 2;
+const RATE_DECIMALS = 2;
+
+/** 每日交易次数柱：按当日净盈亏（与盈亏趋势一致）着色 */
+const DAILY_BAR_PROFIT = '#409eff';
+const DAILY_BAR_LOSS = '#e6a23c';
+const DAILY_BAR_FLAT = '#c0c4cc';
 
 interface TradeStatRow {
   instId?: string;
@@ -113,9 +133,16 @@ interface TradeStatsResponse {
 
 const loading = ref(false);
 const rows = ref<TradeStatRow[]>([]);
-const allRows = ref<TradeStatRow[]>([]);
 const instOptions = ref<string[]>([]);
-const dateRange = ref<[string, string] | []>([]);
+
+/** 进入页面：默认查「本月 至 今天」，避免空白或需手动点筛选 */
+function defaultDateRange(): [string, string] {
+  const end = dayjs().format('YYYY-MM-DD');
+  const start = dayjs().startOf('month').format('YYYY-MM-DD');
+  return [start, end];
+}
+
+const dateRange = ref<[string, string] | []>(defaultDateRange());
 
 const filters = reactive({
   instId: '',
@@ -128,11 +155,21 @@ const closeReasonPieRef = ref<HTMLElement | null>(null);
 const pnlRatioPieRef = ref<HTMLElement | null>(null);
 const dailyCountRef = ref<HTMLElement | null>(null);
 
+const router = useRouter();
+
 let trendChart: ECharts | null = null;
 let closeReasonPieChart: ECharts | null = null;
 let pnlRatioPieChart: ECharts | null = null;
 let dailyCountChart: ECharts | null = null;
 let resizeObserver: ResizeObserver | null = null;
+
+function onDailyCountBarClick(params: unknown) {
+  const p = params as { componentType?: string; seriesType?: string; name?: string };
+  if (p.componentType !== 'series' || p.seriesType !== 'bar') return;
+  const date = p.name?.trim();
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+  void router.push({ name: 'trade-record', query: { date } });
+}
 
 function parseNum(v: unknown): number {
   const n = Number(v);
@@ -140,39 +177,44 @@ function parseNum(v: unknown): number {
 }
 
 function formatMoney(v: number): string {
-  return `${v >= 0 ? '+' : ''}${v.toFixed(2)}`;
+  return `${v >= 0 ? '+' : ''}${v.toFixed(MONEY_DECIMALS)}`;
 }
 
 function formatCost(v: number): string {
-  return `-${Math.abs(v).toFixed(2)}`;
+  return `-${Math.abs(v).toFixed(MONEY_DECIMALS)}`;
+}
+
+/** 有有效平仓时间才参与本页一切汇总与图表，与按平仓时间筛选一致 */
+function hasValidCloseTime(r: TradeStatRow): boolean {
+  const ct = r.closeTime;
+  return !!ct && dayjs(ct).isValid();
 }
 
 const summary = computed(() => {
-  const totalTrades = rows.value.length;
+  const list = rows.value.filter(hasValidCloseTime);
+  const closedTrades = list.length;
   let totalPnl = 0;
-  let closedTrades = 0;
   let closedWin = 0;
   let totalFee = 0;
   let totalSlip = 0;
-  for (const r of rows.value) {
+  for (const r of list) {
     const pnl = parseNum(r.pnl);
     totalPnl += pnl;
     totalFee += parseNum(r.feeOpen) + parseNum(r.feeClose);
     totalSlip += parseNum(r.slipOpen) + parseNum(r.slipClose);
-    if ((r.status ?? '').toUpperCase() === 'CLOSED') {
-      closedTrades += 1;
-      if (pnl > 0) closedWin += 1;
-    }
+    if (pnl > 0) closedWin += 1;
   }
   const winRate = closedTrades ? (closedWin * 100) / closedTrades : 0;
   const netProfit = totalPnl - totalFee - totalSlip;
-  return { totalTrades, totalPnl, closedTrades, winRate, totalFee, totalSlip, netProfit };
+  return { totalPnl, closedTrades, winRate, totalFee, totalSlip, netProfit };
 });
 
 function buildDailyPnlSeries() {
   const map = new Map<string, number>();
   for (const r of rows.value) {
-    const d = dayjs(r.closeTime || r.openTime).format('YYYY-MM-DD');
+    if (!hasValidCloseTime(r)) continue;
+    const ct = r.closeTime!;
+    const d = dayjs(ct).format('YYYY-MM-DD');
     if (!d || d === 'Invalid Date') continue;
     map.set(d, (map.get(d) ?? 0) + parseNum(r.pnl));
   }
@@ -196,15 +238,33 @@ function normalizeCloseReason(reason?: string | null): string {
   return reasonMap[v] ?? (reason?.trim() || '未知原因');
 }
 
+/** 平仓原因饼图：止盈用绿色，其余语义色 */
+function colorForCloseReason(name: string): string {
+  if (name === '止盈') return '#0ecb81';
+  if (name === '止损') return '#f5465c';
+  if (name === '强平') return '#ea580c';
+  if (name === '超时平仓') return '#8b5cf6';
+  if (name === '手动平仓') return '#64748b';
+  if (name === '信号平仓') return '#0ea5e9';
+  if (name === '风控平仓') return '#d946ef';
+  if (name === '未知原因') return '#94a3b8';
+  return '#409eff';
+}
+
 function buildCloseReasonPie() {
   const map = new Map<string, number>();
   for (const r of rows.value) {
+    if (!hasValidCloseTime(r)) continue;
     if ((r.status ?? '').toUpperCase() !== 'CLOSED') continue;
     const reason = normalizeCloseReason(r.closeReason);
     map.set(reason, (map.get(reason) ?? 0) + 1);
   }
   return Array.from(map.entries())
-    .map(([name, value]) => ({ name, value }))
+    .map(([name, value]) => ({
+      name,
+      value,
+      itemStyle: { color: colorForCloseReason(name) },
+    }))
     .sort((a, b) => b.value - a.value)
     .slice(0, 12);
 }
@@ -214,6 +274,7 @@ function buildPnlRatioPie() {
   let loss = 0;
   let flat = 0;
   for (const r of rows.value) {
+    if (!hasValidCloseTime(r)) continue;
     const pnl = parseNum(r.pnl);
     if (pnl > 0) profit += pnl;
     else if (pnl < 0) loss += Math.abs(pnl);
@@ -230,7 +291,8 @@ function buildPnlRatioPie() {
 function buildDailyCount() {
   const map = new Map<string, number>();
   for (const r of rows.value) {
-    const d = dayjs(r.openTime || r.closeTime).format('YYYY-MM-DD');
+    if (!hasValidCloseTime(r)) continue;
+    const d = dayjs(r.closeTime!).format('YYYY-MM-DD');
     if (!d || d === 'Invalid Date') continue;
     map.set(d, (map.get(d) ?? 0) + 1);
   }
@@ -244,11 +306,14 @@ function renderCharts() {
   const trend = buildDailyPnlSeries();
   const trendHasData = trend.dates.length > 0;
   trendChart.setOption({
-    tooltip: { trigger: 'axis' },
+    tooltip: {
+      trigger: 'axis',
+      valueFormatter: (value: number | string) => Number(value).toFixed(MONEY_DECIMALS),
+    },
     color: ['#5b8ff9'],
     grid: { left: 40, right: 20, top: 20, bottom: 30 },
     xAxis: { type: 'category', data: trend.dates },
-    yAxis: { type: 'value' },
+    yAxis: { type: 'value', axisLabel: { formatter: (v: number) => v.toFixed(MONEY_DECIMALS) } },
     series: [{ type: 'line', smooth: true, showSymbol: false, data: trend.values, areaStyle: { opacity: 0.18 } }],
     graphic: trendHasData
       ? []
@@ -266,7 +331,7 @@ function renderCharts() {
         radius: ['35%', '65%'],
         center: ['50%', '42%'],
         data: closeReasonData,
-        label: { formatter: '{b}: {d}%' },
+        label: { formatter: (p: { name: string; percent: number }) => `${p.name}: ${p.percent.toFixed(RATE_DECIMALS)}%` },
       },
     ],
     graphic: closeReasonHasData
@@ -277,7 +342,10 @@ function renderCharts() {
   const pnlRatioData = buildPnlRatioPie();
   const pnlRatioHasData = pnlRatioData.length > 0;
   pnlRatioPieChart.setOption({
-    tooltip: { trigger: 'item' },
+    tooltip: {
+      trigger: 'item',
+      valueFormatter: (value: number | string) => Number(value).toFixed(MONEY_DECIMALS),
+    },
     legend: { type: 'plain', bottom: 0, textStyle: { color: '#606266' } },
     color: ['#0ecb81', '#f5465c', '#909399'],
     series: [
@@ -286,7 +354,7 @@ function renderCharts() {
         radius: ['38%', '68%'],
         center: ['50%', '42%'],
         data: pnlRatioData,
-        label: { formatter: '{b}: {d}%' },
+        label: { formatter: (p: { name: string; percent: number }) => `${p.name}: ${p.percent.toFixed(RATE_DECIMALS)}%` },
       },
     ],
     graphic: pnlRatioHasData
@@ -296,20 +364,45 @@ function renderCharts() {
 
   const dailyCount = buildDailyCount();
   const dailyCountHasData = dailyCount.dates.length > 0;
+  const pnlByDay = new Map<string, number>();
+  for (let i = 0; i < trend.dates.length; i++) {
+    pnlByDay.set(trend.dates[i]!, trend.values[i]!);
+  }
+  const dailyBarData = dailyCount.dates.map((d, i) => {
+    const pnl = pnlByDay.get(d) ?? 0;
+    const color = pnl > 0 ? DAILY_BAR_PROFIT : pnl < 0 ? DAILY_BAR_LOSS : DAILY_BAR_FLAT;
+    return {
+      value: dailyCount.values[i]!,
+      itemStyle: { color, cursor: 'pointer' as const },
+    };
+  });
   dailyCountChart.setOption({
     tooltip: { trigger: 'axis' },
     grid: { left: 40, right: 20, top: 20, bottom: 30 },
     xAxis: { type: 'category', data: dailyCount.dates },
-    yAxis: { type: 'value' },
-    series: [{ type: 'bar', data: dailyCount.values, itemStyle: { color: '#409eff' } }],
+    yAxis: { type: 'value', axisLabel: { formatter: (v: number) => v.toFixed(0) } },
+    series: [
+      {
+        type: 'bar',
+        data: dailyBarData,
+      },
+    ],
     graphic: dailyCountHasData
       ? []
       : [{ type: 'text', left: 'center', top: 'middle', style: { text: '暂无数据', fill: '#909399', fontSize: 14 } }],
   });
 }
 
-async function fetchStats() {
-  loading.value = true;
+/** 合约下拉：仅根据当前接口返回行生成，不再额外请求「全量订单」 */
+function syncInstOptionsFromRows() {
+  instOptions.value = Array.from(
+    new Set(rows.value.map((r) => r.instId).filter(Boolean) as string[]),
+  ).sort();
+}
+
+/** @param manageLoading 为 false 时由调用方控制 loading（如首屏 init + fetch 合并遮罩） */
+async function fetchStats(manageLoading = true) {
+  if (manageLoading) loading.value = true;
   try {
     const [startTime, endTime] = Array.isArray(dateRange.value) ? dateRange.value : [];
     const res = await post<TradeStatsResponse>({
@@ -323,33 +416,36 @@ async function fetchStats() {
       },
     });
     rows.value = Array.isArray(res?.data) ? res.data : [];
+    syncInstOptionsFromRows();
   } finally {
-    loading.value = false;
+    if (manageLoading) loading.value = false;
   }
-}
-
-async function initBaseData() {
-  const res = await post<TradeStatsResponse>({ url: '/okx/okxPaperOrdersStats', data: {} });
-  allRows.value = Array.isArray(res?.data) ? res.data : [];
-  instOptions.value = Array.from(new Set(allRows.value.map((r) => r.instId).filter(Boolean) as string[])).sort();
-  rows.value = allRows.value;
 }
 
 function resetFilters() {
   filters.instId = '';
   filters.side = '';
   filters.status = '';
-  dateRange.value = [];
+  dateRange.value = defaultDateRange();
   void fetchStats();
 }
 
 onMounted(async () => {
-  await initBaseData();
+  loading.value = true;
+  await nextTick();
+  try {
+    await fetchStats(false);
+  } finally {
+    loading.value = false;
+  }
   await nextTick();
   if (trendRef.value) trendChart = echarts.init(trendRef.value);
   if (closeReasonPieRef.value) closeReasonPieChart = echarts.init(closeReasonPieRef.value);
   if (pnlRatioPieRef.value) pnlRatioPieChart = echarts.init(pnlRatioPieRef.value);
-  if (dailyCountRef.value) dailyCountChart = echarts.init(dailyCountRef.value);
+  if (dailyCountRef.value) {
+    dailyCountChart = echarts.init(dailyCountRef.value);
+    dailyCountChart.on('click', onDailyCountBarClick);
+  }
   renderCharts();
   resizeObserver = new ResizeObserver(() => {
     trendChart?.resize();
@@ -370,6 +466,7 @@ watch(
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();
+  dailyCountChart?.off('click', onDailyCountBarClick);
   trendChart?.dispose();
   closeReasonPieChart?.dispose();
   pnlRatioPieChart?.dispose();
@@ -497,6 +594,19 @@ onBeforeUnmount(() => {
   :deep(.el-card__body) {
     padding: 4px 6px 6px;
   }
+}
+
+.chart-card__header-row {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.chart-card__hint {
+  font-size: 11px;
+  font-weight: 500;
+  color: #909399;
 }
 
 .chart {

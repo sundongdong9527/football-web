@@ -13,7 +13,8 @@
 
 <script setup lang="ts">
 import dayjs from 'dayjs';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import OrderListPanel from './components/OrderListPanel.vue';
 import TradeKlinePanel from './components/TradeKlinePanel.vue';
 import { type TradeOrder } from './mockData';
@@ -67,10 +68,18 @@ interface OkxOrderDetailResponse {
   data?: OkxOrderDetail;
 }
 
+function resolveQueryDate(q: unknown): string {
+  const raw = typeof q === 'string' ? q : Array.isArray(q) ? String(q[0] ?? '') : '';
+  const t = raw.trim();
+  if (t && dayjs(t, 'YYYY-MM-DD', true).isValid()) return dayjs(t, 'YYYY-MM-DD').format('YYYY-MM-DD');
+  return dayjs().format('YYYY-MM-DD');
+}
+
+const route = useRoute();
 const orders = ref<TradeOrder[]>([]);
 const selectedId = ref<string | null>(null);
 const selectedDetail = ref<OkxOrderDetail | null>(null);
-const queryDate = ref(dayjs().format('YYYY-MM-DD'));
+const queryDate = ref(resolveQueryDate(route.query.date));
 const listLoading = ref(false);
 const detailLoading = ref(false);
 const pageLoading = computed(() => listLoading.value || detailLoading.value);
@@ -125,12 +134,28 @@ function toTradeOrder(item: OkxPaperOrderItem, index: number): TradeOrder {
   };
 }
 
+/**
+ * 选中自然日 → 平仓时间 SQL BETWEEN 用的闭区间 [当天 00:00:00, 当天 23:59:59]。
+ * 约定：后端仅按平仓时间（close_time / 等价字段）落在此区间内筛选，不得用开仓时间或其它字段替代。
+ */
+function buildCloseTimeBetween(dateStr: string): [string, string] {
+  const d = dayjs(dateStr, 'YYYY-MM-DD', true);
+  const day = d.isValid() ? d : dayjs();
+  const start = day.startOf('day').format('YYYY-MM-DD HH:mm:ss');
+  const end = day.endOf('day').format('YYYY-MM-DD HH:mm:ss');
+  return [start, end];
+}
+
 async function fetchOrderList() {
   listLoading.value = true;
   try {
+    const closeTimeBetween = buildCloseTimeBetween(queryDate.value);
     const res = await post<OkxPaperOrderResponse>({
       url: '/okx/okxPaperOrdersWeek',
-      data: { queryDate: queryDate.value },
+      data: {
+        queryDate: queryDate.value,
+        closeTimeBetween,
+      },
     });
     const list = Array.isArray(res?.data) ? res.data : [];
     orders.value = list.map(toTradeOrder).sort((a, b) => b.timestamp - a.timestamp);
@@ -159,15 +184,19 @@ async function fetchOrderDetail(orderId: string) {
   }
 }
 
-onMounted(() => {
-  void fetchOrderList();
-});
+watch(
+  () => route.query.date,
+  () => {
+    queryDate.value = resolveQueryDate(route.query.date);
+  },
+);
 
 watch(
   () => queryDate.value,
   () => {
     void fetchOrderList();
   },
+  { immediate: true },
 );
 
 watch(
