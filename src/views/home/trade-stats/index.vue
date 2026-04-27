@@ -90,6 +90,24 @@
         </template>
         <div ref="dailyCountRef" class="chart chart--bar-clickable"></div>
       </el-card>
+      <el-card shadow="never" class="chart-card">
+        <template #header>
+          <div class="chart-card__header-row">
+            <span>止盈时间分析</span>
+            <span class="chart-card__hint">统计止盈订单平仓时间（24小时分布）</span>
+          </div>
+        </template>
+        <div ref="takeProfitTimeRef" class="chart"></div>
+      </el-card>
+      <el-card shadow="never" class="chart-card">
+        <template #header>
+          <div class="chart-card__header-row">
+            <span>止损时间分析</span>
+            <span class="chart-card__hint">统计止损订单平仓时间（24小时分布）</span>
+          </div>
+        </template>
+        <div ref="stopLossTimeRef" class="chart"></div>
+      </el-card>
     </section>
   </div>
 </template>
@@ -154,6 +172,8 @@ const trendRef = ref<HTMLElement | null>(null);
 const closeReasonPieRef = ref<HTMLElement | null>(null);
 const pnlRatioPieRef = ref<HTMLElement | null>(null);
 const dailyCountRef = ref<HTMLElement | null>(null);
+const takeProfitTimeRef = ref<HTMLElement | null>(null);
+const stopLossTimeRef = ref<HTMLElement | null>(null);
 
 const router = useRouter();
 
@@ -161,6 +181,8 @@ let trendChart: ECharts | null = null;
 let closeReasonPieChart: ECharts | null = null;
 let pnlRatioPieChart: ECharts | null = null;
 let dailyCountChart: ECharts | null = null;
+let takeProfitTimeChart: ECharts | null = null;
+let stopLossTimeChart: ECharts | null = null;
 let resizeObserver: ResizeObserver | null = null;
 
 function onDailyCountBarClick(params: unknown) {
@@ -300,8 +322,42 @@ function buildDailyCount() {
   return { dates, values: dates.map((d) => map.get(d) ?? 0) };
 }
 
+function buildReasonDurationPie(targetReason: '止盈' | '止损') {
+  const labels = ['1小时', '2小时', '3小时', '4小时', '5小时', '6小时', '7小时', '8小时'];
+  const buckets = new Array<number>(labels.length).fill(0);
+  for (const r of rows.value) {
+    if (!hasValidCloseTime(r)) continue;
+    if ((r.status ?? '').toUpperCase() !== 'CLOSED') continue;
+    if (normalizeCloseReason(r.closeReason) !== targetReason) continue;
+    if (!r.openTime || !dayjs(r.openTime).isValid()) continue;
+    const durationMinutes = dayjs(r.closeTime!).diff(dayjs(r.openTime), 'minute');
+    if (durationMinutes < 0) continue;
+    const durationHours = durationMinutes / 60;
+    if (durationHours <= 1) buckets[0] += 1;
+    else if (durationHours <= 2) buckets[1] += 1;
+    else if (durationHours <= 3) buckets[2] += 1;
+    else if (durationHours <= 4) buckets[3] += 1;
+    else if (durationHours <= 5) buckets[4] += 1;
+    else if (durationHours <= 6) buckets[5] += 1;
+    else if (durationHours <= 7) buckets[6] += 1;
+    else buckets[7] += 1; // >=7 小时统一并入 8小时
+  }
+  return labels
+    .map((name, idx) => ({ name, value: buckets[idx] }))
+    .filter((item) => item.value > 0);
+}
+
 function renderCharts() {
-  if (!trendChart || !closeReasonPieChart || !pnlRatioPieChart || !dailyCountChart) return;
+  if (
+    !trendChart ||
+    !closeReasonPieChart ||
+    !pnlRatioPieChart ||
+    !dailyCountChart ||
+    !takeProfitTimeChart ||
+    !stopLossTimeChart
+  ) {
+    return;
+  }
 
   const trend = buildDailyPnlSeries();
   const trendHasData = trend.dates.length > 0;
@@ -391,6 +447,46 @@ function renderCharts() {
       ? []
       : [{ type: 'text', left: 'center', top: 'middle', style: { text: '暂无数据', fill: '#909399', fontSize: 14 } }],
   });
+
+  const tpDurationData = buildReasonDurationPie('止盈');
+  const tpHasData = tpDurationData.length > 0;
+  takeProfitTimeChart.setOption({
+    tooltip: { trigger: 'item' },
+    legend: { type: 'scroll', bottom: 0, textStyle: { color: '#606266' } },
+    color: ['#16a34a', '#22c55e', '#4ade80', '#84cc16', '#65a30d', '#0ea5a4', '#06b6d4', '#0284c7'],
+    series: [
+      {
+        type: 'pie',
+        radius: ['35%', '65%'],
+        center: ['50%', '42%'],
+        data: tpDurationData,
+        label: { formatter: (p: { name: string; percent: number }) => `${p.name}: ${p.percent.toFixed(RATE_DECIMALS)}%` },
+      },
+    ],
+    graphic: tpHasData
+      ? []
+      : [{ type: 'text', left: 'center', top: 'middle', style: { text: '暂无止盈数据', fill: '#909399', fontSize: 14 } }],
+  });
+
+  const slDurationData = buildReasonDurationPie('止损');
+  const slHasData = slDurationData.length > 0;
+  stopLossTimeChart.setOption({
+    tooltip: { trigger: 'item' },
+    legend: { type: 'scroll', bottom: 0, textStyle: { color: '#606266' } },
+    color: ['#dc2626', '#ef4444', '#f97316', '#f59e0b', '#eab308', '#d946ef', '#a855f7', '#7c3aed'],
+    series: [
+      {
+        type: 'pie',
+        radius: ['35%', '65%'],
+        center: ['50%', '42%'],
+        data: slDurationData,
+        label: { formatter: (p: { name: string; percent: number }) => `${p.name}: ${p.percent.toFixed(RATE_DECIMALS)}%` },
+      },
+    ],
+    graphic: slHasData
+      ? []
+      : [{ type: 'text', left: 'center', top: 'middle', style: { text: '暂无止损数据', fill: '#909399', fontSize: 14 } }],
+  });
 }
 
 /** 合约下拉：仅根据当前接口返回行生成，不再额外请求「全量订单」 */
@@ -446,14 +542,20 @@ onMounted(async () => {
     dailyCountChart = echarts.init(dailyCountRef.value);
     dailyCountChart.on('click', onDailyCountBarClick);
   }
+  if (takeProfitTimeRef.value) takeProfitTimeChart = echarts.init(takeProfitTimeRef.value);
+  if (stopLossTimeRef.value) stopLossTimeChart = echarts.init(stopLossTimeRef.value);
   renderCharts();
   resizeObserver = new ResizeObserver(() => {
     trendChart?.resize();
     closeReasonPieChart?.resize();
     pnlRatioPieChart?.resize();
     dailyCountChart?.resize();
+    takeProfitTimeChart?.resize();
+    stopLossTimeChart?.resize();
   });
-  [trendRef.value, closeReasonPieRef.value, pnlRatioPieRef.value, dailyCountRef.value].forEach((el) => el && resizeObserver?.observe(el));
+  [trendRef.value, closeReasonPieRef.value, pnlRatioPieRef.value, dailyCountRef.value, takeProfitTimeRef.value, stopLossTimeRef.value].forEach(
+    (el) => el && resizeObserver?.observe(el),
+  );
 });
 
 watch(
@@ -471,6 +573,8 @@ onBeforeUnmount(() => {
   closeReasonPieChart?.dispose();
   pnlRatioPieChart?.dispose();
   dailyCountChart?.dispose();
+  takeProfitTimeChart?.dispose();
+  stopLossTimeChart?.dispose();
 });
 </script>
 
@@ -574,7 +678,7 @@ onBeforeUnmount(() => {
 .charts-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(0, 1fr));
   gap: 8px;
   width: 100%;
   min-height: 0;

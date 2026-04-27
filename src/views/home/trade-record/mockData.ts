@@ -23,7 +23,7 @@ export interface TradeOrder {
   price: number;
 }
 
-/** 生成演示用 K 线与订单（买卖点位落在不同交易日上，便于折线串联） */
+/** 生成演示用 K 线与订单（多空点位落在不同交易日上，便于折线串联） */
 export function buildDemoDataset(): { bars: KlineBar[]; orders: TradeOrder[] } {
   const bars: KlineBar[] = [];
   let prevClose = 58.2 + Math.random() * 4;
@@ -52,8 +52,8 @@ export function buildDemoDataset(): { bars: KlineBar[]; orders: TradeOrder[] } {
       id: `TR-${bar.date}-${i}`,
       name:
         sides[i] === 'buy'
-          ? `买入 · BTC/USDT 永续 #${i + 1}`
-          : `卖出 · ETH/USDT 永续 #${i + 1}`,
+          ? `做多 · BTC/USDT 永续 #${i + 1}`
+          : `做空 · ETH/USDT 永续 #${i + 1}`,
       timeLabel,
       timestamp: ts,
       side: sides[i],

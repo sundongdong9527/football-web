@@ -18,10 +18,10 @@
         <span class="order-panel__sub">{{ filteredOrders.length }} 笔</span>
       </div>
       <div class="order-panel__filters">
-        <select v-model="statusFilter" class="order-panel__filter">
-          <option value="ALL">全部状态</option>
-          <option value="OPEN">OPEN</option>
-          <option value="CLOSED">CLOSED</option>
+        <select v-model="sideFilter" class="order-panel__filter">
+          <option value="ALL">全部方向</option>
+          <option value="buy">做多</option>
+          <option value="sell">做空</option>
         </select>
         <select v-model="closeReasonFilter" class="order-panel__filter">
           <option value="ALL">全部平仓原因</option>
@@ -56,7 +56,7 @@
         <div class="order-item__meta">
           <span class="order-item__time">{{ item.timeLabel }}</span>
           <span class="order-item__tag" :data-side="item.side">
-            {{ item.side === 'buy' ? '买' : '卖' }}
+            {{ item.side === 'buy' ? '做多' : '做空' }}
           </span>
         </div>
       </li>
@@ -79,7 +79,7 @@ const emit = defineEmits<{
   'update:queryDate': [date: string];
 }>();
 
-const statusFilter = ref<'ALL' | 'OPEN' | 'CLOSED'>('CLOSED');
+const sideFilter = ref<'ALL' | 'buy' | 'sell'>('ALL');
 const closeReasonFilter = ref<string>('ALL');
 const datePickerRef = ref<{ handleClose?: () => void } | null>(null);
 const localQueryDate = ref(props.queryDate);
@@ -97,9 +97,8 @@ const closeReasonOptions = computed(() => {
 
 const filteredOrders = computed(() => {
   return props.orders.filter((item) => {
-    const statusMatched =
-      statusFilter.value === 'ALL' || (item.status ?? '').toUpperCase() === statusFilter.value;
-    if (!statusMatched) return false;
+    const sideMatched = sideFilter.value === 'ALL' || item.side === sideFilter.value;
+    if (!sideMatched) return false;
     if (closeReasonFilter.value === 'ALL') return true;
     return (item.closeReasonText ?? '').trim() === closeReasonFilter.value;
   });
