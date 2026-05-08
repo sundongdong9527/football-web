@@ -85,7 +85,7 @@
         <template #header>
           <div class="chart-card__header-row">
             <span>每日交易次数</span>
-            <span class="chart-card__hint">蓝=当日净盈利，黄=净亏损，灰=持平；点击柱子跳转该日交易记录</span>
+            <span class="chart-card__hint">堆叠：蓝=盈利笔数，黄=亏损笔数，灰=持平；点击柱子跳转该日交易记录</span>
           </div>
         </template>
         <div ref="dailyCountRef" class="chart chart--bar-clickable"></div>
@@ -124,10 +124,11 @@ import type { ECharts } from 'echarts/core';
 const MONEY_DECIMALS = 2;
 const RATE_DECIMALS = 2;
 
-/** 每日交易次数柱：按当日净盈亏（与盈亏趋势一致）着色 */
-const DAILY_BAR_PROFIT = '#409eff';
-const DAILY_BAR_LOSS = '#e6a23c';
-const DAILY_BAR_FLAT = '#c0c4cc';
+/** 每日交易次数堆叠柱：盈利蓝、亏损黄 */
+const DAILY_STACK_WIN = '#409eff';
+/** 堆叠柱：亏损笔数 */
+const DAILY_STACK_LOSS = '#eab308';
+const DAILY_STACK_FLAT = '#cbd5e1';
 
 interface TradeStatRow {
   instId?: string;
@@ -310,16 +311,35 @@ function buildPnlRatioPie() {
   return out.filter((x) => x.value > 0);
 }
 
-function buildDailyCount() {
-  const map = new Map<string, number>();
+/** 按平仓日统计：盈利 / 亏损 / 持平（pnl===0）笔数，用于堆叠柱 */
+function buildDailyTradeStackCounts() {
+  const winByDay = new Map<string, number>();
+  const lossByDay = new Map<string, number>();
+  const flatByDay = new Map<string, number>();
   for (const r of rows.value) {
     if (!hasValidCloseTime(r)) continue;
     const d = dayjs(r.closeTime!).format('YYYY-MM-DD');
     if (!d || d === 'Invalid Date') continue;
-    map.set(d, (map.get(d) ?? 0) + 1);
+    const pnl = parseNum(r.pnl);
+    if (pnl > 0) {
+      winByDay.set(d, (winByDay.get(d) ?? 0) + 1);
+    } else if (pnl < 0) {
+      lossByDay.set(d, (lossByDay.get(d) ?? 0) + 1);
+    } else {
+      flatByDay.set(d, (flatByDay.get(d) ?? 0) + 1);
+    }
   }
-  const dates = Array.from(map.keys()).sort();
-  return { dates, values: dates.map((d) => map.get(d) ?? 0) };
+  const dateSet = new Set<string>();
+  for (const m of [winByDay, lossByDay, flatByDay]) {
+    for (const k of m.keys()) dateSet.add(k);
+  }
+  const dates = Array.from(dateSet).sort();
+  return {
+    dates,
+    wins: dates.map((day) => winByDay.get(day) ?? 0),
+    losses: dates.map((day) => lossByDay.get(day) ?? 0),
+    flats: dates.map((day) => flatByDay.get(day) ?? 0),
+  };
 }
 
 function buildReasonDurationPie(targetReason: '止盈' | '止损') {
@@ -418,32 +438,45 @@ function renderCharts() {
       : [{ type: 'text', left: 'center', top: 'middle', style: { text: '暂无数据', fill: '#909399', fontSize: 14 } }],
   });
 
-  const dailyCount = buildDailyCount();
-  const dailyCountHasData = dailyCount.dates.length > 0;
-  const pnlByDay = new Map<string, number>();
-  for (let i = 0; i < trend.dates.length; i++) {
-    pnlByDay.set(trend.dates[i]!, trend.values[i]!);
-  }
-  const dailyBarData = dailyCount.dates.map((d, i) => {
-    const pnl = pnlByDay.get(d) ?? 0;
-    const color = pnl > 0 ? DAILY_BAR_PROFIT : pnl < 0 ? DAILY_BAR_LOSS : DAILY_BAR_FLAT;
-    return {
-      value: dailyCount.values[i]!,
-      itemStyle: { color, cursor: 'pointer' as const },
-    };
-  });
+  const dailyStack = buildDailyTradeStackCounts();
+  const dailyStackHasData = dailyStack.dates.length > 0;
   dailyCountChart.setOption({
-    tooltip: { trigger: 'axis' },
-    grid: { left: 40, right: 20, top: 20, bottom: 30 },
-    xAxis: { type: 'category', data: dailyCount.dates },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+    },
+    legend: {
+      data: ['亏损', '盈利', '持平'],
+      top: 0,
+      textStyle: { color: '#606266' },
+    },
+    grid: { left: 40, right: 20, top: 36, bottom: 30 },
+    xAxis: { type: 'category', data: dailyStack.dates },
     yAxis: { type: 'value', axisLabel: { formatter: (v: number) => v.toFixed(0) } },
     series: [
       {
+        name: '亏损',
         type: 'bar',
-        data: dailyBarData,
+        stack: 'daily',
+        data: dailyStack.losses,
+        itemStyle: { color: DAILY_STACK_LOSS, cursor: 'pointer' as const },
+      },
+      {
+        name: '盈利',
+        type: 'bar',
+        stack: 'daily',
+        data: dailyStack.wins,
+        itemStyle: { color: DAILY_STACK_WIN, cursor: 'pointer' as const },
+      },
+      {
+        name: '持平',
+        type: 'bar',
+        stack: 'daily',
+        data: dailyStack.flats,
+        itemStyle: { color: DAILY_STACK_FLAT, cursor: 'pointer' as const },
       },
     ],
-    graphic: dailyCountHasData
+    graphic: dailyStackHasData
       ? []
       : [{ type: 'text', left: 'center', top: 'middle', style: { text: '暂无数据', fill: '#909399', fontSize: 14 } }],
   });

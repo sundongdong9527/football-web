@@ -43,6 +43,8 @@ interface DetailPeakItem {
   name?: string;
   dtime?: string;
   value?: number | string;
+  /** 与 PeakInfo#getRatio 一致：峰价 / 参考谷 */
+  ratio?: number | string;
   peakIndex?: number;
   peakTime?: string;
   peakValue?: number | string;
@@ -137,6 +139,7 @@ interface PeakLinePoint {
   time: string;
   value: number;
   name?: string;
+  ratio?: number | null;
 }
 
 function buildPeakValleyLineData(detail: TradeDetail | null, dates: string[]): PeakLinePoint[] {
@@ -157,17 +160,12 @@ function buildPeakValleyLineData(detail: TradeDetail | null, dates: string[]): P
     }
   }
 
-  // 新格式：allPeaks = [{ name, value, dtime }, ...]
+  // allPeaks：新格式 { name, value, dtime, ratio? } 或旧格式 { peakTime, peakValue }；合并为一点时保留 ratio
   for (const row of detail?.allPeaks ?? []) {
-    const t = snapToNearestAxisTime(toAxisTime(row.dtime ?? ''), dates);
-    const v = normalizeNumber(row.value);
-    if (t && v !== null) points.push({ time: t, value: v, name: row.name });
-  }
-  // 兼容旧格式 allPeaks = [{ peakTime, peakValue }, ...]
-  for (const row of detail?.allPeaks ?? []) {
-    const t = snapToNearestAxisTime(toAxisTime(row.peakTime ?? ''), dates);
-    const v = normalizeNumber(row.peakValue);
-    if (t && v !== null) points.push({ time: t, value: v, name: row.name });
+    const ratio = normalizeNumber(row.ratio);
+    const t = snapToNearestAxisTime(toAxisTime(row.dtime ?? row.peakTime ?? ''), dates);
+    const v = normalizeNumber(row.value ?? row.peakValue);
+    if (t && v !== null) points.push({ time: t, value: v, name: row.name, ratio });
   }
 
   for (const row of detail?.allValleys ?? []) {
@@ -178,15 +176,19 @@ function buildPeakValleyLineData(detail: TradeDetail | null, dates: string[]): P
 
   points.sort((a, b) => dayjs(a.time).valueOf() - dayjs(b.time).valueOf());
 
-  const seen = new Set<string>();
-  const lineData: PeakLinePoint[] = [];
+  const byKey = new Map<string, PeakLinePoint>();
   for (const p of points) {
     const key = `${p.time}_${p.value}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    lineData.push(p);
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, p);
+      continue;
+    }
+    if ((prev.ratio == null || !Number.isFinite(prev.ratio)) && p.ratio != null && Number.isFinite(p.ratio)) {
+      byKey.set(key, { ...prev, ratio: p.ratio });
+    }
   }
-  return lineData;
+  return Array.from(byKey.values()).sort((a, b) => dayjs(a.time).valueOf() - dayjs(b.time).valueOf());
 }
 
 function buildOption(detail: TradeDetail | null) {
@@ -407,6 +409,40 @@ function buildOption(detail: TradeDetail | null) {
         lineStyle: { width: 2, color: PEAK_VALLEY_COLOR, type: 'solid' },
         itemStyle: { color: PEAK_VALLEY_COLOR },
         z: 5,
+        tooltip: {
+          show: true,
+          trigger: 'item',
+          backgroundColor: 'rgba(255, 255, 255, 0.96)',
+          borderColor: '#ebedf0',
+          textStyle: { color: '#121214', fontSize: 12 },
+          extraCssText: 'box-shadow:0 4px 16px rgba(18,18,20,0.08);',
+          /** ECharts 折线 tooltip 里 params.data 常被压成只剩 value/label，ratio 用 dataIndex 回查 peakLine */
+          formatter(params: { dataIndex?: number; value?: unknown }) {
+            let idx =
+              typeof params.dataIndex === 'number' && params.dataIndex >= 0 && params.dataIndex < peakLine.length
+                ? params.dataIndex
+                : -1;
+            if (idx < 0 && Array.isArray(params.value) && params.value.length >= 2) {
+              const t = String(params.value[0]);
+              const y = Number(params.value[1]);
+              idx = peakLine.findIndex((p) => p.time === t && p.value === y);
+            }
+            if (idx < 0 || idx >= peakLine.length) return '';
+            const pt = peakLine[idx];
+            const axisTime = pt.time;
+            const y = pt.value;
+            const nm = pt.name ?? '';
+            const ratio = pt.ratio != null && Number.isFinite(pt.ratio) ? pt.ratio : null;
+            const ratioLine =
+              ratio != null
+                ? `<br/><span style="color:#707a8a">峰谷比</span> <span style="font-weight:600">${ratio.toFixed(
+                    4,
+                  )}</span><span style="color:#707a8a;font-size:11px">（峰/参考谷）</span>`
+                : '';
+            const title = nm ? `<div style="font-weight:600;margin-bottom:4px">${nm}</div>` : '';
+            return `${title}<div style="margin-bottom:2px">${axisTime}</div>价 ${formatPrice(y)}${ratioLine}`;
+          },
+        },
       },
       {
         name: '开平仓连线',
