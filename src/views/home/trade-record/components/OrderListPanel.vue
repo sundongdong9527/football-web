@@ -16,7 +16,7 @@
             @change="handleDateChange"
           />
         </div>
-        <span class="order-panel__sub">{{ filteredOrders.length }} 笔</span>
+        <span class="order-panel__sub">{{ sidebarCountLine }}</span>
       </div>
       <div v-if="variant === 'default'" class="order-panel__filters">
         <select v-model="sideFilter" class="order-panel__filter">
@@ -43,7 +43,16 @@
         @click="handleSelect(item.id)"
         @keydown.enter="handleSelect(item.id)"
       >
-        <div class="order-item__name">{{ item.name }}</div>
+        <div class="order-item__name-row">
+          <span class="order-item__name">{{ item.name }}</span>
+          <span
+            v-if="variant === 'history'"
+            class="order-item__hist-flag"
+            :data-on="item.historyTradedOnSelectedDate === true"
+          >
+            {{ item.historyTradedOnSelectedDate ? '当日成交' : '当日无成交' }}
+          </span>
+        </div>
         <template v-if="variant === 'default'">
           <div class="order-item__reason-row">
             <span class="order-item__reason">{{ item.closeReasonText || item.status || '-' }}</span>
@@ -92,7 +101,16 @@ const props = withDefaults(
   { variant: 'default' },
 );
 
-const listTitle = computed(() => (props.variant === 'history' ? '历史订单' : '成交订单'));
+const listTitle = computed(() => (props.variant === 'history' ? '合约列表' : '成交订单'));
+
+const sidebarCountLine = computed(() => {
+  if (props.variant === 'history') {
+    const list = filteredOrders.value;
+    const traded = list.filter((x) => x.historyTradedOnSelectedDate === true).length;
+    return `共 ${list.length} 个 · 所选日有成交 ${traded} 个`;
+  }
+  return `${filteredOrders.value.length} 笔`;
+});
 
 const emit = defineEmits<{
   'update:modelValue': [id: string | null];
@@ -360,11 +378,35 @@ function handleDateChange(date: string | null) {
   }
 }
 
+.order-item__name-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
 .order-item__name {
   font-size: 13px;
   color: var(--tr-text);
   line-height: 1.45;
-  margin-bottom: 4px;
+  min-width: 0;
+  word-break: break-all;
+}
+
+.order-item__hist-flag {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: var(--tr-muted);
+  background: rgba(112, 122, 138, 0.12);
+
+  &[data-on='true'] {
+    color: var(--okx-rise);
+    background: rgba(14, 203, 129, 0.14);
+  }
 }
 
 .order-item__reason {

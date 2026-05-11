@@ -7,16 +7,16 @@
   >
     <el-card shadow="never" class="stats-filter-card">
       <div class="stats-filter-row">
-        <el-select v-model="filters.instId" clearable placeholder="合约ID筛选" class="filter-item">
+        <el-select v-model="filters.instId" clearable placeholder="合约ID筛选" class="filter-item filter-item--select">
           <el-option label="全部合约" value="" />
           <el-option v-for="id in instOptions" :key="id" :label="id" :value="id" />
         </el-select>
-        <el-select v-model="filters.side" clearable placeholder="方向筛选" class="filter-item">
+        <el-select v-model="filters.side" clearable placeholder="方向筛选" class="filter-item filter-item--select">
           <el-option label="全部方向" value="" />
           <el-option label="LONG" value="LONG" />
           <el-option label="SHORT" value="SHORT" />
         </el-select>
-        <el-select v-model="filters.status" clearable placeholder="状态筛选" class="filter-item">
+        <el-select v-model="filters.status" clearable placeholder="状态筛选" class="filter-item filter-item--select">
           <el-option label="全部状态" value="" />
           <el-option label="OPEN" value="OPEN" />
           <el-option label="CLOSED" value="CLOSED" />
@@ -671,6 +671,9 @@ onBeforeUnmount(() => {
     border-radius: 8px;
     min-height: 34px;
   }
+}
+
+.filter-item--select {
   :deep(.el-input__inner) {
     text-align: center;
   }

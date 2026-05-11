@@ -1,9 +1,26 @@
 <template>
   <section class="kline-panel">
     <header class="kline-panel__head">
-      <div>
-        <h2 class="kline-panel__title">{{ chartTitle }}</h2>
-        <p v-if="focusHint" class="kline-panel__hint">{{ focusHint }}</p>
+      <div class="kline-panel__head-main">
+        <div class="kline-panel__head-titles">
+          <h2 class="kline-panel__title">{{ chartTitle }}</h2>
+          <p v-if="focusHint" class="kline-panel__hint">{{ focusHint }}</p>
+        </div>
+        <div v-if="showAnalysisButton" class="kline-panel__head-actions">
+          <el-select
+            v-model="analysisSignalAt"
+            placeholder="仿真时刻(15m)"
+            class="kline-panel__analysis-slot"
+          >
+            <el-option
+              v-for="opt in fifteenMinSlotOptions"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value"
+            />
+          </el-select>
+          <el-button type="primary" plain size="small" @click="emit('analyze')">分析</el-button>
+        </div>
       </div>
       <div class="kline-panel__legend">
         <span class="dot kline">K线</span>
@@ -17,7 +34,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, defineModel, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import dayjs from 'dayjs';
 import echarts from '@/common/echarts';
 import type { ECharts } from 'echarts/core';
@@ -78,9 +95,50 @@ const props = withDefaults(
     chartTitle?: string;
     /** 为 true 时不绘制开仓/平仓点、连线及时间竖线（历史曲线页），仍保留 K 线、峰谷与 dataZoom */
     hideOpenCloseMarkers?: boolean;
+    /** 历史曲线页：展示「分析」按钮，点击向父组件抛出 analyze */
+    showAnalysisButton?: boolean;
+    /** 历史曲线：所选自然日 yyyy-MM-dd，用于生成当日 15 分钟整点下拉 */
+    historyQueryDate?: string;
   }>(),
-  { chartTitle: '行情走势', hideOpenCloseMarkers: false },
+  { chartTitle: '行情走势', hideOpenCloseMarkers: false, showAnalysisButton: false, historyQueryDate: '' },
 );
+
+/** 仿真分析截止时刻（与父组件双向绑定，须为当日某根 15m 的收盘时刻 yyyy-MM-dd HH:mm:ss） */
+const analysisSignalAt = defineModel<string>('analysisSignalAt', { default: '' });
+
+const fifteenMinSlotOptions = computed(() => {
+  const d = (props.historyQueryDate ?? '').trim();
+  if (!d || !dayjs(d, 'YYYY-MM-DD', true).isValid()) return [];
+  const opts: { label: string; value: string }[] = [];
+  for (let i = 0; i < 24 * 4; i++) {
+    const h = Math.floor(i / 4);
+    const m = (i % 4) * 15;
+    const hh = String(h).padStart(2, '0');
+    const mm = String(m).padStart(2, '0');
+    const value = `${d} ${hh}:${mm}:00`;
+    opts.push({ label: `${hh}:${mm}`, value });
+  }
+  return opts;
+});
+
+watch(
+  () => [props.historyQueryDate, props.showAnalysisButton, fifteenMinSlotOptions.value] as const,
+  () => {
+    if (!props.showAnalysisButton) return;
+    const allowed = new Set(fifteenMinSlotOptions.value.map((o) => o.value));
+    if (!allowed.size) return;
+    const cur = (analysisSignalAt.value ?? '').trim();
+    if (!allowed.has(cur)) {
+      const d = (props.historyQueryDate ?? '').trim();
+      analysisSignalAt.value = `${d} 23:45:00`;
+    }
+  },
+  { immediate: true },
+);
+
+const emit = defineEmits<{
+  analyze: [];
+}>();
 
 const chartRef = ref<HTMLElement | null>(null);
 const chart = shallowRef<ECharts | null>(null);
@@ -590,10 +648,41 @@ watch(
 .kline-panel__head {
   flex-shrink: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   padding: 16px 20px 8px;
   gap: 16px;
+}
+
+.kline-panel__head-main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.kline-panel__head-titles {
+  flex: 1;
+  min-width: 0;
+}
+
+.kline-panel__head-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.kline-panel__analysis-slot {
+  width: 112px;
+}
+
+:deep(.kline-panel__analysis-slot .el-select__wrapper) {
+  min-height: 30px;
 }
 
 .kline-panel__title {
