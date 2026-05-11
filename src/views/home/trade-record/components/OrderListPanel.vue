@@ -1,9 +1,9 @@
 <template>
-  <aside class="order-panel">
+  <aside ref="orderPanelRoot" class="order-panel">
     <header class="order-panel__head">
       <div class="order-panel__head-main">
         <div class="order-panel__title-row">
-          <span class="order-panel__title">成交订单</span>
+          <span class="order-panel__title">{{ listTitle }}</span>
           <el-date-picker
             ref="datePickerRef"
             v-model="localQueryDate"
@@ -11,13 +11,14 @@
             value-format="YYYY-MM-DD"
             format="YYYY-MM-DD"
             :clearable="false"
+            :teleported="true"
             class="order-panel__date"
             @change="handleDateChange"
           />
         </div>
         <span class="order-panel__sub">{{ filteredOrders.length }} 笔</span>
       </div>
-      <div class="order-panel__filters">
+      <div v-if="variant === 'default'" class="order-panel__filters">
         <select v-model="sideFilter" class="order-panel__filter">
           <option value="ALL">全部方向</option>
           <option value="buy">做多</option>
@@ -43,8 +44,26 @@
         @keydown.enter="handleSelect(item.id)"
       >
         <div class="order-item__name">{{ item.name }}</div>
-        <div class="order-item__reason-row">
-          <span class="order-item__reason">{{ item.closeReasonText || item.status || '-' }}</span>
+        <template v-if="variant === 'default'">
+          <div class="order-item__reason-row">
+            <span class="order-item__reason">{{ item.closeReasonText || item.status || '-' }}</span>
+            <span
+              v-if="item.pnl !== null && item.pnl !== undefined"
+              class="order-item__pnl"
+              :class="{ 'is-profit': item.pnl >= 0, 'is-loss': item.pnl < 0 }"
+            >
+              {{ item.pnl >= 0 ? '+' : '' }}{{ Number(item.pnl).toFixed(2) }}
+            </span>
+          </div>
+          <div class="order-item__meta">
+            <span class="order-item__time">{{ item.timeLabel }}</span>
+            <span class="order-item__tag" :data-side="item.side">
+              {{ item.side === 'buy' ? '做多' : '做空' }}
+            </span>
+          </div>
+        </template>
+        <div v-else class="order-item__meta order-item__meta--history">
+          <span class="order-item__time">{{ item.timeLabel }}</span>
           <span
             v-if="item.pnl !== null && item.pnl !== undefined"
             class="order-item__pnl"
@@ -53,26 +72,27 @@
             {{ item.pnl >= 0 ? '+' : '' }}{{ Number(item.pnl).toFixed(2) }}
           </span>
         </div>
-        <div class="order-item__meta">
-          <span class="order-item__time">{{ item.timeLabel }}</span>
-          <span class="order-item__tag" :data-side="item.side">
-            {{ item.side === 'buy' ? '做多' : '做空' }}
-          </span>
-        </div>
       </li>
     </ul>
   </aside>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import type { TradeOrder } from '../mockData';
 
-const props = defineProps<{
-  orders: TradeOrder[];
-  modelValue: string | null;
-  queryDate: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    orders: TradeOrder[];
+    modelValue: string | null;
+    queryDate: string;
+    /** default：与交易记录一致；history：隐藏方向/原因筛选与展示，侧重 K 线走势 */
+    variant?: 'default' | 'history';
+  }>(),
+  { variant: 'default' },
+);
+
+const listTitle = computed(() => (props.variant === 'history' ? '历史订单' : '成交订单'));
 
 const emit = defineEmits<{
   'update:modelValue': [id: string | null];
@@ -81,8 +101,23 @@ const emit = defineEmits<{
 
 const sideFilter = ref<'ALL' | 'buy' | 'sell'>('ALL');
 const closeReasonFilter = ref<string>('ALL');
+const orderPanelRoot = ref<HTMLElement | null>(null);
 const datePickerRef = ref<{ handleClose?: () => void } | null>(null);
 const localQueryDate = ref(props.queryDate);
+
+/** 去掉日期输入焦点，避免 v-loading 结束后浏览器把焦点还回输入框导致面板再次弹出 */
+function blurDatePickerInput() {
+  nextTick(() => {
+    const root = orderPanelRoot.value;
+    if (!root) return;
+    const inner =
+      (root.querySelector('.order-panel__date .el-input__inner') as HTMLInputElement | null) ??
+      (root.querySelector('.order-panel__date input') as HTMLInputElement | null);
+    inner?.blur();
+    const ae = document.activeElement as HTMLElement | undefined;
+    if (ae && root.contains(ae)) ae.blur();
+  });
+}
 
 const closeReasonOptions = computed(() => {
   const set = new Set<string>();
@@ -128,6 +163,15 @@ watch(
   },
 );
 
+watch(
+  () => props.orders,
+  () => {
+    blurDatePickerInput();
+    requestAnimationFrame(() => blurDatePickerInput());
+  },
+  { flush: 'post' },
+);
+
 function handleSelect(id: string) {
   emit('update:modelValue', id);
 }
@@ -136,9 +180,9 @@ function handleDateChange(date: string | null) {
   if (!date) return;
   localQueryDate.value = date;
   datePickerRef.value?.handleClose?.();
-  setTimeout(() => {
-    emit('update:queryDate', date);
-  }, 0);
+  emit('update:queryDate', date);
+  blurDatePickerInput();
+  requestAnimationFrame(() => blurDatePickerInput());
 }
 </script>
 
@@ -357,6 +401,10 @@ function handleDateChange(date: string | null) {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.order-item__meta--history {
+  margin-top: 6px;
 }
 
 .order-item__time {

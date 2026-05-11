@@ -71,6 +71,14 @@ export default [
         component: () => import('@/views/home/trade-record/index.vue'),
       },
       {
+        path: 'token-history',
+        name: 'token-history',
+        meta: {
+          title: '历史曲线',
+        },
+        component: () => import('@/views/home/token-history/index.vue'),
+      },
+      {
         path: 'trade-stats',
         name: 'trade-stats',
         meta: {

@@ -85,7 +85,7 @@
         <template #header>
           <div class="chart-card__header-row">
             <span>每日交易次数</span>
-            <span class="chart-card__hint">堆叠：蓝=盈利笔数，黄=亏损笔数，灰=持平；点击柱子跳转该日交易记录</span>
+            <span class="chart-card__hint">堆叠：蓝=盈利笔数，黄=亏损笔数，灰=持平；点击柱子在新标签页打开该日交易记录</span>
           </div>
         </template>
         <div ref="dailyCountRef" class="chart chart--bar-clickable"></div>
@@ -154,7 +154,7 @@ const loading = ref(false);
 const rows = ref<TradeStatRow[]>([]);
 const instOptions = ref<string[]>([]);
 
-/** 进入页面：默认查「本月 至 今天」，避免空白或需手动点筛选 */
+/** 进入页面：默认查「本月 至 今天」 */
 function defaultDateRange(): [string, string] {
   const end = dayjs().format('YYYY-MM-DD');
   const start = dayjs().startOf('month').format('YYYY-MM-DD');
@@ -162,6 +162,28 @@ function defaultDateRange(): [string, string] {
 }
 
 const dateRange = ref<[string, string] | []>(defaultDateRange());
+
+/** 请求统计用的起止日期（纠正非法与起止颠倒） */
+function coerceStatsDateRange(): { start: string; end: string } {
+  let s: string;
+  let e: string;
+  if (Array.isArray(dateRange.value) && dateRange.value.length >= 2) {
+    s = String(dateRange.value[0] ?? '').trim();
+    e = String(dateRange.value[1] ?? '').trim();
+  } else {
+    const d = defaultDateRange();
+    s = d[0];
+    e = d[1];
+  }
+  if (!dayjs(s, 'YYYY-MM-DD', true).isValid()) s = dayjs().startOf('month').format('YYYY-MM-DD');
+  if (!dayjs(e, 'YYYY-MM-DD', true).isValid()) e = dayjs().format('YYYY-MM-DD');
+  if (dayjs(s).isAfter(e, 'day')) {
+    const t = s;
+    s = e;
+    e = t;
+  }
+  return { start: s, end: e };
+}
 
 const filters = reactive({
   instId: '',
@@ -191,7 +213,8 @@ function onDailyCountBarClick(params: unknown) {
   if (p.componentType !== 'series' || p.seriesType !== 'bar') return;
   const date = p.name?.trim();
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
-  void router.push({ name: 'trade-record', query: { date } });
+  const resolved = router.resolve({ name: 'trade-record', query: { date } });
+  window.open(resolved.href, '_blank', 'noopener,noreferrer');
 }
 
 function parseNum(v: unknown): number {
@@ -533,15 +556,15 @@ function syncInstOptionsFromRows() {
 async function fetchStats(manageLoading = true) {
   if (manageLoading) loading.value = true;
   try {
-    const [startTime, endTime] = Array.isArray(dateRange.value) ? dateRange.value : [];
+    const { start: startTime, end: endTime } = coerceStatsDateRange();
     const res = await post<TradeStatsResponse>({
       url: '/okx/okxPaperOrdersStats',
       data: {
         instId: filters.instId || undefined,
         side: filters.side || undefined,
         status: filters.status || undefined,
-        startTime: startTime || undefined,
-        endTime: endTime || undefined,
+        startTime,
+        endTime,
       },
     });
     rows.value = Array.isArray(res?.data) ? res.data : [];
@@ -783,4 +806,3 @@ onBeforeUnmount(() => {
   }
 }
 </style>
-

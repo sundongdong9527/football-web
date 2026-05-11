@@ -21,6 +21,8 @@ export interface TradeOrder {
   status?: string;
   barIndex: number;
   price: number;
+  /** 历史曲线页：列表来自 okx_history，详情请求用 instId */
+  historyInstId?: string;
 }
 
 /** 生成演示用 K 线与订单（多空点位落在不同交易日上，便于折线串联） */

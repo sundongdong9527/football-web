@@ -2,14 +2,14 @@
   <section class="kline-panel">
     <header class="kline-panel__head">
       <div>
-        <h2 class="kline-panel__title">行情走势</h2>
+        <h2 class="kline-panel__title">{{ chartTitle }}</h2>
         <p v-if="focusHint" class="kline-panel__hint">{{ focusHint }}</p>
       </div>
       <div class="kline-panel__legend">
         <span class="dot kline">K线</span>
         <span class="dot path">峰谷折线</span>
-        <span class="dot open">开仓</span>
-        <span class="dot close">平仓</span>
+        <span v-if="!hideOpenCloseMarkers" class="dot open">开仓</span>
+        <span v-if="!hideOpenCloseMarkers" class="dot close">平仓</span>
       </div>
     </header>
     <div ref="chartRef" class="kline-panel__chart" />
@@ -67,26 +67,24 @@ interface TradeDetail {
   lastThreePeaks?: DetailPeakItem[];
 }
 
-const props = defineProps<{
-  orders: TradeOrder[];
-  /** 当前选中的订单 id，用于联动缩放与十字光标 */
-  selectedOrderId: string | null;
-  /** 当前选中订单的详情数据 */
-  detail: TradeDetail | null;
-}>();
+const props = withDefaults(
+  defineProps<{
+    orders: TradeOrder[];
+    /** 当前选中的订单 id，用于联动缩放与十字光标 */
+    selectedOrderId: string | null;
+    /** 当前选中订单的详情数据 */
+    detail: TradeDetail | null;
+    /** 面板主标题 */
+    chartTitle?: string;
+    /** 为 true 时不绘制开仓/平仓点、连线及时间竖线（历史曲线页），仍保留 K 线、峰谷与 dataZoom */
+    hideOpenCloseMarkers?: boolean;
+  }>(),
+  { chartTitle: '行情走势', hideOpenCloseMarkers: false },
+);
 
 const chartRef = ref<HTMLElement | null>(null);
 const chart = shallowRef<ECharts | null>(null);
 let ro: ResizeObserver | null = null;
-
-const focusHint = computed(() => {
-  if (!props.selectedOrderId) return '';
-  const o = props.orders.find((x) => x.id === props.selectedOrderId);
-  if (!o) return '';
-  const openText = props.detail?.openTime ? `开仓：${props.detail.openTime}` : `下单：${o.timeLabel}`;
-  const closeText = props.detail?.closeTime ? ` ｜ 平仓：${props.detail.closeTime}` : ' ｜ 未平仓';
-  return `${openText}${closeText}`;
-});
 
 function normalizeNumber(value: number | string | null | undefined): number | null {
   const num = Number(value);
@@ -102,6 +100,29 @@ function toAxisTime(value?: string | null): string {
   const d = dayjs(value);
   return d.isValid() ? d.format('YYYY-MM-DD HH:mm:ss') : value;
 }
+
+const focusHint = computed(() => {
+  if (!props.selectedOrderId) return '';
+  const o = props.orders.find((x) => x.id === props.selectedOrderId);
+  if (!o) return '';
+  if (props.hideOpenCloseMarkers) {
+    const s = props.detail?.openTime ? toAxisTime(props.detail.openTime) : '';
+    const e = props.detail?.closeTime ? toAxisTime(props.detail.closeTime) : '';
+    if (s && e) return `时间范围：${s} ～ ${e}`;
+    return o.timeLabel ? `已选：${o.name} · ${o.timeLabel}` : `已选：${o.name}`;
+  }
+  const openText = props.detail?.openTime ? `开仓：${props.detail.openTime}` : `下单：${o.timeLabel}`;
+  const closeText = props.detail?.closeTime ? ` ｜ 平仓：${props.detail.closeTime}` : ' ｜ 未平仓';
+  return `${openText}${closeText}`;
+});
+
+/** 初始 dataZoom 锚点：交易记录对齐开仓时刻；历史曲线对齐区间末端（通常为当日收盘附近） */
+const focusAnchorTime = computed(() => {
+  if (props.hideOpenCloseMarkers) {
+    return props.detail?.closeTime ?? props.detail?.openTime ?? null;
+  }
+  return props.detail?.openTime ?? null;
+});
 
 function snapToNearestAxisTime(targetTime: string, axisTimes: string[]): string {
   if (!targetTime || !axisTimes.length) return '';
@@ -216,13 +237,14 @@ function buildOption(detail: TradeDetail | null) {
     },
   }));
 
+  const showOrderMarks = !props.hideOpenCloseMarkers;
   const openTime = snapToNearestAxisTime(toAxisTime(detail?.openTime ?? ''), dates);
   const closeTime = snapToNearestAxisTime(toAxisTime(detail?.closeTime ?? ''), dates);
   const openPrice = normalizeNumber(detail?.openPrice);
   const closePrice = normalizeNumber(detail?.closePrice);
 
   const openMark =
-    openTime && openPrice !== null
+    showOrderMarks && openTime && openPrice !== null
       ? [
           {
             value: [openTime, openPrice],
@@ -238,7 +260,7 @@ function buildOption(detail: TradeDetail | null) {
         ]
       : [];
   const closeMark =
-    closeTime && closePrice !== null
+    showOrderMarks && closeTime && closePrice !== null
       ? [
           {
             value: [closeTime, closePrice],
@@ -254,26 +276,28 @@ function buildOption(detail: TradeDetail | null) {
         ]
       : [];
   const openCloseLinkData =
-    openTime && closeTime && openPrice !== null && closePrice !== null
+    showOrderMarks && openTime && closeTime && openPrice !== null && closePrice !== null
       ? [
           [openTime, openPrice],
           [closeTime, closePrice],
         ]
       : [];
   const timeMarkLine: Array<{ xAxis: string; lineStyle?: Record<string, unknown>; label?: Record<string, unknown> }> = [];
-  if (openTime) {
-    timeMarkLine.push({
-      xAxis: openTime,
-      lineStyle: { color: OKX_RISE, width: 1.2, type: 'dashed' },
-      label: { show: true, formatter: `开仓 ${toAxisTime(detail?.openTime ?? '')}`, color: OKX_RISE },
-    });
-  }
-  if (closeTime) {
-    timeMarkLine.push({
-      xAxis: closeTime,
-      lineStyle: { color: OKX_FALL, width: 1.2, type: 'dashed' },
-      label: { show: true, formatter: `平仓 ${toAxisTime(detail?.closeTime ?? '')}`, color: OKX_FALL },
-    });
+  if (showOrderMarks) {
+    if (openTime) {
+      timeMarkLine.push({
+        xAxis: openTime,
+        lineStyle: { color: OKX_RISE, width: 1.2, type: 'dashed' },
+        label: { show: true, formatter: `开仓 ${toAxisTime(detail?.openTime ?? '')}`, color: OKX_RISE },
+      });
+    }
+    if (closeTime) {
+      timeMarkLine.push({
+        xAxis: closeTime,
+        lineStyle: { color: OKX_FALL, width: 1.2, type: 'dashed' },
+        label: { show: true, formatter: `平仓 ${toAxisTime(detail?.closeTime ?? '')}`, color: OKX_FALL },
+      });
+    }
   }
 
   return {
@@ -525,7 +549,7 @@ onMounted(() => {
   });
   ro.observe(chartRef.value);
   void nextTick(() => {
-    focusBarByTime(props.detail?.openTime);
+    focusBarByTime(focusAnchorTime.value ?? undefined);
   });
 });
 
@@ -540,7 +564,7 @@ watch(
   () => props.detail,
   () => {
     render();
-    focusBarByTime(props.detail?.openTime);
+    focusBarByTime(focusAnchorTime.value ?? undefined);
   },
   { deep: true },
 );
@@ -549,7 +573,7 @@ watch(
   () => props.selectedOrderId,
   () => {
     if (!chart.value) return;
-    focusBarByTime(props.detail?.openTime);
+    focusBarByTime(focusAnchorTime.value ?? undefined);
   },
 );
 </script>
