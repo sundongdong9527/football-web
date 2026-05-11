@@ -5,6 +5,7 @@
         <div class="order-panel__title-row">
           <span class="order-panel__title">{{ listTitle }}</span>
           <el-date-picker
+            v-if="!hideDatePicker"
             ref="datePickerRef"
             v-model="localQueryDate"
             type="date"
@@ -15,8 +16,24 @@
             class="order-panel__date"
             @change="handleDateChange"
           />
+          <span v-else class="order-panel__date-readonly" title="查询日（本页由父组件固定）">
+            {{ localQueryDate }}
+          </span>
         </div>
-        <span class="order-panel__sub">{{ sidebarCountLine }}</span>
+        <div
+          v-if="variant === 'history'"
+          class="order-panel__sub order-panel__sub--history-head"
+        >
+          <span>{{ tokenCountLine }}</span>
+          <span
+            class="order-panel__day-dot"
+            :data-on="historyDayHasTrade"
+            role="img"
+            :aria-label="historyDayHasTrade ? '本日有成交' : '本日无成交'"
+            :title="historyDayHasTrade ? '本日有成交' : '本日无成交'"
+          ></span>
+        </div>
+        <span v-else class="order-panel__sub">{{ sidebarCountLine }}</span>
       </div>
       <div v-if="variant === 'default'" class="order-panel__filters">
         <select v-model="sideFilter" class="order-panel__filter">
@@ -47,11 +64,12 @@
           <span class="order-item__name">{{ item.name }}</span>
           <span
             v-if="variant === 'history'"
-            class="order-item__hist-flag"
+            class="order-item__hist-dot"
             :data-on="item.historyTradedOnSelectedDate === true"
-          >
-            {{ item.historyTradedOnSelectedDate ? '当日成交' : '当日无成交' }}
-          </span>
+            role="img"
+            :aria-label="item.historyTradedOnSelectedDate ? '所选日有成交' : '所选日无成交'"
+            :title="item.historyTradedOnSelectedDate ? '所选日有成交' : '所选日无成交'"
+          ></span>
         </div>
         <template v-if="variant === 'default'">
           <div class="order-item__reason-row">
@@ -71,13 +89,12 @@
             </span>
           </div>
         </template>
-        <div v-else class="order-item__meta order-item__meta--history">
+        <div
+          v-else-if="variant === 'history' && item.pnl !== null && item.pnl !== undefined"
+          class="order-item__meta order-item__meta--history"
+        >
           <span class="order-item__time">{{ item.timeLabel }}</span>
-          <span
-            v-if="item.pnl !== null && item.pnl !== undefined"
-            class="order-item__pnl"
-            :class="{ 'is-profit': item.pnl >= 0, 'is-loss': item.pnl < 0 }"
-          >
+          <span class="order-item__pnl" :class="{ 'is-profit': item.pnl >= 0, 'is-loss': item.pnl < 0 }">
             {{ item.pnl >= 0 ? '+' : '' }}{{ Number(item.pnl).toFixed(2) }}
           </span>
         </div>
@@ -97,20 +114,26 @@ const props = withDefaults(
     queryDate: string;
     /** default：与交易记录一致；history：隐藏方向/原因筛选与展示，侧重 K 线走势 */
     variant?: 'default' | 'history';
+    /** 为 true 时隐藏左侧日期选择（由父组件固定 queryDate，如历史曲线页用「今日」） */
+    hideDatePicker?: boolean;
   }>(),
-  { variant: 'default' },
+  { variant: 'default', hideDatePicker: false },
 );
 
 const listTitle = computed(() => (props.variant === 'history' ? '合约列表' : '成交订单'));
 
-const sidebarCountLine = computed(() => {
-  if (props.variant === 'history') {
-    const list = filteredOrders.value;
-    const traded = list.filter((x) => x.historyTradedOnSelectedDate === true).length;
-    return `共 ${list.length} 个 · 所选日有成交 ${traded} 个`;
-  }
-  return `${filteredOrders.value.length} 笔`;
+const historyTradedCount = computed(() => {
+  if (props.variant !== 'history') return 0;
+  return filteredOrders.value.filter((x) => x.historyTradedOnSelectedDate === true).length;
 });
+
+/** 所选日是否存在至少一笔平仓成交（与列表行绿/红逻辑一致，用于头部圆点） */
+const historyDayHasTrade = computed(() => historyTradedCount.value > 0);
+
+/** 与交易记录副标题同一结构：数量 + 单位（此处为合约/代币个数） */
+const tokenCountLine = computed(() => `${filteredOrders.value.length} 个`);
+
+const sidebarCountLine = computed(() => `${filteredOrders.value.length} 笔`);
 
 const emit = defineEmits<{
   'update:modelValue': [id: string | null];
@@ -244,6 +267,20 @@ function handleDateChange(date: string | null) {
   gap: 8px;
 }
 
+.order-panel__day-dot {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--okx-fall);
+  box-shadow: 0 0 0 2px rgba(245, 70, 92, 0.22);
+
+  &[data-on='true'] {
+    background: var(--okx-rise);
+    box-shadow: 0 0 0 2px rgba(14, 203, 129, 0.28);
+  }
+}
+
 .order-panel__title {
   font-size: 15px;
   font-weight: 600;
@@ -311,11 +348,35 @@ function handleDateChange(date: string | null) {
   right: 6px;
 }
 
+/** 隐藏日期选择器时仍展示当前查询日，避免历史曲线左侧「日期/时间」整块消失 */
+.order-panel__date-readonly {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  min-width: 100px;
+  padding: 0 10px;
+  border: 1px solid #d7dce5;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--tr-text);
+  background: linear-gradient(180deg, #fff 0%, #fbfcfe 100%);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
 .order-panel__sub {
   font-size: 12px;
   color: var(--tr-muted);
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.order-panel__sub--history-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .order-panel__filter {
@@ -394,18 +455,20 @@ function handleDateChange(date: string | null) {
   word-break: break-all;
 }
 
-.order-item__hist-flag {
+.order-item__hist-dot {
   flex-shrink: 0;
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 6px;
-  border-radius: 4px;
-  color: var(--tr-muted);
-  background: rgba(112, 122, 138, 0.12);
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--okx-fall);
+  box-shadow: 0 0 0 2px rgba(245, 70, 92, 0.2);
+  transition:
+    background 0.18s ease,
+    box-shadow 0.18s ease;
 
   &[data-on='true'] {
-    color: var(--okx-rise);
-    background: rgba(14, 203, 129, 0.14);
+    background: var(--okx-rise);
+    box-shadow: 0 0 0 2px rgba(14, 203, 129, 0.28);
   }
 }
 

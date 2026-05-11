@@ -2,7 +2,7 @@
   <el-dialog
     v-model="visible"
     :title="dialogTitle"
-    width="880px"
+    width="960px"
     destroy-on-close
     append-to-body
     class="no-trade-analysis-dialog"
@@ -10,10 +10,40 @@
     @closed="onClosed"
   >
     <div v-loading="loading" class="analysis-body">
+      <el-form class="analysis-slot-form" label-width="108px" @submit.prevent>
+        <el-form-item label="15m 断面">
+          <el-select
+            v-model="selectedSlot"
+            clearable
+            placeholder="不选：全日各断面汇总"
+            filterable
+            style="width: 100%; max-width: 320px"
+          >
+            <el-option label="全日汇总（各条件通过/未通过次数）" value="" />
+            <el-option v-for="o in slotOptions" :key="o.value" :label="o.label" :value="o.value" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+
       <p v-if="simulationTimeLine" class="analysis-meta">{{ simulationTimeLine }}</p>
       <p v-if="summary" class="analysis-summary">{{ summary }}</p>
 
-      <div v-if="checks.length" class="analysis-grid">
+      <div v-if="isAggregate && reasonStats.length" class="analysis-aggregate">
+        <el-table
+          :data="reasonStats"
+          border
+          stripe
+          size="small"
+          class="reason-stats-table"
+          :row-class-name="aggregateRowClassName"
+        >
+          <el-table-column prop="label" label="条件" min-width="220" show-overflow-tooltip />
+          <el-table-column prop="passCount" label="通过次数" width="110" align="right" />
+          <el-table-column prop="failCount" label="未通过次数" width="120" align="right" />
+        </el-table>
+      </div>
+
+      <div v-else-if="!isAggregate && checks.length" class="analysis-grid">
         <div class="analysis-col analysis-col--pass">
           <h4 class="analysis-block__title analysis-block__title--pass">已通过（{{ passedChecks.length }}）</h4>
           <ul class="analysis-list">
@@ -48,18 +78,19 @@
         </div>
       </div>
       <el-alert
-        v-else-if="!loading"
+        v-else-if="!loading && !((isAggregate && reasonStats.length) || (!isAggregate && checks.length))"
         type="info"
         :closable="false"
         show-icon
-        title="暂无分析项"
-        description="接口未返回 checks，请检查后端 /okx/okxHistoryNoTradeAnalysis。"
+        title="暂无分析数据"
+        description="请确认已选合约，且后端 /okx/okxHistoryNoTradeAnalysis 可用。"
       />
     </div>
   </el-dialog>
 </template>
 
 <script setup lang="ts">
+import dayjs from 'dayjs';
 import { computed, ref, watch } from 'vue';
 import { post } from '@/utils/http/axios';
 
@@ -68,6 +99,13 @@ export interface StrategyCheckRow {
   label: string;
   passed: boolean;
   detail?: string;
+}
+
+export interface ReasonStatRow {
+  key?: string;
+  label: string;
+  passCount: number;
+  failCount: number;
 }
 
 interface ApiEnvelope<T> {
@@ -80,8 +118,6 @@ const props = defineProps<{
   modelValue: boolean;
   instId: string;
   queryDate: string;
-  /** 仿真截止 yyyy-MM-dd HH:mm:ss，与 K 线页选择器一致 */
-  signalDateTime: string;
 }>();
 
 const emit = defineEmits<{
@@ -96,15 +132,58 @@ const visible = computed({
 const loading = ref(false);
 const summary = ref('');
 const checks = ref<StrategyCheckRow[]>([]);
+const reasonStats = ref<ReasonStatRow[]>([]);
+const responseMode = ref<'aggregate' | 'detail' | ''>('');
 const responseSignalAt = ref('');
+const selectedSlot = ref('');
 
-const passedChecks = computed(() => checks.value.filter((c) => c.passed));
-const failedChecks = computed(() => checks.value.filter((c) => !c.passed));
+function checkSortKey(c: StrategyCheckRow): string {
+  return String(c.key ?? c.label ?? '').trim();
+}
+
+function statSortKey(r: ReasonStatRow): string {
+  return String(r.key ?? r.label ?? '').trim();
+}
+
+/** 明细：已通过优先展示，同组内按 key/label 排序 */
+const passedChecks = computed(() =>
+  checks.value
+    .filter((c) => c.passed)
+    .slice()
+    .sort((a, b) => checkSortKey(a).localeCompare(checkSortKey(b), 'zh-CN')),
+);
+
+const failedChecks = computed(() =>
+  checks.value
+    .filter((c) => !c.passed)
+    .slice()
+    .sort((a, b) => checkSortKey(a).localeCompare(checkSortKey(b), 'zh-CN')),
+);
+const isAggregate = computed(() => responseMode.value === 'aggregate');
 
 const dialogTitle = computed(() => `策略仿真分析 · ${props.instId || '-'}`);
 
+const slotOptions = computed(() => {
+  const d = (props.queryDate ?? '').trim();
+  if (!d || !dayjs(d, 'YYYY-MM-DD', true).isValid()) return [];
+  const opts: { label: string; value: string }[] = [];
+  for (let i = 0; i < 24 * 4; i++) {
+    const h = Math.floor(i / 4);
+    const m = (i % 4) * 15;
+    const hh = String(h).padStart(2, '0');
+    const mm = String(m).padStart(2, '0');
+    const value = `${d} ${hh}:${mm}:00`;
+    opts.push({ label: `${d} ${hh}:${mm}`, value });
+  }
+  return opts;
+});
+
 const simulationTimeLine = computed(() => {
-  const t = (responseSignalAt.value || props.signalDateTime || '').trim();
+  if (isAggregate.value) {
+    const d = (props.queryDate || '').trim();
+    return d ? `统计日：${d}（全日断面汇总，按通过次数排序）` : '';
+  }
+  const t = (responseSignalAt.value || selectedSlot.value || '').trim();
   if (!t) return '';
   return `仿真截止时刻：${t}`;
 });
@@ -112,6 +191,8 @@ const simulationTimeLine = computed(() => {
 function onClosed() {
   summary.value = '';
   checks.value = [];
+  reasonStats.value = [];
+  responseMode.value = '';
   responseSignalAt.value = '';
 }
 
@@ -138,23 +219,70 @@ function normalizeChecks(raw: unknown): StrategyCheckRow[] {
     const detail = o.detail != null ? String(o.detail).trim() : o.reason != null ? String(o.reason).trim() : '';
     out.push({ key: o.key != null ? String(o.key) : undefined, label, passed, detail: detail || undefined });
   }
+  out.sort((a, b) => {
+    if (a.passed !== b.passed) return a.passed ? -1 : 1;
+    return checkSortKey(a).localeCompare(checkSortKey(b), 'zh-CN');
+  });
   return out;
+}
+
+function normalizeReasonStats(raw: unknown): ReasonStatRow[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ReasonStatRow[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const o = item as Record<string, unknown>;
+    const label = String(o.label ?? o.key ?? '').trim();
+    if (!label) continue;
+    const passCount = Number(o.passCount ?? 0) || 0;
+    const failCount = Number(o.failCount ?? 0) || 0;
+    out.push({
+      key: o.key != null ? String(o.key) : undefined,
+      label,
+      passCount,
+      failCount,
+    });
+  }
+  /** 按通过次数降序，未通过次数升序，再按 key/label */
+  out.sort((a, b) => {
+    if (b.passCount !== a.passCount) return b.passCount - a.passCount;
+    if (a.failCount !== b.failCount) return a.failCount - b.failCount;
+    return statSortKey(a).localeCompare(statSortKey(b), 'zh-CN');
+  });
+  return out;
+}
+
+function aggregateRowClassName({ row }: { row: ReasonStatRow }) {
+  if (row.passCount > 0 && row.failCount === 0) return 'reason-stat-row reason-stat-row--full-pass';
+  if (row.passCount === 0 && row.failCount > 0) return 'reason-stat-row reason-stat-row--never-pass';
+  return 'reason-stat-row reason-stat-row--mixed';
 }
 
 async function loadAnalysis() {
   if (!props.instId || !props.queryDate) return;
-  const signal = (props.signalDateTime || '').trim();
+  const slot = (selectedSlot.value ?? '').trim();
   loading.value = true;
   summary.value = '';
   checks.value = [];
+  reasonStats.value = [];
+  responseMode.value = '';
   responseSignalAt.value = '';
   try {
-    const res = await post<ApiEnvelope<{ summary?: string; checks?: unknown; strategies?: unknown; signalDateTime?: string }>>({
+    const res = await post<
+      ApiEnvelope<{
+        mode?: string;
+        summary?: string;
+        checks?: unknown;
+        strategies?: unknown;
+        reasonStats?: unknown;
+        signalDateTime?: string;
+      }>
+    >({
       url: '/okx/okxHistoryNoTradeAnalysis',
       data: {
         instId: props.instId,
         queryDate: props.queryDate,
-        ...(signal ? { signalDateTime: signal } : {}),
+        ...(slot ? { signalDateTime: slot } : {}),
       },
     });
     if (res?.result === false) {
@@ -162,10 +290,16 @@ async function loadAnalysis() {
       return;
     }
     const d = res?.data;
-    const rawChecks = d?.checks ?? d?.strategies;
-    checks.value = normalizeChecks(rawChecks);
+    const mode = (d?.mode && String(d.mode).trim()) || '';
+    responseMode.value = mode === 'aggregate' ? 'aggregate' : 'detail';
     summary.value = (d?.summary && String(d.summary).trim()) || '';
-    responseSignalAt.value = (d?.signalDateTime && String(d.signalDateTime).trim()) || signal;
+    if (mode === 'aggregate') {
+      reasonStats.value = normalizeReasonStats(d?.reasonStats);
+    } else {
+      const rawChecks = d?.checks ?? d?.strategies;
+      checks.value = normalizeChecks(rawChecks);
+      responseSignalAt.value = (d?.signalDateTime && String(d.signalDateTime).trim()) || slot;
+    }
   } catch {
     summary.value = '无法连接分析接口（/okx/okxHistoryNoTradeAnalysis）';
   } finally {
@@ -174,9 +308,18 @@ async function loadAnalysis() {
 }
 
 watch(
-  () => [props.modelValue, props.instId, props.queryDate, props.signalDateTime] as const,
+  () => props.modelValue,
+  (open) => {
+    if (open) {
+      selectedSlot.value = '';
+    }
+  },
+);
+
+watch(
+  () => [props.modelValue, props.instId, props.queryDate, selectedSlot.value] as const,
   ([open]) => {
-    if (open) void loadAnalysis();
+    if (open && props.instId) void loadAnalysis();
   },
 );
 </script>
@@ -184,28 +327,56 @@ watch(
 <style scoped lang="less">
 .analysis-body {
   min-height: 120px;
+  padding: 4px 2px 8px;
+}
+
+.analysis-slot-form {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(64, 158, 255, 0.06) 0%, rgba(14, 203, 129, 0.04) 100%);
+  border: 1px solid rgba(64, 158, 255, 0.12);
 }
 
 .analysis-meta {
   margin: 0 0 10px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--el-color-primary);
+  color: #0a7a52;
   font-variant-numeric: tabular-nums;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(14, 203, 129, 0.08);
+  border: 1px solid rgba(14, 203, 129, 0.2);
+  display: inline-block;
 }
 
 .analysis-summary {
-  margin: 0 0 14px;
+  margin: 0 0 16px;
   font-size: 13px;
-  line-height: 1.55;
-  color: var(--el-text-color-regular);
+  line-height: 1.6;
+  color: var(--el-text-color-primary);
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--el-fill-color-light);
+  border-left: 4px solid var(--el-color-primary);
+}
+
+.analysis-aggregate {
+  margin-top: 4px;
+}
+
+.reason-stats-table {
+  width: 100%;
+  border-radius: 10px;
+  overflow: hidden;
 }
 
 .analysis-grid {
   display: flex;
   align-items: stretch;
-  gap: 16px;
-  margin-top: 4px;
+  gap: 18px;
+  margin-top: 6px;
 }
 
 .analysis-col {
@@ -213,26 +384,38 @@ watch(
   min-width: 0;
   display: flex;
   flex-direction: column;
+  padding: 12px 12px 14px;
+  border-radius: 12px;
 }
 
 .analysis-block__title {
   flex-shrink: 0;
-  margin: 0 0 10px;
+  margin: 0 0 12px;
   font-size: 13px;
   font-weight: 700;
+  letter-spacing: 0.02em;
 
   &--fail {
-    color: var(--el-color-danger);
+    color: #c41e3a;
   }
 
   &--pass {
-    color: var(--el-color-success);
+    color: #0a7a52;
   }
 }
 
 .analysis-col--pass {
-  padding-right: 8px;
-  border-right: 1px solid var(--el-border-color-lighter);
+  padding-right: 14px;
+  border-right: none;
+  background: linear-gradient(180deg, rgba(14, 203, 129, 0.1) 0%, rgba(14, 203, 129, 0.02) 100%);
+  border: 1px solid rgba(14, 203, 129, 0.28);
+  box-shadow: 0 2px 8px rgba(14, 203, 129, 0.06);
+}
+
+.analysis-col--fail {
+  background: linear-gradient(180deg, rgba(245, 70, 92, 0.08) 0%, rgba(245, 70, 92, 0.02) 100%);
+  border: 1px solid rgba(245, 70, 92, 0.25);
+  box-shadow: 0 2px 8px rgba(245, 70, 92, 0.05);
 }
 
 @media (max-width: 720px) {
@@ -241,10 +424,11 @@ watch(
   }
 
   .analysis-col--pass {
-    padding-right: 0;
-    padding-bottom: 12px;
+    padding-right: 12px;
+    padding-bottom: 4px;
     border-right: none;
-    border-bottom: 1px solid var(--el-border-color-lighter);
+    border-bottom: none;
+    margin-bottom: 8px;
   }
 }
 
@@ -258,19 +442,21 @@ watch(
 }
 
 .analysis-row {
-  padding: 10px 12px;
-  border-radius: 8px;
+  padding: 11px 14px;
+  border-radius: 10px;
   border: 1px solid var(--el-border-color-lighter);
-  background: var(--el-fill-color-blank);
+  background: #fff;
 
   &.is-pass {
-    border-color: rgba(14, 203, 129, 0.35);
-    background: rgba(14, 203, 129, 0.06);
+    border-color: rgba(14, 203, 129, 0.45);
+    background: linear-gradient(135deg, rgba(14, 203, 129, 0.12) 0%, #fff 55%);
+    box-shadow: 0 1px 0 rgba(14, 203, 129, 0.12);
   }
 
   &.is-fail {
-    border-color: rgba(245, 70, 92, 0.35);
-    background: rgba(245, 70, 92, 0.05);
+    border-color: rgba(245, 70, 92, 0.4);
+    background: linear-gradient(135deg, rgba(245, 70, 92, 0.1) 0%, #fff 55%);
+    box-shadow: 0 1px 0 rgba(245, 70, 92, 0.08);
   }
 }
 
@@ -297,10 +483,39 @@ watch(
 }
 </style>
 
-<!-- 弹窗 teleport 到 body，单独块覆盖 Element Plus 对 dialog body 的 max-height/滚动 -->
 <style lang="less">
+.no-trade-analysis-dialog.el-dialog .el-dialog__header {
+  padding: 16px 20px 12px;
+  margin-right: 0;
+  background: linear-gradient(90deg, rgba(64, 158, 255, 0.1) 0%, rgba(14, 203, 129, 0.08) 100%);
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.no-trade-analysis-dialog.el-dialog .el-dialog__title {
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: 0.02em;
+}
+
 .no-trade-analysis-dialog.el-dialog .el-dialog__body {
   max-height: none !important;
   overflow: visible !important;
+  padding-top: 12px;
+}
+
+.no-trade-analysis-dialog .el-table .reason-stat-row--full-pass > td.el-table__cell {
+  background: rgba(14, 203, 129, 0.14) !important;
+}
+
+.no-trade-analysis-dialog .el-table .reason-stat-row--never-pass > td.el-table__cell {
+  background: rgba(245, 70, 92, 0.12) !important;
+}
+
+.no-trade-analysis-dialog .el-table .reason-stat-row--mixed > td.el-table__cell {
+  background: rgba(250, 173, 20, 0.08) !important;
+}
+
+.no-trade-analysis-dialog .el-table .reason-stat-row td.el-table__cell:first-child {
+  font-weight: 600;
 }
 </style>

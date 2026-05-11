@@ -7,18 +7,6 @@
           <p v-if="focusHint" class="kline-panel__hint">{{ focusHint }}</p>
         </div>
         <div v-if="showAnalysisButton" class="kline-panel__head-actions">
-          <el-select
-            v-model="analysisSignalAt"
-            placeholder="仿真时刻(15m)"
-            class="kline-panel__analysis-slot"
-          >
-            <el-option
-              v-for="opt in fifteenMinSlotOptions"
-              :key="opt.value"
-              :label="opt.label"
-              :value="opt.value"
-            />
-          </el-select>
           <el-button type="primary" plain size="small" @click="emit('analyze')">分析</el-button>
         </div>
       </div>
@@ -34,7 +22,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineModel, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import dayjs from 'dayjs';
 import echarts from '@/common/echarts';
 import type { ECharts } from 'echarts/core';
@@ -97,43 +85,10 @@ const props = withDefaults(
     hideOpenCloseMarkers?: boolean;
     /** 历史曲线页：展示「分析」按钮，点击向父组件抛出 analyze */
     showAnalysisButton?: boolean;
-    /** 历史曲线：所选自然日 yyyy-MM-dd，用于生成当日 15 分钟整点下拉 */
+    /** 历史曲线：所选自然日 yyyy-MM-dd（与 K 线 detail 对齐） */
     historyQueryDate?: string;
   }>(),
   { chartTitle: '行情走势', hideOpenCloseMarkers: false, showAnalysisButton: false, historyQueryDate: '' },
-);
-
-/** 仿真分析截止时刻（与父组件双向绑定，须为当日某根 15m 的收盘时刻 yyyy-MM-dd HH:mm:ss） */
-const analysisSignalAt = defineModel<string>('analysisSignalAt', { default: '' });
-
-const fifteenMinSlotOptions = computed(() => {
-  const d = (props.historyQueryDate ?? '').trim();
-  if (!d || !dayjs(d, 'YYYY-MM-DD', true).isValid()) return [];
-  const opts: { label: string; value: string }[] = [];
-  for (let i = 0; i < 24 * 4; i++) {
-    const h = Math.floor(i / 4);
-    const m = (i % 4) * 15;
-    const hh = String(h).padStart(2, '0');
-    const mm = String(m).padStart(2, '0');
-    const value = `${d} ${hh}:${mm}:00`;
-    opts.push({ label: `${hh}:${mm}`, value });
-  }
-  return opts;
-});
-
-watch(
-  () => [props.historyQueryDate, props.showAnalysisButton, fifteenMinSlotOptions.value] as const,
-  () => {
-    if (!props.showAnalysisButton) return;
-    const allowed = new Set(fifteenMinSlotOptions.value.map((o) => o.value));
-    if (!allowed.size) return;
-    const cur = (analysisSignalAt.value ?? '').trim();
-    if (!allowed.has(cur)) {
-      const d = (props.historyQueryDate ?? '').trim();
-      analysisSignalAt.value = `${d} 23:45:00`;
-    }
-  },
-  { immediate: true },
 );
 
 const emit = defineEmits<{

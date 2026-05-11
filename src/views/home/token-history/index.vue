@@ -13,11 +13,9 @@
         :orders="orders"
       />
       <TradeKlinePanel
-        v-model:analysis-signal-at="analysisSignalAt"
         chart-title="代币历史走势"
         hide-open-close-markers
         show-analysis-button
-        :history-query-date="queryDate"
         :orders="orders"
         :selected-order-id="selectedId"
         :detail="selectedDetail"
@@ -28,7 +26,6 @@
       v-model="analysisVisible"
       :inst-id="selectedInstIdForAnalysis"
       :query-date="queryDate"
-      :signal-date-time="analysisSignalAt"
     />
   </div>
 </template>
@@ -38,11 +35,10 @@
  * 左侧列表：拆两个接口
  * - POST /okx/okxHistoryAllDistinctInstIds { barType } → data: string[] 全表 distinct instId（结果写入 sessionStorage 缓存）
  * - POST /okx/okxHistoryInstIdsTradedOnDate { queryDate } → data: string[] 所选自然日有成交的 instId
- * 分析：POST /okx/okxHistoryNoTradeAnalysis { instId, queryDate, signalDateTime? }
+ * 分析：POST /okx/okxHistoryNoTradeAnalysis { instId, queryDate } 全日汇总；加 signalDateTime 为单断面明细。
  */
 import dayjs from 'dayjs';
 import { computed, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
 import OrderListPanel from '../trade-record/components/OrderListPanel.vue';
 import TradeKlinePanel from '../trade-record/components/TradeKlinePanel.vue';
 import { type TradeOrder } from '../trade-record/mockData';
@@ -106,13 +102,6 @@ function writeSessionAllInstIds(ids: string[]) {
 function normalizeStringArray(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
   return v.map((x) => String(x).trim()).filter(Boolean);
-}
-
-function resolveQueryDate(q: unknown): string {
-  const raw = typeof q === 'string' ? q : Array.isArray(q) ? String(q[0] ?? '') : '';
-  const t = raw.trim();
-  if (t && dayjs(t, 'YYYY-MM-DD', true).isValid()) return dayjs(t, 'YYYY-MM-DD').format('YYYY-MM-DD');
-  return dayjs().format('YYYY-MM-DD');
 }
 
 /** 新：hist|{instId}；兼容旧：hist|{yyyy-MM-dd}|{instId} */
@@ -181,25 +170,15 @@ async function loadInstIdsTradedOnSelectedDate(): Promise<Set<string>> {
   }
 }
 
-const route = useRoute();
 const orders = ref<TradeOrder[]>([]);
 const selectedId = ref<string | null>(null);
 const selectedDetail = ref<OkxOrderDetail | null>(null);
-const queryDate = ref(resolveQueryDate(route.query.date));
+/** 默认当天，可在左侧日期框修改 */
+const queryDate = ref(dayjs().format('YYYY-MM-DD'));
 const listLoading = ref(false);
 const detailLoading = ref(false);
 const pageLoading = computed(() => listLoading.value || detailLoading.value);
 const analysisVisible = ref(false);
-/** 分析仿真截止时刻（传给后端 signalDateTime） */
-const analysisSignalAt = ref('');
-
-watch(
-  () => queryDate.value,
-  (d) => {
-    analysisSignalAt.value = `${d} 23:45:00`;
-  },
-  { immediate: true },
-);
 
 const selectedInstIdForAnalysis = computed(() => {
   const id = selectedId.value;
@@ -257,13 +236,6 @@ async function fetchCurveDetail(orderId: string) {
     detailLoading.value = false;
   }
 }
-
-watch(
-  () => route.query.date,
-  () => {
-    queryDate.value = resolveQueryDate(route.query.date);
-  },
-);
 
 watch(
   () => queryDate.value,
