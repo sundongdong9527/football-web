@@ -20,19 +20,7 @@
             {{ localQueryDate }}
           </span>
         </div>
-        <div
-          v-if="variant === 'history'"
-          class="order-panel__sub order-panel__sub--history-head"
-        >
-          <span>{{ tokenCountLine }}</span>
-          <span
-            class="order-panel__day-dot"
-            :data-on="historyDayHasTrade"
-            role="img"
-            :aria-label="historyDayHasTrade ? '本日有成交' : '本日无成交'"
-            :title="historyDayHasTrade ? '本日有成交' : '本日无成交'"
-          ></span>
-        </div>
+        <span v-if="variant === 'history'" class="order-panel__sub">{{ tokenCountLine }}</span>
         <span v-else class="order-panel__sub">{{ sidebarCountLine }}</span>
       </div>
       <div v-if="variant === 'default'" class="order-panel__filters">
@@ -62,14 +50,6 @@
       >
         <div class="order-item__name-row">
           <span class="order-item__name">{{ item.name }}</span>
-          <span
-            v-if="variant === 'history'"
-            class="order-item__hist-dot"
-            :data-on="item.historyTradedOnSelectedDate === true"
-            role="img"
-            :aria-label="item.historyTradedOnSelectedDate ? '所选日有成交' : '所选日无成交'"
-            :title="item.historyTradedOnSelectedDate ? '所选日有成交' : '所选日无成交'"
-          ></span>
         </div>
         <template v-if="variant === 'default'">
           <div class="order-item__reason-row">
@@ -121,14 +101,6 @@ const props = withDefaults(
 );
 
 const listTitle = computed(() => (props.variant === 'history' ? '合约列表' : '成交订单'));
-
-const historyTradedCount = computed(() => {
-  if (props.variant !== 'history') return 0;
-  return filteredOrders.value.filter((x) => x.historyTradedOnSelectedDate === true).length;
-});
-
-/** 所选日是否存在至少一笔平仓成交（与列表行绿/红逻辑一致，用于头部圆点） */
-const historyDayHasTrade = computed(() => historyTradedCount.value > 0);
 
 /** 与交易记录副标题同一结构：数量 + 单位（此处为合约/代币个数） */
 const tokenCountLine = computed(() => `${filteredOrders.value.length} 个`);
@@ -267,20 +239,6 @@ function handleDateChange(date: string | null) {
   gap: 8px;
 }
 
-.order-panel__day-dot {
-  flex-shrink: 0;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--okx-fall);
-  box-shadow: 0 0 0 2px rgba(245, 70, 92, 0.22);
-
-  &[data-on='true'] {
-    background: var(--okx-rise);
-    box-shadow: 0 0 0 2px rgba(14, 203, 129, 0.28);
-  }
-}
-
 .order-panel__title {
   font-size: 15px;
   font-weight: 600;
@@ -373,12 +331,6 @@ function handleDateChange(date: string | null) {
   flex-shrink: 0;
 }
 
-.order-panel__sub--history-head {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
 .order-panel__filter {
   width: 100%;
   height: 30px;
@@ -453,23 +405,6 @@ function handleDateChange(date: string | null) {
   line-height: 1.45;
   min-width: 0;
   word-break: break-all;
-}
-
-.order-item__hist-dot {
-  flex-shrink: 0;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--okx-fall);
-  box-shadow: 0 0 0 2px rgba(245, 70, 92, 0.2);
-  transition:
-    background 0.18s ease,
-    box-shadow 0.18s ease;
-
-  &[data-on='true'] {
-    background: var(--okx-rise);
-    box-shadow: 0 0 0 2px rgba(14, 203, 129, 0.28);
-  }
 }
 
 .order-item__reason {

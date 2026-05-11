@@ -6,21 +6,35 @@
     element-loading-background="rgba(255,255,255,0.72)"
   >
     <div class="token-history-page__row">
-      <OrderListPanel
-        v-model="selectedId"
-        v-model:query-date="queryDate"
-        variant="history"
-        :orders="orders"
-      />
-      <TradeKlinePanel
-        chart-title="代币历史走势"
-        hide-open-close-markers
-        show-analysis-button
-        :orders="orders"
-        :selected-order-id="selectedId"
-        :detail="selectedDetail"
-        @analyze="analysisVisible = true"
-      />
+      <div
+        class="token-history-page__list-col"
+        v-loading="listLoading && listHydrated"
+        element-loading-text="加载合约列表…"
+        element-loading-background="rgba(255,255,255,0.65)"
+      >
+        <OrderListPanel
+          v-model="selectedId"
+          v-model:query-date="queryDate"
+          variant="history"
+          :orders="orders"
+        />
+      </div>
+      <div
+        class="token-history-page__chart-col"
+        v-loading="detailLoading && chartHydrated"
+        element-loading-text="加载 K 线…"
+        element-loading-background="rgba(255,255,255,0.55)"
+      >
+        <TradeKlinePanel
+          chart-title="代币历史走势"
+          hide-open-close-markers
+          show-analysis-button
+          :orders="orders"
+          :selected-order-id="selectedId"
+          :detail="selectedDetail"
+          @analyze="analysisVisible = true"
+        />
+      </div>
     </div>
     <NoTradeAnalysisDialog
       v-model="analysisVisible"
@@ -32,13 +46,13 @@
 
 <script setup lang="ts">
 /**
- * 左侧列表：拆两个接口
- * - POST /okx/okxHistoryAllDistinctInstIds { barType } → data: string[] 全表 distinct instId（结果写入 sessionStorage 缓存）
- * - POST /okx/okxHistoryInstIdsTradedOnDate { queryDate } → data: string[] 所选自然日有成交的 instId
- * 分析：POST /okx/okxHistoryNoTradeAnalysis { instId, queryDate } 全日汇总；加 signalDateTime 为单断面明细。
+ * 左侧列表：所选自然日内在 okx_history 中有已确认 15m K 的合约（有数据，非模拟成交）
+ * - POST /okx/okxHistoryInstIdsWithBarDataOnDate { queryDate, barType? } → data: string[] instId
+ * 改日防抖后整表重拉 + 刷新当前合约 K 线。
+ * 分析：POST /okx/okxHistoryNoTradeAnalysis { instId, queryDate } …
  */
 import dayjs from 'dayjs';
-import { computed, ref, watch } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import OrderListPanel from '../trade-record/components/OrderListPanel.vue';
 import TradeKlinePanel from '../trade-record/components/TradeKlinePanel.vue';
 import { type TradeOrder } from '../trade-record/mockData';
@@ -75,30 +89,6 @@ interface ApiEnvelope<T> {
   data?: T;
 }
 
-/** 全量 instId 列表持久缓存（不按日筛选列表，仅加速首屏） */
-const SESSION_ALL_INST_KEY = 'football_okx_hist_all_inst_ids_v1';
-
-function readSessionAllInstIds(): string[] | null {
-  try {
-    const raw = sessionStorage.getItem(SESSION_ALL_INST_KEY);
-    if (!raw) return null;
-    const arr = JSON.parse(raw) as unknown;
-    if (!Array.isArray(arr)) return null;
-    const ids = arr.map((x) => String(x).trim()).filter(Boolean);
-    return ids.length ? ids : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeSessionAllInstIds(ids: string[]) {
-  try {
-    sessionStorage.setItem(SESSION_ALL_INST_KEY, JSON.stringify(ids));
-  } catch {
-    /* quota / 隐私模式 */
-  }
-}
-
 function normalizeStringArray(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
   return v.map((x) => String(x).trim()).filter(Boolean);
@@ -123,51 +113,32 @@ function parseHistoryRowId(id: string): { instId: string } | null {
   return { instId: rest };
 }
 
-function toHistoryTradeRow(instId: string, index: number, tradedOnDay: boolean): TradeOrder {
+function toHistoryTradeRow(instId: string, index: number): TradeOrder {
   return {
     id: makeHistoryRowId(instId),
     name: instId,
     historyInstId: instId,
     closeReasonText: '',
     pnl: null,
-    timeLabel: tradedOnDay ? '所选日有成交' : '所选日无成交',
+    timeLabel: '',
     timestamp: dayjs().valueOf() + index,
     side: 'buy',
     status: 'CLOSED',
     barIndex: 0,
     price: 0,
-    historyTradedOnSelectedDate: tradedOnDay,
   };
 }
 
-/** 全量 instId：优先读 session；没有则请求 AllDistinct 并写回 session */
-async function loadAllDistinctInstIds(): Promise<string[]> {
-  const fromSession = readSessionAllInstIds();
-  if (fromSession?.length) return fromSession;
-
+/** 所选日在 okx_history 中有已确认 15m K 的 instId（列表即「有数据」） */
+async function loadInstIdsWithBarDataOnDate(): Promise<string[]> {
   const res = await post<ApiEnvelope<unknown>>({
-    url: '/okx/okxHistoryAllDistinctInstIds',
-    data: { barType: '15m' },
+    url: '/okx/okxHistoryInstIdsWithBarDataOnDate',
+    data: { queryDate: queryDate.value, barType: '15m' },
   });
-  if (res?.result === false) throw new Error(String(res?.msg ?? 'allDistinct failed'));
-  const ids = normalizeStringArray(res?.data);
-  if (!ids.length) throw new Error('empty inst list');
-  writeSessionAllInstIds(ids);
-  return ids;
-}
-
-/** 所选日有成交的 instId */
-async function loadInstIdsTradedOnSelectedDate(): Promise<Set<string>> {
-  try {
-    const res = await post<ApiEnvelope<unknown>>({
-      url: '/okx/okxHistoryInstIdsTradedOnDate',
-      data: { queryDate: queryDate.value },
-    });
-    if (res?.result === false) return new Set();
-    return new Set(normalizeStringArray(res?.data));
-  } catch {
-    return new Set();
+  if (res?.result === false) {
+    throw new Error(String(res?.msg ?? 'withBarData failed'));
   }
+  return normalizeStringArray(res?.data);
 }
 
 const orders = ref<TradeOrder[]>([]);
@@ -177,7 +148,17 @@ const selectedDetail = ref<OkxOrderDetail | null>(null);
 const queryDate = ref(dayjs().format('YYYY-MM-DD'));
 const listLoading = ref(false);
 const detailLoading = ref(false);
-const pageLoading = computed(() => listLoading.value || detailLoading.value);
+/** 已有合约列表后，改日不再全屏遮罩，仅左侧小 loading */
+const listHydrated = ref(false);
+/** 首条 K 线拉过后，后续改日仅在右侧区域 loading，避免全屏 */
+const chartHydrated = ref(false);
+const pageLoading = computed(
+  () => (listLoading.value && !listHydrated.value) || (detailLoading.value && !chartHydrated.value),
+);
+
+/** 改日防抖（ms），减少日历连点时的接口与整表重算 */
+const QUERY_DATE_DEBOUNCE_MS = 320;
+let queryDateDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 const analysisVisible = ref(false);
 
 const selectedInstIdForAnalysis = computed(() => {
@@ -189,33 +170,31 @@ const selectedInstIdForAnalysis = computed(() => {
 async function fetchInstList() {
   listLoading.value = true;
   try {
-    let instIds: string[] = [];
-    try {
-      instIds = await loadAllDistinctInstIds();
-    } catch {
-      const fallback = readSessionAllInstIds();
-      if (!fallback?.length) {
-        orders.value = [];
-        selectedId.value = null;
-        return;
-      }
-      instIds = fallback;
-    }
-
-    const traded = await loadInstIdsTradedOnSelectedDate();
-    orders.value = instIds.map((instId, i) => toHistoryTradeRow(instId, i, traded.has(instId)));
+    const instIds = await loadInstIdsWithBarDataOnDate();
+    orders.value = instIds.map((instId, i) => toHistoryTradeRow(instId, i));
 
     if (!orders.value.some((o) => o.id === selectedId.value)) {
       selectedId.value = orders.value[0]?.id ?? null;
     }
+    listHydrated.value = orders.value.length > 0;
   } catch {
     orders.value = [];
     selectedId.value = null;
+    listHydrated.value = false;
   } finally {
     listLoading.value = false;
   }
 }
 
+async function onQueryDateEffect() {
+  await fetchInstList();
+  const sid = selectedId.value;
+  if (sid) {
+    await fetchCurveDetail(sid);
+  }
+}
+
+/** 左侧切换合约：只拉 K 线详情（/okx/okxHistoryCurveDetail），与「分析」弹窗（/okx/okxHistoryNoTradeAnalysis）无关 */
 async function fetchCurveDetail(orderId: string) {
   const row = orders.value.find((o) => o.id === orderId);
   const instId = row?.historyInstId ?? parseHistoryRowId(orderId)?.instId;
@@ -234,13 +213,25 @@ async function fetchCurveDetail(orderId: string) {
     selectedDetail.value = null;
   } finally {
     detailLoading.value = false;
+    chartHydrated.value = true;
   }
 }
 
 watch(
   () => queryDate.value,
   () => {
-    void fetchInstList();
+    if (!listHydrated.value) {
+      void fetchInstList();
+      return;
+    }
+    if (queryDateDebounceTimer) {
+      clearTimeout(queryDateDebounceTimer);
+      queryDateDebounceTimer = null;
+    }
+    queryDateDebounceTimer = setTimeout(() => {
+      queryDateDebounceTimer = null;
+      void onQueryDateEffect();
+    }, QUERY_DATE_DEBOUNCE_MS);
   },
   { immediate: true },
 );
@@ -256,6 +247,13 @@ watch(
   },
   { immediate: true },
 );
+
+onUnmounted(() => {
+  if (queryDateDebounceTimer) {
+    clearTimeout(queryDateDebounceTimer);
+    queryDateDebounceTimer = null;
+  }
+});
 </script>
 
 <style scoped lang="less">
@@ -286,13 +284,26 @@ watch(
   width: 100%;
 }
 
-.token-history-page__row > :first-child {
+.token-history-page__list-col {
   flex: 0 0 320px;
   max-width: 380px;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 
-.token-history-page__row > :last-child {
+.token-history-page__chart-col {
   flex: 1;
   min-width: 0;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+
+  > * {
+    flex: 1;
+    min-height: 0;
+  }
 }
 </style>

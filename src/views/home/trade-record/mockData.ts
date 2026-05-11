@@ -21,9 +21,9 @@ export interface TradeOrder {
   status?: string;
   barIndex: number;
   price: number;
-  /** 历史曲线页：列表来自 okx_history，详情请求用 instId */
+  /** 历史曲线页：列表来自「所选日有 K 线数据」接口，详情请求用 instId */
   historyInstId?: string;
-  /** 历史曲线页：所选日历日是否发生过该合约成交（由列表接口返回） */
+  /** 历史曲线页（旧）：所选日是否模拟成交；当前列表已不按此字段展示 */
   historyTradedOnSelectedDate?: boolean;
 }
 

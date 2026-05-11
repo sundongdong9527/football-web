@@ -194,6 +194,7 @@ function onClosed() {
   reasonStats.value = [];
   responseMode.value = '';
   responseSignalAt.value = '';
+  selectedSlot.value = '';
 }
 
 function toPassed(raw: unknown): boolean {
@@ -316,6 +317,10 @@ watch(
   },
 );
 
+/**
+ * 仅在弹窗打开（modelValue=true）时请求 /okx/okxHistoryNoTradeAnalysis。
+ * 点左侧列表不会走此处；列表切换只会改 instId，若弹窗未打开则不会请求分析接口。
+ */
 watch(
   () => [props.modelValue, props.instId, props.queryDate, selectedSlot.value] as const,
   ([open]) => {
