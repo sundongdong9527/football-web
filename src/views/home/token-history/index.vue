@@ -17,6 +17,7 @@
           v-model:query-date="queryDate"
           variant="history"
           :orders="orders"
+          :history-day-has-trade="historyDayHasTrade"
         />
       </div>
       <div
@@ -48,6 +49,7 @@
 /**
  * 左侧列表：所选自然日内在 okx_history 中有已确认 15m K 的合约（有数据，非模拟成交）
  * - POST /okx/okxHistoryInstIdsWithBarDataOnDate { queryDate, barType? } → data: string[] instId
+ * - POST /okx/okxHistoryInstIdsTradedOnDate { queryDate } → 当日有模拟平仓的 instId，用于列表右侧「有成交 / 无」标注
  * 改日防抖后整表重拉 + 刷新当前合约 K 线。
  * 分析：POST /okx/okxHistoryNoTradeAnalysis { instId, queryDate } …
  */
@@ -65,6 +67,7 @@ interface OkxKlineItem {
   high: number | string;
   low: number | string;
   close: number | string;
+  vol?: number | string | null;
 }
 
 interface OkxPeakItem {
@@ -141,6 +144,20 @@ async function loadInstIdsWithBarDataOnDate(): Promise<string[]> {
   return normalizeStringArray(res?.data);
 }
 
+/** 所选自然日有模拟平仓成交的 instId（失败时返回空，不阻塞 K 线列表） */
+async function loadInstIdsTradedOnDate(): Promise<string[]> {
+  try {
+    const res = await post<ApiEnvelope<unknown>>({
+      url: '/okx/okxHistoryInstIdsTradedOnDate',
+      data: { queryDate: queryDate.value },
+    });
+    if (res?.result === false) return [];
+    return normalizeStringArray(res?.data);
+  } catch {
+    return [];
+  }
+}
+
 const orders = ref<TradeOrder[]>([]);
 const selectedId = ref<string | null>(null);
 const selectedDetail = ref<OkxOrderDetail | null>(null);
@@ -160,6 +177,8 @@ const pageLoading = computed(
 const QUERY_DATE_DEBOUNCE_MS = 320;
 let queryDateDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 const analysisVisible = ref(false);
+/** 所选自然日是否存在任意模拟平仓（头部圆点）；加载中或未拉取时为 undefined 不显示 */
+const historyDayHasTrade = ref<boolean | undefined>(undefined);
 
 const selectedInstIdForAnalysis = computed(() => {
   const id = selectedId.value;
@@ -169,9 +188,18 @@ const selectedInstIdForAnalysis = computed(() => {
 
 async function fetchInstList() {
   listLoading.value = true;
+  historyDayHasTrade.value = undefined;
   try {
-    const instIds = await loadInstIdsWithBarDataOnDate();
-    orders.value = instIds.map((instId, i) => toHistoryTradeRow(instId, i));
+    const [instIds, tradedIds] = await Promise.all([
+      loadInstIdsWithBarDataOnDate(),
+      loadInstIdsTradedOnDate(),
+    ]);
+    historyDayHasTrade.value = tradedIds.length > 0;
+    const tradedSet = new Set(tradedIds);
+    orders.value = instIds.map((instId, i) => ({
+      ...toHistoryTradeRow(instId, i),
+      historyHasPaperTradeOnDate: tradedSet.has(instId),
+    }));
 
     if (!orders.value.some((o) => o.id === selectedId.value)) {
       selectedId.value = orders.value[0]?.id ?? null;
@@ -181,6 +209,7 @@ async function fetchInstList() {
     orders.value = [];
     selectedId.value = null;
     listHydrated.value = false;
+    historyDayHasTrade.value = undefined;
   } finally {
     listLoading.value = false;
   }

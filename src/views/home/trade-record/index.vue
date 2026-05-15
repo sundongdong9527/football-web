@@ -45,6 +45,7 @@ interface OkxKlineItem {
   high: number | string;
   low: number | string;
   close: number | string;
+  vol?: number | string | null;
 }
 
 interface OkxPeakItem {

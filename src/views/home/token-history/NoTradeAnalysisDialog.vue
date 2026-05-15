@@ -28,6 +28,42 @@
       <p v-if="simulationTimeLine" class="analysis-meta">{{ simulationTimeLine }}</p>
       <p v-if="summary" class="analysis-summary">{{ summary }}</p>
 
+      <div
+        v-if="isAggregate && aggregateViewReady && !loading"
+        class="analysis-full-pass-wrap"
+      >
+        <el-collapse
+          v-if="fullPassSlots.length"
+          v-model="fullPassCollapse"
+          class="analysis-full-pass"
+        >
+          <el-collapse-item name="slots">
+            <template #title>
+              <span class="analysis-full-pass__title">
+                点击查看：全部条件通过的 15m 断面（共 {{ fullPassSlots.length }} 个）
+              </span>
+            </template>
+            <p class="analysis-full-pass__hint">点击下方某一时刻可查看该断面明细</p>
+            <div class="analysis-full-pass__tags">
+              <el-tag
+                v-for="t in fullPassSlots"
+                :key="t"
+                type="success"
+                effect="plain"
+                class="analysis-full-pass__tag"
+                @click.stop="openSlotDetail(t)"
+              >
+                {{ t }}
+              </el-tag>
+            </div>
+          </el-collapse-item>
+        </el-collapse>
+        <p v-else class="analysis-full-pass--empty">
+          全日已统计的 15m 断面中，<strong>没有</strong>任一时刻满足「全部条件同时通过」。请结合下方各条件的通过/未通过次数判断；也可在上方「15m
+          断面」中选择具体时刻查看该点明细。
+        </p>
+      </div>
+
       <div v-if="isAggregate && reasonStats.length" class="analysis-aggregate">
         <el-table
           :data="reasonStats"
@@ -78,7 +114,13 @@
         </div>
       </div>
       <el-alert
-        v-else-if="!loading && !((isAggregate && reasonStats.length) || (!isAggregate && checks.length))"
+        v-else-if="
+          !loading &&
+          !(
+            (isAggregate && (aggregateViewReady || reasonStats.length || fullPassSlots.length)) ||
+            (!isAggregate && checks.length)
+          )
+        "
         type="info"
         :closable="false"
         show-icon
@@ -133,6 +175,10 @@ const loading = ref(false);
 const summary = ref('');
 const checks = ref<StrategyCheckRow[]>([]);
 const reasonStats = ref<ReasonStatRow[]>([]);
+const fullPassSlots = ref<string[]>([]);
+const fullPassCollapse = ref<string[]>([]);
+/** 最近一次请求为全日汇总且已成功解析（用于展示「全部通过」说明，含 0 条时的一行提示） */
+const aggregateViewReady = ref(false);
 const responseMode = ref<'aggregate' | 'detail' | ''>('');
 const responseSignalAt = ref('');
 const selectedSlot = ref('');
@@ -181,7 +227,14 @@ const slotOptions = computed(() => {
 const simulationTimeLine = computed(() => {
   if (isAggregate.value) {
     const d = (props.queryDate || '').trim();
-    return d ? `统计日：${d}（全日断面汇总，按通过次数排序）` : '';
+    const n = fullPassSlots.value.length;
+    const tail =
+      aggregateViewReady.value && n > 0
+        ? `；全日全部通过的断面 ${n} 个（见下方可展开）`
+        : aggregateViewReady.value && n === 0
+          ? '；全日全部通过的断面 0 个（见下方说明）'
+          : '';
+    return d ? `统计日：${d}（全日断面汇总，按通过次数排序）${tail}` : '';
   }
   const t = (responseSignalAt.value || selectedSlot.value || '').trim();
   if (!t) return '';
@@ -192,6 +245,9 @@ function onClosed() {
   summary.value = '';
   checks.value = [];
   reasonStats.value = [];
+  fullPassSlots.value = [];
+  fullPassCollapse.value = [];
+  aggregateViewReady.value = false;
   responseMode.value = '';
   responseSignalAt.value = '';
   selectedSlot.value = '';
@@ -253,6 +309,19 @@ function normalizeReasonStats(raw: unknown): ReasonStatRow[] {
   return out;
 }
 
+function normalizeFullPassSlots(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const arr = raw.map((x) => String(x).trim()).filter(Boolean);
+  arr.sort();
+  return arr;
+}
+
+function openSlotDetail(t: string) {
+  const s = t.trim();
+  if (!s) return;
+  selectedSlot.value = s;
+}
+
 function aggregateRowClassName({ row }: { row: ReasonStatRow }) {
   if (row.passCount > 0 && row.failCount === 0) return 'reason-stat-row reason-stat-row--full-pass';
   if (row.passCount === 0 && row.failCount > 0) return 'reason-stat-row reason-stat-row--never-pass';
@@ -266,6 +335,8 @@ async function loadAnalysis() {
   summary.value = '';
   checks.value = [];
   reasonStats.value = [];
+  fullPassSlots.value = [];
+  aggregateViewReady.value = false;
   responseMode.value = '';
   responseSignalAt.value = '';
   try {
@@ -277,6 +348,7 @@ async function loadAnalysis() {
         strategies?: unknown;
         reasonStats?: unknown;
         signalDateTime?: string;
+        fullPassSlots?: unknown;
       }>
     >({
       url: '/okx/okxHistoryNoTradeAnalysis',
@@ -288,6 +360,7 @@ async function loadAnalysis() {
     });
     if (res?.result === false) {
       summary.value = res?.msg?.trim() || '分析接口返回失败';
+      aggregateViewReady.value = false;
       return;
     }
     const d = res?.data;
@@ -296,13 +369,18 @@ async function loadAnalysis() {
     summary.value = (d?.summary && String(d.summary).trim()) || '';
     if (mode === 'aggregate') {
       reasonStats.value = normalizeReasonStats(d?.reasonStats);
+      fullPassSlots.value = normalizeFullPassSlots(d?.fullPassSlots);
+      aggregateViewReady.value = true;
     } else {
+      fullPassSlots.value = [];
+      aggregateViewReady.value = false;
       const rawChecks = d?.checks ?? d?.strategies;
       checks.value = normalizeChecks(rawChecks);
       responseSignalAt.value = (d?.signalDateTime && String(d.signalDateTime).trim()) || slot;
     }
   } catch {
     summary.value = '无法连接分析接口（/okx/okxHistoryNoTradeAnalysis）';
+    aggregateViewReady.value = false;
   } finally {
     loading.value = false;
   }
@@ -365,6 +443,53 @@ watch(
   border-radius: 10px;
   background: var(--el-fill-color-light);
   border-left: 4px solid var(--el-color-primary);
+}
+
+.analysis-full-pass-wrap {
+  margin: 0 0 14px;
+}
+
+.analysis-full-pass {
+  margin: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(14, 203, 129, 0.25);
+  background: rgba(14, 203, 129, 0.04);
+}
+
+.analysis-full-pass__title {
+  font-weight: 700;
+  color: var(--el-text-color-primary);
+}
+
+.analysis-full-pass__hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.analysis-full-pass__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.analysis-full-pass__tag {
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.analysis-full-pass--empty {
+  margin: 0;
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--el-text-color-secondary);
+  border-radius: 10px;
+  border: 1px dashed rgba(64, 158, 255, 0.35);
+  background: var(--el-fill-color-light);
 }
 
 .analysis-aggregate {

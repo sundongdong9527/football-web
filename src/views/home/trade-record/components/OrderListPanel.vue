@@ -22,6 +22,19 @@
         </div>
         <span v-if="variant === 'history'" class="order-panel__sub">{{ tokenCountLine }}</span>
         <span v-else class="order-panel__sub">{{ sidebarCountLine }}</span>
+        <el-tooltip
+          v-if="variant === 'history' && historyDayHasTrade !== undefined"
+          :content="
+            historyDayHasTrade ? '所选当日存在模拟平仓成交' : '所选当日无模拟平仓成交（列表合约仍可查看 K 线）'
+          "
+          placement="top"
+        >
+          <span
+            class="order-panel__day-trade-dot"
+            :class="historyDayHasTrade ? 'order-panel__day-trade-dot--yes' : 'order-panel__day-trade-dot--no'"
+            aria-hidden="true"
+          />
+        </el-tooltip>
       </div>
       <div v-if="variant === 'default'" class="order-panel__filters">
         <select v-model="sideFilter" class="order-panel__filter">
@@ -50,6 +63,25 @@
       >
         <div class="order-item__name-row">
           <span class="order-item__name">{{ item.name }}</span>
+          <el-tooltip
+            v-if="variant === 'history'"
+            :content="
+              item.historyHasPaperTradeOnDate
+                ? '所选日期该合约有模拟平仓成交'
+                : '所选日期该合约无模拟成交（仍可查看 K 线）'
+            "
+            placement="top"
+          >
+            <span
+              class="order-item__trade-dot"
+              :class="
+                item.historyHasPaperTradeOnDate
+                  ? 'order-item__trade-dot--yes'
+                  : 'order-item__trade-dot--no'
+              "
+              aria-hidden="true"
+            />
+          </el-tooltip>
         </div>
         <template v-if="variant === 'default'">
           <div class="order-item__reason-row">
@@ -96,6 +128,10 @@ const props = withDefaults(
     variant?: 'default' | 'history';
     /** 为 true 时隐藏左侧日期选择（由父组件固定 queryDate，如历史曲线页用「今日」） */
     hideDatePicker?: boolean;
+    /**
+     * 仅 history：所选自然日是否存在任意模拟平仓（头部最右侧绿/红点）；未定义时不显示该点
+     */
+    historyDayHasTrade?: boolean;
   }>(),
   { variant: 'default', hideDatePicker: false },
 );
@@ -228,6 +264,8 @@ function handleDateChange(date: string | null) {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  width: 100%;
 }
 
 .order-panel__title-row {
@@ -393,7 +431,7 @@ function handleDateChange(date: string | null) {
 
 .order-item__name-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 4px;
@@ -405,6 +443,42 @@ function handleDateChange(date: string | null) {
   line-height: 1.45;
   min-width: 0;
   word-break: break-all;
+}
+
+.order-item__trade-dot {
+  flex-shrink: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.order-item__trade-dot--yes {
+  background: var(--okx-rise, #0ecb81);
+  box-shadow: 0 0 0 2px rgba(14, 203, 129, 0.28);
+}
+
+.order-item__trade-dot--no {
+  background: var(--okx-fall, #f5465c);
+  box-shadow: 0 0 0 2px rgba(245, 70, 92, 0.22);
+}
+
+.order-panel__day-trade-dot {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  cursor: default;
+}
+
+.order-panel__day-trade-dot--yes {
+  background: var(--okx-rise, #0ecb81);
+  box-shadow: 0 0 0 2px rgba(14, 203, 129, 0.3);
+}
+
+.order-panel__day-trade-dot--no {
+  background: var(--okx-fall, #f5465c);
+  box-shadow: 0 0 0 2px rgba(245, 70, 92, 0.24);
 }
 
 .order-item__reason {

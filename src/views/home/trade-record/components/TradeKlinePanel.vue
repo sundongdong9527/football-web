@@ -13,11 +13,15 @@
       <div class="kline-panel__legend">
         <span class="dot kline">K线</span>
         <span class="dot path">峰谷折线</span>
+        <span class="dot vol-up">量涨</span>
+        <span class="dot vol-down">量跌</span>
         <span v-if="!hideOpenCloseMarkers" class="dot open">开仓</span>
         <span v-if="!hideOpenCloseMarkers" class="dot close">平仓</span>
       </div>
     </header>
-    <div ref="chartRef" class="kline-panel__chart" />
+    <div class="kline-panel__body">
+      <div ref="chartRef" class="kline-panel__chart" />
+    </div>
   </section>
 </template>
 
@@ -42,6 +46,9 @@ interface DetailKlineItem {
   high: number | string;
   low: number | string;
   close: number | string;
+  /** 与后端 okx_history.vol 一致；缺省则柱高为 0 */
+  vol?: number | string | null;
+  volCcy?: number | string | null;
 }
 
 interface DetailPeakItem {
@@ -225,6 +232,20 @@ function buildPeakValleyLineData(detail: TradeDetail | null, dates: string[]): P
   return Array.from(byKey.values()).sort((a, b) => dayjs(a.time).valueOf() - dayjs(b.time).valueOf());
 }
 
+function pickVolume(row: DetailKlineItem): number {
+  const v = normalizeNumber(row.vol ?? row.volCcy);
+  return v !== null && v >= 0 ? v : 0;
+}
+
+function formatVolumeCompact(v: number): string {
+  if (!Number.isFinite(v) || v <= 0) return '0';
+  if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
+  if (v >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
+  if (v >= 1e3) return `${(v / 1e3).toFixed(2)}K`;
+  if (v >= 1) return v.toFixed(2);
+  return v.toFixed(4);
+}
+
 function buildOption(detail: TradeDetail | null) {
   const source = Array.isArray(detail?.klineData) ? detail!.klineData : [];
   const bars = source.map((row) => ({
@@ -233,10 +254,21 @@ function buildOption(detail: TradeDetail | null) {
     high: normalizeNumber(row.high) ?? 0,
     low: normalizeNumber(row.low) ?? 0,
     close: normalizeNumber(row.close) ?? 0,
+    volume: pickVolume(row),
   }));
 
   const dates = bars.map((b) => b.date);
   const ohlc = bars.map((b) => [b.open, b.close, b.low, b.high]);
+  const volumeBarData = bars.map((b) => {
+    const up = b.close >= b.open;
+    return {
+      value: b.volume,
+      itemStyle: {
+        color: up ? OKX_RISE : OKX_FALL,
+        borderRadius: [1, 1, 0, 0],
+      },
+    };
+  });
 
   const peakLine = buildPeakValleyLineData(detail, dates);
   const peakLineSeriesData = peakLine.map((item) => ({
@@ -332,15 +364,24 @@ function buildOption(detail: TradeDetail | null) {
       extraCssText: 'box-shadow:0 4px 16px rgba(18,18,20,0.08);',
       formatter(params: unknown) {
         const list = Array.isArray(params) ? params : [params];
-        // axis 上多系列时 params[0] 可能不是 K 线，必须从「K线」项取 dataIndex，否则会错算涨跌幅
+        // axis 上多系列时 params[0] 可能不是 K 线；成交量与 K 线同 dataIndex
         const kParam = list.find((p) => (p as { seriesName?: string }).seriesName === 'K线') as
+          | { axisValue?: string; dataIndex?: number }
+          | undefined;
+        const volParam = list.find((p) => (p as { seriesName?: string }).seriesName === '成交量') as
           | { axisValue?: string; dataIndex?: number }
           | undefined;
         const axis =
           kParam?.axisValue ??
+          volParam?.axisValue ??
           (list[0] as { axisValue?: string })?.axisValue ??
           '';
-        const dataIndex = typeof kParam?.dataIndex === 'number' ? kParam.dataIndex : -1;
+        const dataIndex =
+          typeof kParam?.dataIndex === 'number' && kParam.dataIndex >= 0
+            ? kParam.dataIndex
+            : typeof volParam?.dataIndex === 'number' && volParam.dataIndex >= 0
+              ? volParam.dataIndex
+              : -1;
         const rows = [`<div style="font-weight:600;margin-bottom:6px">${axis}</div>`];
 
         if (dataIndex < 0 || dataIndex >= bars.length) {
@@ -349,6 +390,10 @@ function buildOption(detail: TradeDetail | null) {
 
         const { open: op, close: cl, low: lo, high: hi } = bars[dataIndex];
         rows.push(`开 ${formatPrice(op)} 收 ${formatPrice(cl)}<br/>低 ${formatPrice(lo)} 高 ${formatPrice(hi)}`);
+        const vol = bars[dataIndex].volume;
+        rows.push(
+          `<span style="color:#707a8a">成交量</span> <span style="font-weight:600">${formatVolumeCompact(vol)}</span>`,
+        );
 
         // OKX / TradingView 单根 K 线常用：涨跌额、涨跌幅相对「前一根 K 线收盘价」；首根无前收则相对「本根开盘价」
         let base: number | null = null;
@@ -382,11 +427,14 @@ function buildOption(detail: TradeDetail | null) {
       },
     },
     legend: { show: false },
-    grid: { left: 56, right: 28, top: 16, bottom: 72 },
+    grid: [
+      { left: 56, right: 28, top: 44, bottom: 168 },
+      { left: 56, right: 28, height: 88, bottom: 44 },
+    ],
     dataZoom: [
       {
         type: 'inside',
-        xAxisIndex: 0,
+        xAxisIndex: [0, 1],
         filterMode: 'filter',
         zoomOnMouseWheel: true,
         moveOnMouseMove: true,
@@ -394,8 +442,8 @@ function buildOption(detail: TradeDetail | null) {
       },
       {
         type: 'slider',
-        xAxisIndex: 0,
-        bottom: 12,
+        xAxisIndex: [0, 1],
+        bottom: 10,
         height: 22,
         borderColor: '#ebedf0',
         backgroundColor: '#f2f3f5',
@@ -404,24 +452,53 @@ function buildOption(detail: TradeDetail | null) {
         textStyle: { color: '#707a8a' },
       },
     ],
-    xAxis: {
-      type: 'category',
-      data: dates,
-      boundaryGap: true,
-      axisLine: { lineStyle: { color: '#ebedf0' } },
-      axisLabel: { color: '#707a8a', fontSize: 11 },
-      splitLine: { show: false },
-    },
-    yAxis: {
-      scale: true,
-      axisLine: { show: false },
-      splitLine: { lineStyle: { color: '#ebedf0', type: 'dashed' } },
-      axisLabel: { color: '#707a8a', fontSize: 11 },
-    },
+    xAxis: [
+      {
+        type: 'category',
+        gridIndex: 0,
+        data: dates,
+        boundaryGap: true,
+        axisLine: { lineStyle: { color: '#ebedf0' } },
+        axisLabel: { show: false },
+        splitLine: { show: false },
+      },
+      {
+        type: 'category',
+        gridIndex: 1,
+        data: dates,
+        boundaryGap: true,
+        axisLine: { lineStyle: { color: '#ebedf0' } },
+        axisLabel: { color: '#707a8a', fontSize: 11 },
+        splitLine: { show: false },
+      },
+    ],
+    yAxis: [
+      {
+        gridIndex: 0,
+        scale: true,
+        axisLine: { show: false },
+        splitLine: { lineStyle: { color: '#ebedf0', type: 'dashed' } },
+        axisLabel: { color: '#707a8a', fontSize: 11 },
+      },
+      {
+        gridIndex: 1,
+        scale: true,
+        splitNumber: 2,
+        axisLine: { show: false },
+        splitLine: { lineStyle: { color: '#ebedf0', type: 'dashed' } },
+        axisLabel: {
+          color: '#707a8a',
+          fontSize: 10,
+          formatter: (v: string | number) => formatVolumeCompact(Number(v)),
+        },
+      },
+    ],
     series: [
       {
         name: 'K线',
         type: 'candlestick',
+        xAxisIndex: 0,
+        yAxisIndex: 0,
         data: ohlc,
         markLine: {
           symbol: ['none', 'none'],
@@ -438,6 +515,8 @@ function buildOption(detail: TradeDetail | null) {
       {
         name: '峰谷折线',
         type: 'line',
+        xAxisIndex: 0,
+        yAxisIndex: 0,
         data: peakLineSeriesData,
         connectNulls: false,
         showSymbol: true,
@@ -484,6 +563,8 @@ function buildOption(detail: TradeDetail | null) {
       {
         name: '开平仓连线',
         type: 'line',
+        xAxisIndex: 0,
+        yAxisIndex: 0,
         data: openCloseLinkData,
         connectNulls: false,
         showSymbol: false,
@@ -493,6 +574,8 @@ function buildOption(detail: TradeDetail | null) {
       {
         name: '开仓',
         type: 'scatter',
+        xAxisIndex: 0,
+        yAxisIndex: 0,
         data: openMark,
         symbol: 'triangle',
         symbolSize: 26,
@@ -509,6 +592,8 @@ function buildOption(detail: TradeDetail | null) {
       {
         name: '平仓',
         type: 'scatter',
+        xAxisIndex: 0,
+        yAxisIndex: 0,
         data: closeMark,
         symbol: 'triangle',
         symbolRotate: 180,
@@ -522,6 +607,27 @@ function buildOption(detail: TradeDetail | null) {
         },
         itemStyle: { color: OKX_FALL, borderColor: '#8f1f2b', borderWidth: 1 },
         z: 10,
+      },
+      {
+        name: '成交量',
+        type: 'bar',
+        xAxisIndex: 1,
+        yAxisIndex: 1,
+        data: volumeBarData,
+        barMaxWidth: 14,
+        emphasis: { focus: 'series' },
+        tooltip: {
+          show: true,
+          trigger: 'item',
+          formatter(params: { dataIndex?: number }) {
+            const i = typeof params.dataIndex === 'number' ? params.dataIndex : -1;
+            if (i < 0 || i >= bars.length) return '';
+            const b = bars[i];
+            const up = b.close >= b.open;
+            const c = up ? OKX_RISE : OKX_FALL;
+            return `<div style="font-weight:600">${b.date}</div><span style="color:${c}">${up ? '上涨' : '下跌'}</span> · 量 <span style="font-weight:600">${formatVolumeCompact(b.volume)}</span>`;
+          },
+        },
       },
     ],
   };
@@ -692,10 +798,29 @@ watch(
     height: 3px;
     border-radius: 1px;
   }
+
+  &.vol-up::before {
+    background: var(--okx-rise);
+    border-radius: 2px;
+  }
+
+  &.vol-down::before {
+    background: var(--okx-fall);
+    border-radius: 2px;
+  }
+}
+
+.kline-panel__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 0 4px;
 }
 
 .kline-panel__chart {
   flex: 1;
-  min-height: 360px;
+  min-height: 380px;
+  width: 100%;
 }
 </style>
