@@ -428,8 +428,8 @@ function buildOption(detail: TradeDetail | null) {
     },
     legend: { show: false },
     grid: [
-      { left: 56, right: 28, top: 44, bottom: 168 },
-      { left: 56, right: 28, height: 88, bottom: 44 },
+      { left: 56, right: 28, top: 44, bottom: 308 },
+      { left: 56, right: 28, height: 224, bottom: 56 },
     ],
     dataZoom: [
       {
@@ -443,8 +443,8 @@ function buildOption(detail: TradeDetail | null) {
       {
         type: 'slider',
         xAxisIndex: [0, 1],
-        bottom: 10,
-        height: 22,
+        bottom: 6,
+        height: 20,
         borderColor: '#ebedf0',
         backgroundColor: '#f2f3f5',
         fillerColor: 'rgba(14, 203, 129, 0.22)',
@@ -468,7 +468,7 @@ function buildOption(detail: TradeDetail | null) {
         data: dates,
         boundaryGap: true,
         axisLine: { lineStyle: { color: '#ebedf0' } },
-        axisLabel: { color: '#707a8a', fontSize: 11 },
+        axisLabel: { color: '#707a8a', fontSize: 11, margin: 10 },
         splitLine: { show: false },
       },
     ],
@@ -815,7 +815,7 @@ watch(
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 0 0 4px;
+  padding: 0 0 10px;
 }
 
 .kline-panel__chart {
