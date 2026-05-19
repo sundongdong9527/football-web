@@ -5,37 +5,35 @@
     element-loading-text="数据加载中..."
     element-loading-background="rgba(255,255,255,0.72)"
   >
-    <div class="token-history-page__row">
-      <div
-        class="token-history-page__list-col"
-        v-loading="listLoading && listHydrated"
-        element-loading-text="加载合约列表…"
-        element-loading-background="rgba(255,255,255,0.65)"
-      >
-        <OrderListPanel
-          v-model="selectedId"
-          v-model:query-date="queryDate"
-          variant="history"
-          :orders="orders"
-          :history-day-has-trade="historyDayHasTrade"
-        />
-      </div>
-      <div
-        class="token-history-page__chart-col"
-        v-loading="detailLoading && chartHydrated"
-        element-loading-text="加载 K 线…"
-        element-loading-background="rgba(255,255,255,0.55)"
-      >
-        <TradeKlinePanel
-          chart-title="代币历史走势"
-          hide-open-close-markers
-          show-analysis-button
-          :orders="orders"
-          :selected-order-id="selectedId"
-          :detail="selectedDetail"
-          @analyze="analysisVisible = true"
-        />
-      </div>
+    <div
+      class="token-history-page__list"
+      v-loading="listLoading && listHydrated"
+      element-loading-text="加载合约列表…"
+      element-loading-background="rgba(255,255,255,0.65)"
+    >
+      <OrderListPanel
+        v-model="selectedId"
+        v-model:query-date="queryDate"
+        variant="history"
+        :orders="orders"
+        :history-day-has-trade="historyDayHasTrade"
+      />
+    </div>
+    <div
+      class="token-history-page__chart"
+      v-loading="detailLoading && chartHydrated"
+      element-loading-text="加载 K 线…"
+      element-loading-background="rgba(255,255,255,0.55)"
+    >
+      <TradeKlinePanel
+        chart-title="代币历史走势"
+        hide-open-close-markers
+        show-analysis-button
+        :orders="orders"
+        :selected-order-id="selectedId"
+        :detail="selectedDetail"
+        @analyze="analysisVisible = true"
+      />
     </div>
     <NoTradeAnalysisDialog
       v-model="analysisVisible"
@@ -58,6 +56,11 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import OrderListPanel from '../trade-record/components/OrderListPanel.vue';
 import TradeKlinePanel from '../trade-record/components/TradeKlinePanel.vue';
 import { type TradeOrder } from '../trade-record/mockData';
+import {
+  buildCloseTimeBetween,
+  mergePaperOrdersIntoHistoryRows,
+  type OkxPaperOrderItem,
+} from '../trade-record/paperOrderUtils';
 import { post } from '@/utils/http/axios';
 import NoTradeAnalysisDialog from './NoTradeAnalysisDialog.vue';
 
@@ -186,20 +189,39 @@ const selectedInstIdForAnalysis = computed(() => {
   return orders.value.find((o) => o.id === id)?.historyInstId ?? parseHistoryRowId(id)?.instId ?? '';
 });
 
+async function loadPaperOrdersOnDate(): Promise<OkxPaperOrderItem[]> {
+  try {
+    const closeTimeBetween = buildCloseTimeBetween(queryDate.value);
+    const res = await post<ApiEnvelope<OkxPaperOrderItem[]>>({
+      url: '/okx/okxPaperOrdersWeek',
+      data: {
+        queryDate: queryDate.value,
+        closeTimeBetween,
+      },
+    });
+    if (res?.result === false) return [];
+    return Array.isArray(res?.data) ? res.data : [];
+  } catch {
+    return [];
+  }
+}
+
 async function fetchInstList() {
   listLoading.value = true;
   historyDayHasTrade.value = undefined;
   try {
-    const [instIds, tradedIds] = await Promise.all([
+    const [instIds, tradedIds, paperOrders] = await Promise.all([
       loadInstIdsWithBarDataOnDate(),
       loadInstIdsTradedOnDate(),
+      loadPaperOrdersOnDate(),
     ]);
     historyDayHasTrade.value = tradedIds.length > 0;
     const tradedSet = new Set(tradedIds);
-    orders.value = instIds.map((instId, i) => ({
+    const baseRows = instIds.map((instId, i) => ({
       ...toHistoryTradeRow(instId, i),
       historyHasPaperTradeOnDate: tradedSet.has(instId),
     }));
+    orders.value = mergePaperOrdersIntoHistoryRows(baseRows, paperOrders);
 
     if (!orders.value.some((o) => o.id === selectedId.value)) {
       selectedId.value = orders.value[0]?.id ?? null;
@@ -297,7 +319,6 @@ onUnmounted(() => {
   --okx-path: #576178;
 
   display: flex;
-  flex-direction: column;
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -306,14 +327,7 @@ onUnmounted(() => {
   color: var(--tr-text);
 }
 
-.token-history-page__row {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  width: 100%;
-}
-
-.token-history-page__list-col {
+.token-history-page__list {
   flex: 0 0 320px;
   max-width: 380px;
   min-height: 0;
@@ -322,7 +336,7 @@ onUnmounted(() => {
   flex-direction: column;
 }
 
-.token-history-page__chart-col {
+.token-history-page__chart {
   flex: 1;
   min-width: 0;
   min-height: 0;

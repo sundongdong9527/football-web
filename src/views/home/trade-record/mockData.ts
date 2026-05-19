@@ -21,8 +21,12 @@ export interface TradeOrder {
   status?: string;
   barIndex: number;
   price: number;
+  /** 合约 id（历史曲线 / 交易记录分析接口用） */
+  instId?: string;
   /** 历史曲线页：列表来自「所选日有 K 线数据」接口，详情请求用 instId */
   historyInstId?: string;
+  /** 交易记录：开仓时刻，用于策略仿真分析默认断面 */
+  openTime?: string;
   /** 历史曲线页（旧）：所选日是否模拟成交；当前列表已不按此字段展示 */
   historyTradedOnSelectedDate?: boolean;
   /** 历史曲线页：所选自然日是否有模拟平仓成交（/okx/okxHistoryInstIdsTradedOnDate），用于左侧列表标注 */

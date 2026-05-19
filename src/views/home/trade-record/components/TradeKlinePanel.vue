@@ -15,6 +15,9 @@
         <span class="dot path">峰谷折线</span>
         <span class="dot vol-up">量涨</span>
         <span class="dot vol-down">量跌</span>
+        <span class="dot rise-up">涨</span>
+        <span class="dot rise-down">跌</span>
+        <span class="dot vpr">量价比</span>
         <span v-if="!hideOpenCloseMarkers" class="dot open">开仓</span>
         <span v-if="!hideOpenCloseMarkers" class="dot close">平仓</span>
       </div>
@@ -35,6 +38,8 @@ import type { TradeOrder } from '../mockData';
 /** OKX 默认 K 线语义：绿涨 / 红跌（与 Web/App 常见默认一致） */
 const OKX_RISE = '#0ECB81';
 const OKX_FALL = '#F5465C';
+/** 量价比 = |成交量/涨幅| / 该除数（与后端 VOLUME_PRICE_RATIO_DIVISOR 一致） */
+const VOLUME_PRICE_RATIO_DIVISOR = 1000;
 const OPEN_CLOSE_LINK = '#fcaf17';
 const PEAK_VALLEY_COLOR = '#009ad6';
 /** 默认展示更宽区间，避免进入页面时K线过于放大 */
@@ -113,6 +118,71 @@ function normalizeNumber(value: number | string | null | undefined): number | nu
 
 function formatPrice(value: number): string {
   return Number.isInteger(value) ? `${value}` : value.toFixed(6).replace(/\.?0+$/, '');
+}
+
+function formatSignedRisePct(risePct: number): string {
+  const pct = risePct * 100;
+  if (Math.abs(pct) < 1e-12) return '0.00%';
+  const sign = pct > 0 ? '+' : '';
+  return `${sign}${pct.toFixed(2)}%`;
+}
+
+function risePctCssClass(risePct: number): string {
+  if (Math.abs(risePct) < 1e-12) return 'kline-tip__rise-flat';
+  return risePct > 0 ? 'kline-tip__rise-up' : 'kline-tip__rise-down';
+}
+
+function closePriceCssClass(open: number, close: number): string {
+  if (Math.abs(close - open) < 1e-12) return 'kline-tip__val';
+  return close > open ? 'kline-tip__rise-up' : 'kline-tip__rise-down';
+}
+
+function computeVolumePriceRatio(vol: number, risePct: number): number | null {
+  if (!Number.isFinite(vol) || !Number.isFinite(risePct) || Math.abs(risePct) < 1e-12) {
+    return null;
+  }
+  return Math.abs(vol / risePct) / VOLUME_PRICE_RATIO_DIVISOR;
+}
+
+function formatVolumePriceRatio(value: number): string {
+  if (!Number.isFinite(value)) return '—';
+  return formatVolumeCompact(value);
+}
+
+/** K 线 / 成交量共用的 HTML tooltip（须配合 tooltip.renderMode=html） */
+function buildKlineTooltipHtml(
+  bars: { date: string; open: number; close: number; low: number; high: number; volume: number }[],
+  dataIndex: number,
+): string {
+  if (dataIndex < 0 || dataIndex >= bars.length) return '';
+  const { date, open: op, close: cl, low: lo, high: hi, volume: vol } = bars[dataIndex];
+  const parts: string[] = [`<div class="kline-tip"><p class="kline-tip__time">${date}</p>`];
+  parts.push(
+    `<p class="kline-tip__ohlc">开 ${formatPrice(op)} 收 <span class="${closePriceCssClass(op, cl)}">${formatPrice(cl)}</span> · 低 ${formatPrice(lo)} 高 ${formatPrice(hi)}</p>`,
+  );
+  parts.push(
+    `<p class="kline-tip__row"><span class="kline-tip__label">成交量</span><span class="kline-tip__val">${formatVolumeCompact(vol)}</span></p>`,
+  );
+
+  if (op !== 0 && Number.isFinite(op) && Number.isFinite(cl)) {
+    const risePct = (cl - op) / op;
+    parts.push(
+      `<p class="kline-tip__row"><span class="kline-tip__label">涨幅</span><span class="${risePctCssClass(risePct)}">${formatSignedRisePct(risePct)}</span><span class="kline-tip__hint">（收−开）/开</span></p>`,
+    );
+    const volumePriceRatio = computeVolumePriceRatio(vol, risePct);
+    if (volumePriceRatio != null) {
+      parts.push(
+        `<p class="kline-tip__row"><span class="kline-tip__label">量价比</span><span class="kline-tip__vpr">${formatVolumePriceRatio(volumePriceRatio)}</span></p>`,
+      );
+    } else {
+      parts.push(
+        `<p class="kline-tip__row"><span class="kline-tip__label">量价比</span><span class="kline-tip__hint">—（涨幅为 0，无法计算）</span></p>`,
+      );
+    }
+  }
+
+  parts.push('</div>');
+  return parts.join('');
 }
 
 function toAxisTime(value?: string | null): string {
@@ -358,72 +428,27 @@ function buildOption(detail: TradeDetail | null) {
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'cross' },
-      backgroundColor: 'rgba(255, 255, 255, 0.96)',
+      renderMode: 'html',
+      className: 'kline-chart-tooltip',
+      backgroundColor: 'rgba(255, 255, 255, 0.98)',
       borderColor: '#ebedf0',
-      textStyle: { color: '#121214', fontSize: 12 },
-      extraCssText: 'box-shadow:0 4px 16px rgba(18,18,20,0.08);',
+      textStyle: { fontSize: 12 },
+      extraCssText: 'box-shadow:0 4px 16px rgba(18,18,20,0.08);padding:10px 12px;',
       formatter(params: unknown) {
         const list = Array.isArray(params) ? params : [params];
-        // axis 上多系列时 params[0] 可能不是 K 线；成交量与 K 线同 dataIndex
         const kParam = list.find((p) => (p as { seriesName?: string }).seriesName === 'K线') as
-          | { axisValue?: string; dataIndex?: number }
+          | { dataIndex?: number }
           | undefined;
         const volParam = list.find((p) => (p as { seriesName?: string }).seriesName === '成交量') as
-          | { axisValue?: string; dataIndex?: number }
+          | { dataIndex?: number }
           | undefined;
-        const axis =
-          kParam?.axisValue ??
-          volParam?.axisValue ??
-          (list[0] as { axisValue?: string })?.axisValue ??
-          '';
         const dataIndex =
           typeof kParam?.dataIndex === 'number' && kParam.dataIndex >= 0
             ? kParam.dataIndex
             : typeof volParam?.dataIndex === 'number' && volParam.dataIndex >= 0
               ? volParam.dataIndex
               : -1;
-        const rows = [`<div style="font-weight:600;margin-bottom:6px">${axis}</div>`];
-
-        if (dataIndex < 0 || dataIndex >= bars.length) {
-          return rows.join('<br/>');
-        }
-
-        const { open: op, close: cl, low: lo, high: hi } = bars[dataIndex];
-        rows.push(`开 ${formatPrice(op)} 收 ${formatPrice(cl)}<br/>低 ${formatPrice(lo)} 高 ${formatPrice(hi)}`);
-        const vol = bars[dataIndex].volume;
-        rows.push(
-          `<span style="color:#707a8a">成交量</span> <span style="font-weight:600">${formatVolumeCompact(vol)}</span>`,
-        );
-
-        // OKX / TradingView 单根 K 线常用：涨跌额、涨跌幅相对「前一根 K 线收盘价」；首根无前收则相对「本根开盘价」
-        let base: number | null = null;
-        let baseLabel = '';
-        if (dataIndex > 0) {
-          base = bars[dataIndex - 1].close;
-          baseLabel = '前收';
-        } else if (op !== 0 && Number.isFinite(op)) {
-          base = op;
-          baseLabel = '开盘';
-        }
-
-        if (base !== null && base !== 0 && Number.isFinite(cl)) {
-          const chg = cl - base;
-          const pct = (chg / base) * 100;
-          const sign = chg >= 0 ? '+' : '';
-          const color = chg >= 0 ? OKX_RISE : OKX_FALL;
-          const chgStr = Number.isInteger(chg) ? `${sign}${chg}` : `${sign}${chg.toFixed(6).replace(/\.?0+$/, '')}`;
-          rows.push(
-            `<span style="color:${color};font-weight:600">涨跌 ${chgStr} (${sign}${pct.toFixed(2)}%)</span><span style="color:#707a8a;font-size:11px"> 相对${baseLabel}</span>`,
-          );
-        }
-
-        // 振幅：(高-低)/基准价，与常见行情展示一致
-        if (base !== null && base !== 0 && Number.isFinite(hi) && Number.isFinite(lo)) {
-          const ampPct = ((hi - lo) / base) * 100;
-          rows.push(`<span style="color:#707a8a;font-size:11px">振幅 ${ampPct.toFixed(2)}%</span>`);
-        }
-
-        return rows.join('<br/>');
+        return buildKlineTooltipHtml(bars, dataIndex);
       },
     },
     legend: { show: false },
@@ -616,18 +641,7 @@ function buildOption(detail: TradeDetail | null) {
         data: volumeBarData,
         barMaxWidth: 14,
         emphasis: { focus: 'series' },
-        tooltip: {
-          show: true,
-          trigger: 'item',
-          formatter(params: { dataIndex?: number }) {
-            const i = typeof params.dataIndex === 'number' ? params.dataIndex : -1;
-            if (i < 0 || i >= bars.length) return '';
-            const b = bars[i];
-            const up = b.close >= b.open;
-            const c = up ? OKX_RISE : OKX_FALL;
-            return `<div style="font-weight:600">${b.date}</div><span style="color:${c}">${up ? '上涨' : '下跌'}</span> · 量 <span style="font-weight:600">${formatVolumeCompact(b.volume)}</span>`;
-          },
-        },
+        tooltip: { show: false },
       },
     ],
   };
@@ -808,6 +822,21 @@ watch(
     background: var(--okx-fall);
     border-radius: 2px;
   }
+
+  &.rise-up::before {
+    background: var(--okx-rise);
+    border-radius: 2px;
+  }
+
+  &.rise-down::before {
+    background: var(--okx-fall);
+    border-radius: 2px;
+  }
+
+  &.vpr::before {
+    background: #7c5cfc;
+    border-radius: 2px;
+  }
 }
 
 .kline-panel__body {
@@ -822,5 +851,72 @@ watch(
   flex: 1;
   min-height: 380px;
   width: 100%;
+}
+</style>
+
+<style lang="less">
+/* ECharts html tooltip：涨幅涨跌色、量价比（挂载在 body，不可 scoped） */
+.kline-chart-tooltip {
+  .kline-tip {
+    margin: 0;
+    line-height: 1.5;
+    color: #121214;
+  }
+
+  .kline-tip__time {
+    margin: 0 0 6px;
+    font-weight: 600;
+    font-size: 12px;
+  }
+
+  .kline-tip__ohlc {
+    margin: 0 0 8px;
+    font-size: 12px;
+    color: #121214;
+  }
+
+  .kline-tip__row {
+    margin: 0 0 4px;
+    font-size: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px;
+  }
+
+  .kline-tip__label {
+    color: #707a8a;
+    min-width: 3em;
+  }
+
+  .kline-tip__val {
+    font-weight: 600;
+    color: #121214;
+  }
+
+  .kline-tip__hint {
+    color: #707a8a;
+    font-size: 11px;
+  }
+
+  .kline-tip__rise-up {
+    color: #0ecb81 !important;
+    font-weight: 700;
+  }
+
+  .kline-tip__rise-down {
+    color: #f5465c !important;
+    font-weight: 700;
+  }
+
+  .kline-tip__rise-flat {
+    color: #707a8a !important;
+    font-weight: 600;
+  }
+
+  .kline-tip__vpr {
+    color: #7c5cfc !important;
+    font-weight: 700;
+  }
 }
 </style>

@@ -1,4 +1,5 @@
 <template>
+  <div class="trade-stats-root">
   <div
     class="trade-stats-page"
     v-loading="loading"
@@ -33,6 +34,9 @@
         <div class="filter-actions">
           <el-button type="primary" @click="() => fetchStats()">筛选</el-button>
           <el-button @click="resetFilters">重置</el-button>
+          <el-button type="warning" plain :loading="backtestStarting" @click="openBacktestFlow">
+            {{ backtestActionLabel }}
+          </el-button>
         </div>
       </div>
     </el-card>
@@ -110,11 +114,88 @@
       </el-card>
     </section>
   </div>
+
+  <el-dialog
+    v-model="backtestConfirmVisible"
+    title="回测策略与确认"
+    width="560px"
+    append-to-body
+    align-center
+    :close-on-click-modal="false"
+    :z-index="3999"
+    class="backtest-confirm-dialog"
+    @open="onBacktestSetupDialogOpen"
+    @closed="onBacktestConfirmClosed"
+  >
+    <p class="backtest-confirm-dialog__range">
+      回测区间：{{ backtestConfirmRange.start }} 至 {{ backtestConfirmRange.end }}
+    </p>
+    <p class="backtest-confirm-dialog__hint">
+      关闭的条件不参与回测门禁；关闭进度窗口不会中止服务端任务。
+    </p>
+    <div v-loading="strategySwitchesLoading" class="backtest-strategy-list">
+      <div v-for="item in strategySwitches" :key="item.checkKey" class="backtest-strategy-row">
+        <span class="backtest-strategy-row__label">{{ item.checkLabel }}</span>
+        <el-switch v-model="item.enabled" />
+      </div>
+      <p v-if="!strategySwitchesLoading && strategySwitches.length === 0" class="backtest-strategy-empty">
+        暂无策略条件，请确认已初始化 okx_strategy_check_switch 表数据
+      </p>
+    </div>
+    <template #footer>
+      <el-button @click="backtestConfirmVisible = false">取消</el-button>
+      <el-button type="warning" :loading="backtestStarting" @click="confirmBacktestAndRun">确认并启动回测</el-button>
+    </template>
+  </el-dialog>
+
+  <el-dialog
+    v-model="backtestProgressVisible"
+    title="本地历史回测进度"
+    width="720px"
+    append-to-body
+    align-center
+    :close-on-click-modal="false"
+    :z-index="4000"
+    class="backtest-progress-dialog"
+    @closed="onBacktestProgressDialogClosed"
+  >
+    <p class="backtest-progress-dialog__range">
+      {{ backtestProgress.startTime || '—' }} 至 {{ backtestProgress.endTime || '—' }}
+    </p>
+    <div class="backtest-progress-dialog__bar-wrap">
+      <el-progress
+        v-if="backtestProgressIndeterminate"
+        :percentage="100"
+        :stroke-width="26"
+        :indeterminate="true"
+        :duration="2"
+      />
+      <el-progress
+        v-else
+        :percentage="backtestProgressPercent"
+        :status="backtestProgressStatus"
+        :stroke-width="26"
+        :text-inside="true"
+        striped
+        :striped-flow="backtestProgress.running"
+      />
+    </div>
+    <p class="backtest-progress-dialog__percent">{{ backtestProgressPercentLabel }}</p>
+    <p class="backtest-progress-dialog__detail">{{ backtestProgressDetailText }}</p>
+    <template #footer>
+      <el-button v-if="backtestProgress.running && backtestProgressPolling" @click="closeBacktestProgressPanel">
+        关闭进度（后台继续）
+      </el-button>
+      <el-button v-else type="primary" @click="backtestProgressVisible = false">关闭</el-button>
+    </template>
+  </el-dialog>
+  </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import dayjs from 'dayjs';
+import { ElMessage } from 'element-plus';
 import { useRouter } from 'vue-router';
 import { post } from '@/utils/http/axios';
 import echarts from '@/common/echarts';
@@ -150,7 +231,107 @@ interface TradeStatsResponse {
   data?: TradeStatRow[];
 }
 
+interface BacktestRunResponse {
+  result?: boolean;
+  msg?: string;
+  data?: {
+    started?: boolean;
+    msg?: string;
+    startTime?: string;
+    endTime?: string;
+  };
+}
+
+interface BacktestProgressData {
+  running?: boolean;
+  finished?: boolean;
+  percent?: number;
+  processedTicks?: number;
+  totalTicks?: number;
+  startTime?: string;
+  endTime?: string;
+  currentTick?: string;
+  openPositions?: number;
+  capital?: number | string;
+}
+
 const loading = ref(false);
+const backtestStarting = ref(false);
+const backtestConfirmVisible = ref(false);
+const backtestConfirmRange = reactive({ start: '', end: '' });
+const strategySwitchesLoading = ref(false);
+interface StrategyCheckSwitchRow {
+  checkKey: string;
+  checkLabel: string;
+  enabled: boolean;
+  sortOrder?: number;
+}
+
+/** 接口返回的 enabled 可能是 boolean 或 0/1 */
+interface StrategyCheckSwitchApiRow {
+  checkKey?: string;
+  checkLabel?: string;
+  enabled?: boolean | number;
+  sortOrder?: number;
+}
+
+function parseSwitchEnabled(v: boolean | number | undefined): boolean {
+  if (v === undefined || v === null) return true;
+  if (typeof v === 'boolean') return v;
+  return v !== 0;
+}
+
+const strategySwitches = ref<StrategyCheckSwitchRow[]>([]);
+const backtestProgressVisible = ref(false);
+/** 关闭弹窗后是否仍轮询（关闭仅隐藏 UI，不停止回测） */
+const backtestProgressPolling = ref(false);
+const backtestProgress = reactive({
+  running: false,
+  finished: false,
+  percent: 0,
+  processedTicks: 0,
+  totalTicks: 0,
+  startTime: '',
+  endTime: '',
+  currentTick: '',
+});
+let backtestPollTimer: ReturnType<typeof setInterval> | null = null;
+let backtestWasRunning = false;
+
+const backtestProgressPercent = computed(() => {
+  const p = Number(backtestProgress.percent);
+  if (!Number.isFinite(p)) return 0;
+  return Math.min(100, Math.max(0, Math.round(p)));
+});
+
+const backtestProgressIndeterminate = computed(
+  () => backtestProgress.running && backtestProgress.totalTicks <= 0,
+);
+
+const backtestProgressPercentLabel = computed(() => {
+  if (backtestProgressIndeterminate.value) return '正在启动回测…';
+  return `${backtestProgressPercent.value}%`;
+});
+
+const backtestProgressStatus = computed(() => {
+  if (backtestProgress.running) return undefined;
+  if (backtestProgress.finished || backtestProgressPercent.value >= 100) return 'success';
+  return undefined;
+});
+
+/** 回测进行中或后台轮询中：主按钮改为「查看回测进度」 */
+const backtestActionLabel = computed(() =>
+  backtestProgress.running || backtestProgressPolling.value ? '查看回测进度' : '回测',
+);
+
+const backtestProgressDetailText = computed(() => {
+  const { processedTicks, totalTicks, currentTick, running } = backtestProgress;
+  const tickPart =
+    totalTicks > 0 ? `进度：${processedTicks} / ${totalTicks} 根 15m（${backtestProgressPercent.value}%）` : '正在初始化回测…';
+  const cur = currentTick ? `当前时刻：${currentTick}` : '';
+  const state = running ? '运行中' : backtestProgress.finished ? '已完成' : '未运行';
+  return [tickPart, cur, `状态：${state}`].filter(Boolean).join(' · ');
+});
 const rows = ref<TradeStatRow[]>([]);
 const instOptions = ref<string[]>([]);
 
@@ -582,6 +763,227 @@ function resetFilters() {
   void fetchStats();
 }
 
+function stopBacktestPolling() {
+  backtestProgressPolling.value = false;
+  if (backtestPollTimer != null) {
+    clearInterval(backtestPollTimer);
+    backtestPollTimer = null;
+  }
+}
+
+function unwrapBacktestProgress(res: unknown): BacktestProgressData | undefined {
+  if (!res || typeof res !== 'object') return undefined;
+  const r = res as Record<string, unknown>;
+  if (r.result === false) return undefined;
+  const d = r.data;
+  if (d && typeof d === 'object') return d as BacktestProgressData;
+  return undefined;
+}
+
+function applyBacktestProgress(d: BacktestProgressData | undefined) {
+  if (!d) return;
+  backtestProgress.running = Boolean(d.running);
+  backtestProgress.finished = Boolean(d.finished);
+  backtestProgress.percent = Number(d.percent ?? 0) || 0;
+  backtestProgress.processedTicks = Number(d.processedTicks ?? 0) || 0;
+  backtestProgress.totalTicks = Number(d.totalTicks ?? 0) || 0;
+  if (d.startTime) backtestProgress.startTime = String(d.startTime);
+  if (d.endTime) backtestProgress.endTime = String(d.endTime);
+  backtestProgress.currentTick = d.currentTick ? String(d.currentTick) : '';
+}
+
+async function fetchBacktestProgressSnapshot(): Promise<BacktestProgressData | undefined> {
+  try {
+    const res = await post<{ result?: boolean; data?: BacktestProgressData; msg?: string }>({
+      url: '/okx/okxLocalHistoryBacktestProgress',
+      data: {},
+    });
+    if (res?.result === false) return undefined;
+    const data = unwrapBacktestProgress(res) ?? res?.data;
+    applyBacktestProgress(data);
+    return data;
+  } catch {
+    return undefined;
+  }
+}
+
+async function showBacktestProgressPanel() {
+  backtestProgressVisible.value = true;
+  await nextTick();
+  if (!backtestProgressPolling.value) {
+    startBacktestPolling();
+  } else {
+    void pollBacktestProgressOnce(true);
+  }
+}
+
+async function pollBacktestProgressOnce(force = false) {
+  if (!force && !backtestProgressPolling.value) return;
+  const data = await fetchBacktestProgressSnapshot();
+  if (!data) return;
+  const running = Boolean(data.running);
+  if (backtestWasRunning && !running && data.finished) {
+    ElMessage.success('回测已完成，可点击「筛选」刷新统计数据');
+    void fetchStats(false);
+  }
+  backtestWasRunning = running;
+  if (!running && backtestProgress.finished) {
+    stopBacktestPolling();
+  }
+}
+
+function startBacktestPolling() {
+  if (backtestPollTimer != null) {
+    clearInterval(backtestPollTimer);
+    backtestPollTimer = null;
+  }
+  backtestProgressPolling.value = true;
+  backtestWasRunning = true;
+  void pollBacktestProgressOnce(true);
+  backtestPollTimer = setInterval(() => void pollBacktestProgressOnce(), 1500);
+}
+
+function closeBacktestProgressPanel() {
+  backtestProgressVisible.value = false;
+}
+
+function onBacktestProgressDialogClosed() {
+  /* 仅隐藏 UI；回测进行中保持后台轮询，便于再次打开进度 */
+}
+
+function onBacktestConfirmClosed() {
+  backtestConfirmRange.start = '';
+  backtestConfirmRange.end = '';
+}
+
+async function loadStrategySwitches() {
+  strategySwitchesLoading.value = true;
+  try {
+    const res = await post<{ result?: boolean; data?: StrategyCheckSwitchApiRow[]; msg?: string }>({
+      url: '/okx/okxStrategyCheckSwitchList',
+      data: {},
+    });
+    if (res?.result === false) {
+      ElMessage.warning(res?.msg ?? '加载策略开关失败');
+      strategySwitches.value = [];
+      return;
+    }
+    const list = Array.isArray(res?.data) ? res.data : [];
+    strategySwitches.value = list.map((row) => ({
+      checkKey: String(row.checkKey ?? ''),
+      checkLabel: String(row.checkLabel ?? row.checkKey ?? ''),
+      enabled: parseSwitchEnabled(row.enabled),
+      sortOrder: Number(row.sortOrder ?? 0),
+    }));
+  } catch {
+    strategySwitches.value = [];
+    ElMessage.error('加载策略开关失败');
+  } finally {
+    strategySwitchesLoading.value = false;
+  }
+}
+
+async function onBacktestSetupDialogOpen() {
+  await loadStrategySwitches();
+}
+
+async function saveStrategySwitches() {
+  await post({
+    url: '/okx/okxStrategyCheckSwitchSave',
+    data: {
+      items: strategySwitches.value.map((row) => ({
+        checkKey: row.checkKey,
+        enabled: row.enabled,
+      })),
+    },
+  });
+}
+
+function resetBacktestProgressUi(startTime: string, endTime: string) {
+  backtestProgress.startTime = `${startTime} 00:00:00`;
+  backtestProgress.endTime = `${endTime} 23:59:59`;
+  backtestProgress.percent = 0;
+  backtestProgress.processedTicks = 0;
+  backtestProgress.totalTicks = 0;
+  backtestProgress.running = true;
+  backtestProgress.finished = false;
+  backtestProgress.currentTick = '';
+}
+
+async function openBacktestFlow() {
+  if (backtestProgress.running || backtestProgressPolling.value) {
+    await showBacktestProgressPanel();
+    return;
+  }
+  const data = await fetchBacktestProgressSnapshot();
+  if (data?.running) {
+    await showBacktestProgressPanel();
+    return;
+  }
+  const { start: startTime, end: endTime } = coerceStatsDateRange();
+  backtestConfirmRange.start = startTime;
+  backtestConfirmRange.end = endTime;
+  backtestConfirmVisible.value = true;
+  await loadStrategySwitches();
+}
+
+async function confirmBacktestAndRun() {
+  const startTime = backtestConfirmRange.start;
+  const endTime = backtestConfirmRange.end;
+  if (!startTime || !endTime) return;
+
+  const enabledCount = strategySwitches.value.filter((r) => r.enabled).length;
+  if (strategySwitches.value.length > 0 && enabledCount === 0) {
+    ElMessage.warning('请至少启用一项策略条件');
+    return;
+  }
+
+  backtestStarting.value = true;
+  try {
+    await saveStrategySwitches();
+  } catch {
+    ElMessage.error('保存策略开关失败');
+    backtestStarting.value = false;
+    return;
+  }
+
+  backtestConfirmVisible.value = false;
+  resetBacktestProgressUi(startTime, endTime);
+  await showBacktestProgressPanel();
+
+  try {
+    const res = await post<BacktestRunResponse>({
+      url: '/okx/okxLocalHistoryBacktestRun',
+      data: { startTime, endTime },
+    });
+    if (res?.result === false) {
+      stopBacktestPolling();
+      backtestProgressVisible.value = false;
+      backtestProgress.running = false;
+      ElMessage.warning(res?.msg ?? '回测未启动');
+      return;
+    }
+    if (res?.data?.startTime) backtestProgress.startTime = res.data.startTime;
+    if (res?.data?.endTime) backtestProgress.endTime = res.data.endTime;
+    startBacktestPolling();
+    ElMessage.success(`回测已启动（${startTime} 至 ${endTime}）`);
+  } catch (e: unknown) {
+    stopBacktestPolling();
+    backtestProgressVisible.value = false;
+    backtestProgress.running = false;
+    const err = e as { msg?: string };
+    ElMessage.error(err?.msg ?? '回测启动失败');
+  } finally {
+    backtestStarting.value = false;
+  }
+}
+
+async function syncBacktestProgressIfRunning() {
+  const data = await fetchBacktestProgressSnapshot();
+  if (!data?.running) return;
+  await showBacktestProgressPanel();
+}
+
 onMounted(async () => {
   loading.value = true;
   await nextTick();
@@ -612,6 +1014,7 @@ onMounted(async () => {
   [trendRef.value, closeReasonPieRef.value, pnlRatioPieRef.value, dailyCountRef.value, takeProfitTimeRef.value, stopLossTimeRef.value].forEach(
     (el) => el && resizeObserver?.observe(el),
   );
+  void syncBacktestProgressIfRunning();
 });
 
 watch(
@@ -623,6 +1026,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  stopBacktestPolling();
   resizeObserver?.disconnect();
   dailyCountChart?.off('click', onDailyCountBarClick);
   trendChart?.dispose();
@@ -687,6 +1091,119 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.trade-stats-root {
+  display: contents;
+}
+
+.backtest-confirm-dialog__body {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  padding: 4px 0 8px;
+}
+
+.backtest-confirm-dialog__icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--el-color-warning);
+}
+
+.backtest-confirm-dialog__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.backtest-confirm-dialog__range {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.backtest-confirm-dialog__hint {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #606266;
+}
+
+.backtest-strategy-list {
+  max-height: min(52vh, 420px);
+  overflow-y: auto;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+  padding: 4px 12px;
+}
+
+.backtest-strategy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid #f0f2f5;
+}
+
+.backtest-strategy-row:last-child {
+  border-bottom: none;
+}
+
+.backtest-strategy-row__label {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #303133;
+}
+
+.backtest-strategy-empty {
+  margin: 16px 0;
+  text-align: center;
+  font-size: 13px;
+  color: #909399;
+}
+
+.backtest-progress-dialog__range {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: #606266;
+}
+
+.backtest-progress-dialog__bar-wrap {
+  width: 100%;
+  min-height: 32px;
+}
+
+.backtest-progress-dialog__bar-wrap :deep(.el-progress) {
+  width: 100%;
+}
+
+.backtest-progress-dialog__bar-wrap :deep(.el-progress-bar__outer) {
+  min-height: 28px;
+  border-radius: 8px;
+  background-color: #ebeef5;
+}
+
+.backtest-progress-dialog__bar-wrap :deep(.el-progress-bar__inner) {
+  border-radius: 8px;
+}
+
+.backtest-progress-dialog__percent {
+  margin: 10px 0 0;
+  font-size: 20px;
+  font-weight: 700;
+  text-align: center;
+  color: #303133;
+}
+
+.backtest-progress-dialog__detail {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #909399;
+  text-align: center;
 }
 
 .stats-cards {

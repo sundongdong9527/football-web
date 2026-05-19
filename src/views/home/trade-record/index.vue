@@ -7,7 +7,18 @@
   >
     <!-- 详情只由下方 watch(selectedId) 拉取，避免与 @select 重复请求 -->
     <OrderListPanel v-model="selectedId" v-model:query-date="queryDate" :orders="orders" />
-    <TradeKlinePanel :orders="orders" :selected-order-id="selectedId" :detail="selectedDetail" />
+    <TradeKlinePanel
+      :orders="orders"
+      :selected-order-id="selectedId"
+      :detail="selectedDetail"
+      show-analysis-button
+      @analyze="openAnalysis"
+    />
+    <NoTradeAnalysisDialog
+      v-model="analysisVisible"
+      :inst-id="selectedInstIdForAnalysis"
+      :query-date="analysisQueryDate"
+    />
   </div>
 </template>
 
@@ -18,21 +29,13 @@ import { useRoute } from 'vue-router';
 import OrderListPanel from './components/OrderListPanel.vue';
 import TradeKlinePanel from './components/TradeKlinePanel.vue';
 import { type TradeOrder } from './mockData';
+import {
+  buildCloseTimeBetween,
+  toTradeOrder,
+  type OkxPaperOrderItem,
+} from './paperOrderUtils';
 import { post } from '@/utils/http/axios';
-
-interface OkxPaperOrderItem {
-  id?: string | number;
-  idStr?: string;
-  instId?: string;
-  side?: string;
-  status?: string;
-  type?: string;
-  closeReason?: string | null;
-  openTime?: string;
-  closeTime?: string | null;
-  openPrice?: number | string | null;
-  pnl?: number | string | null;
-}
+import NoTradeAnalysisDialog from '../token-history/NoTradeAnalysisDialog.vue';
 
 interface OkxPaperOrderResponse {
   result?: boolean;
@@ -84,67 +87,39 @@ const queryDate = ref(resolveQueryDate(route.query.date));
 const listLoading = ref(false);
 const detailLoading = ref(false);
 const pageLoading = computed(() => listLoading.value || detailLoading.value);
+const analysisVisible = ref(false);
 
-function normalizeSide(side?: string): TradeOrder['side'] {
-  const v = (side ?? '').toUpperCase();
-  if (v === 'LONG' || v === 'BUY') return 'buy';
-  return 'sell';
+function formatSignalDateTime(raw: string | null | undefined): string {
+  if (!raw) return '';
+  const d = dayjs(raw);
+  return d.isValid() ? d.format('YYYY-MM-DD HH:mm:ss') : '';
 }
 
-function resolveStatusText(item: OkxPaperOrderItem): string {
-  const status = (item.status ?? '').toUpperCase();
-  if (status !== 'CLOSED') return status || '-';
+const selectedInstIdForAnalysis = computed(() => {
+  const row = orders.value.find((o) => o.id === selectedId.value);
+  return (row?.instId ?? '').trim();
+});
 
-  const reason = (item.closeReason ?? '').toUpperCase();
-  const reasonMap: Record<string, string> = {
-    TP: '止盈',
-    TAKE_PROFIT: '止盈',
-    SL: '止损',
-    STOP_LOSS: '止损',
-    MANUAL: '手动平仓',
-    SIGNAL: '信号平仓',
-    TIMEOUT: '超时平仓',
-    RISK: '风控平仓',
-    LIQUIDATION: '强平',
-  };
-  return reasonMap[reason] ?? (item.closeReason || '已平仓');
-}
+const analysisSignalDateTime = computed(() => {
+  const fromDetail = formatSignalDateTime(selectedDetail.value?.openTime);
+  if (fromDetail) return fromDetail;
+  const row = orders.value.find((o) => o.id === selectedId.value);
+  return formatSignalDateTime(row?.openTime);
+});
 
-function toTradeOrder(item: OkxPaperOrderItem, index: number): TradeOrder {
-  const id = String(item.idStr ?? item.id ?? index);
-  const openTime = item.openTime ?? '';
-  const closeTime = item.closeTime ?? '';
-  const displayTime = closeTime || openTime;
-  const timestamp = dayjs(displayTime).isValid() ? dayjs(displayTime).valueOf() : Date.now() + index;
-  const parsedOpenPrice = Number(item.openPrice);
-  const price = Number.isFinite(parsedOpenPrice) ? parsedOpenPrice : 0;
-  const parsedPnl = Number(item.pnl);
-  const pnl = Number.isFinite(parsedPnl) ? parsedPnl : null;
+/** 仿真分析用自然日：优先按开仓日，与 signalDateTime 一致 */
+const analysisQueryDate = computed(() => {
+  const t = analysisSignalDateTime.value;
+  if (t) {
+    const d = dayjs(t, 'YYYY-MM-DD HH:mm:ss', true);
+    if (d.isValid()) return d.format('YYYY-MM-DD');
+  }
+  return queryDate.value;
+});
 
-  return {
-    id,
-    name: `${item.instId ?? '未知标的'} · ${item.type ?? '未知类型'}`,
-    closeReasonText: resolveStatusText(item),
-    pnl,
-    timeLabel: displayTime || dayjs(timestamp).format('YYYY-MM-DD HH:mm:ss'),
-    timestamp,
-    side: normalizeSide(item.side),
-    status: (item.status ?? '').toUpperCase(),
-    barIndex: 0,
-    price,
-  };
-}
-
-/**
- * 选中自然日 → 平仓时间 SQL BETWEEN 用的闭区间 [当天 00:00:00, 当天 23:59:59]。
- * 约定：后端仅按平仓时间（close_time / 等价字段）落在此区间内筛选，不得用开仓时间或其它字段替代。
- */
-function buildCloseTimeBetween(dateStr: string): [string, string] {
-  const d = dayjs(dateStr, 'YYYY-MM-DD', true);
-  const day = d.isValid() ? d : dayjs();
-  const start = day.startOf('day').format('YYYY-MM-DD HH:mm:ss');
-  const end = day.endOf('day').format('YYYY-MM-DD HH:mm:ss');
-  return [start, end];
+function openAnalysis() {
+  if (!selectedInstIdForAnalysis.value) return;
+  analysisVisible.value = true;
 }
 
 async function fetchOrderList() {

@@ -49,6 +49,36 @@
           </option>
         </select>
       </div>
+      <div v-else-if="variant === 'history'" class="order-panel__filters order-panel__filters--history">
+        <el-input
+          v-model="historyKeyword"
+          clearable
+          size="small"
+          placeholder="筛选合约（如 BTC-USDT-SWAP）"
+          class="order-panel__history-search"
+        />
+        <el-select
+          v-model="historyTradeFilter"
+          size="small"
+          class="order-panel__history-trade-filter"
+          placeholder="成交状态"
+        >
+          <el-option label="全部" value="ALL" />
+          <el-option label="当日有成交" value="TRADED" />
+          <el-option label="当日无成交" value="NO_TRADE" />
+        </el-select>
+        <select v-model="sideFilter" class="order-panel__filter">
+          <option value="ALL">全部方向</option>
+          <option value="buy">做多</option>
+          <option value="sell">做空</option>
+        </select>
+        <select v-model="closeReasonFilter" class="order-panel__filter">
+          <option value="ALL">全部平仓原因</option>
+          <option v-for="reason in closeReasonOptions" :key="reason" :value="reason">
+            {{ reason }}
+          </option>
+        </select>
+      </div>
     </header>
     <ul class="order-list" role="list">
       <li
@@ -83,7 +113,7 @@
             />
           </el-tooltip>
         </div>
-        <template v-if="variant === 'default'">
+        <template v-if="variant === 'default' || (variant === 'history' && historyRowShowsTradeFields(item))">
           <div class="order-item__reason-row">
             <span class="order-item__reason">{{ item.closeReasonText || item.status || '-' }}</span>
             <span
@@ -101,15 +131,6 @@
             </span>
           </div>
         </template>
-        <div
-          v-else-if="variant === 'history' && item.pnl !== null && item.pnl !== undefined"
-          class="order-item__meta order-item__meta--history"
-        >
-          <span class="order-item__time">{{ item.timeLabel }}</span>
-          <span class="order-item__pnl" :class="{ 'is-profit': item.pnl >= 0, 'is-loss': item.pnl < 0 }">
-            {{ item.pnl >= 0 ? '+' : '' }}{{ Number(item.pnl).toFixed(2) }}
-          </span>
-        </div>
       </li>
     </ul>
   </aside>
@@ -124,7 +145,7 @@ const props = withDefaults(
     orders: TradeOrder[];
     modelValue: string | null;
     queryDate: string;
-    /** default：与交易记录一致；history：隐藏方向/原因筛选与展示，侧重 K 线走势 */
+    /** default：成交订单；history：合约列表 + 与交易记录一致的方向/原因筛选与成交展示 */
     variant?: 'default' | 'history';
     /** 为 true 时隐藏左侧日期选择（由父组件固定 queryDate，如历史曲线页用「今日」） */
     hideDatePicker?: boolean;
@@ -138,8 +159,34 @@ const props = withDefaults(
 
 const listTitle = computed(() => (props.variant === 'history' ? '合约列表' : '成交订单'));
 
+const historyKeyword = ref('');
+const historyTradeFilter = ref<'ALL' | 'TRADED' | 'NO_TRADE'>('ALL');
+
+function historyFiltersActive(): boolean {
+  return (
+    historyKeyword.value.trim().length > 0 ||
+    historyTradeFilter.value !== 'ALL' ||
+    sideFilter.value !== 'ALL' ||
+    closeReasonFilter.value !== 'ALL'
+  );
+}
+
+function historyRowShowsTradeFields(item: TradeOrder): boolean {
+  return (
+    item.historyHasPaperTradeOnDate === true &&
+    (!!(item.closeReasonText ?? '').trim() || item.pnl != null || !!(item.timeLabel ?? '').trim())
+  );
+}
+
 /** 与交易记录副标题同一结构：数量 + 单位（此处为合约/代币个数） */
-const tokenCountLine = computed(() => `${filteredOrders.value.length} 个`);
+const tokenCountLine = computed(() => {
+  const total = props.orders.length;
+  const shown = filteredOrders.value.length;
+  if (props.variant !== 'history' || (!historyFiltersActive() && shown === total)) {
+    return `${shown} 个`;
+  }
+  return `${shown} / ${total} 个`;
+});
 
 const sidebarCountLine = computed(() => `${filteredOrders.value.length} 笔`);
 
@@ -171,7 +218,8 @@ function blurDatePickerInput() {
 const closeReasonOptions = computed(() => {
   const set = new Set<string>();
   for (const item of props.orders) {
-    if ((item.status ?? '').toUpperCase() !== 'CLOSED') continue;
+    if (props.variant === 'history' && !item.historyHasPaperTradeOnDate) continue;
+    if (props.variant === 'default' && (item.status ?? '').toUpperCase() !== 'CLOSED') continue;
     const text = (item.closeReasonText ?? '').trim();
     if (!text) continue;
     set.add(text);
@@ -180,6 +228,30 @@ const closeReasonOptions = computed(() => {
 });
 
 const filteredOrders = computed(() => {
+  if (props.variant === 'history') {
+    const kw = historyKeyword.value.trim().toLowerCase();
+    return props.orders.filter((item) => {
+      if (kw) {
+        const name = (item.name ?? item.historyInstId ?? '').toLowerCase();
+        if (!name.includes(kw)) return false;
+      }
+      if (historyTradeFilter.value === 'TRADED') {
+        return item.historyHasPaperTradeOnDate === true;
+      }
+      if (historyTradeFilter.value === 'NO_TRADE') {
+        return !item.historyHasPaperTradeOnDate;
+      }
+      if (sideFilter.value !== 'ALL') {
+        if (!item.historyHasPaperTradeOnDate) return false;
+        if (item.side !== sideFilter.value) return false;
+      }
+      if (closeReasonFilter.value !== 'ALL') {
+        if (!item.historyHasPaperTradeOnDate) return false;
+        if ((item.closeReasonText ?? '').trim() !== closeReasonFilter.value) return false;
+      }
+      return true;
+    });
+  }
   return props.orders.filter((item) => {
     const sideMatched = sideFilter.value === 'ALL' || item.side === sideFilter.value;
     if (!sideMatched) return false;
@@ -208,6 +280,12 @@ watch(
   (val) => {
     if (val && val !== localQueryDate.value) {
       localQueryDate.value = val;
+    }
+    if (props.variant === 'history') {
+      historyKeyword.value = '';
+      historyTradeFilter.value = 'ALL';
+      sideFilter.value = 'ALL';
+      closeReasonFilter.value = 'ALL';
     }
   },
 );
@@ -258,6 +336,15 @@ function handleDateChange(date: string | null) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+
+.order-panel__filters--history {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.order-panel__history-search,
+.order-panel__history-trade-filter {
+  width: 100%;
 }
 
 .order-panel__head-main {
