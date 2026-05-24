@@ -236,6 +236,7 @@ const LONG_ENTRY_CHECK_KEY_ORDER = [
   'peakEmaTrend',
   'lastBarYang',
   'closeInBand',
+  'lastBarVprRank',
   'lastThreePeakValleyRatio',
 ] as const;
 

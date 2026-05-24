@@ -133,13 +133,14 @@
     <p class="backtest-confirm-dialog__hint">
       关闭的条件不参与回测门禁；关闭进度窗口不会中止服务端任务。
     </p>
+    <p class="backtest-strategy-hint">策略开关为服务端临时配置，重启后端后恢复默认（不落库）。</p>
     <div v-loading="strategySwitchesLoading" class="backtest-strategy-list">
       <div v-for="item in strategySwitches" :key="item.checkKey" class="backtest-strategy-row">
         <span class="backtest-strategy-row__label">{{ item.checkLabel }}</span>
         <el-switch v-model="item.enabled" />
       </div>
       <p v-if="!strategySwitchesLoading && strategySwitches.length === 0" class="backtest-strategy-empty">
-        暂无策略条件，请确认已初始化 okx_strategy_check_switch 表数据
+        暂无策略条件（请确认后端已启动）
       </p>
     </div>
     <template #footer>
@@ -1127,6 +1128,13 @@ onBeforeUnmount(() => {
   font-size: 13px;
   line-height: 1.6;
   color: #606266;
+}
+
+.backtest-strategy-hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #909399;
 }
 
 .backtest-strategy-list {

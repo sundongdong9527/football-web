@@ -11,6 +11,7 @@
       :orders="orders"
       :selected-order-id="selectedId"
       :detail="selectedDetail"
+      show-volume-price-ratio-chart
       show-analysis-button
       @analyze="openAnalysis"
     />

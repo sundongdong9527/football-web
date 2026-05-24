@@ -17,13 +17,18 @@
         <span class="dot vol-down">量跌</span>
         <span class="dot rise-up">涨</span>
         <span class="dot rise-down">跌</span>
-        <span class="dot vpr">量价比</span>
+        <span v-if="showVolumePriceRatioChart" class="dot vpr">量价比</span>
+        <span v-if="showVolumePriceRatioChart" class="dot vpr-mean">量价比均值</span>
         <span v-if="!hideOpenCloseMarkers" class="dot open">开仓</span>
         <span v-if="!hideOpenCloseMarkers" class="dot close">平仓</span>
       </div>
     </header>
     <div class="kline-panel__body">
-      <div ref="chartRef" class="kline-panel__chart" />
+      <div
+        ref="chartRef"
+        class="kline-panel__chart"
+        :class="{ 'kline-panel__chart--with-vpr': showVolumePriceRatioChart }"
+      />
     </div>
   </section>
 </template>
@@ -38,8 +43,14 @@ import type { TradeOrder } from '../mockData';
 /** OKX 默认 K 线语义：绿涨 / 红跌（与 Web/App 常见默认一致） */
 const OKX_RISE = '#0ECB81';
 const OKX_FALL = '#F5465C';
-/** 量价比 = |成交量/涨幅| / 该除数（与后端 VOLUME_PRICE_RATIO_DIVISOR 一致） */
+/** 量价比 = |成交量 / ((高−低)/低)| / 该除数 */
 const VOLUME_PRICE_RATIO_DIVISOR = 1000;
+/** 三格布局：K 线 60% / 成交量 20% / 量价比 20%（仅 showVolumePriceRatioChart 时） */
+const CHART_GRID_LEFT = 56;
+const CHART_GRID_RIGHT = 28;
+const CHART_HEAD_TOP = 44;
+const CHART_SLIDER_BOTTOM = 32;
+const VPR_BAR_COLOR = '#7c5cfc';
 const OPEN_CLOSE_LINK = '#fcaf17';
 const PEAK_VALLEY_COLOR = '#009ad6';
 /** 默认展示更宽区间，避免进入页面时K线过于放大 */
@@ -99,8 +110,16 @@ const props = withDefaults(
     showAnalysisButton?: boolean;
     /** 历史曲线：所选自然日 yyyy-MM-dd（与 K 线 detail 对齐） */
     historyQueryDate?: string;
+    /** 是否在成交量下方展示量价比柱状图（前端按 vol 与 (高−低)/低 计算） */
+    showVolumePriceRatioChart?: boolean;
   }>(),
-  { chartTitle: '行情走势', hideOpenCloseMarkers: false, showAnalysisButton: false, historyQueryDate: '' },
+  {
+    chartTitle: '行情走势',
+    hideOpenCloseMarkers: false,
+    showAnalysisButton: false,
+    historyQueryDate: '',
+    showVolumePriceRatioChart: true,
+  },
 );
 
 const emit = defineEmits<{
@@ -137,11 +156,24 @@ function closePriceCssClass(open: number, close: number): string {
   return close > open ? 'kline-tip__rise-up' : 'kline-tip__rise-down';
 }
 
-function computeVolumePriceRatio(vol: number, risePct: number): number | null {
-  if (!Number.isFinite(vol) || !Number.isFinite(risePct) || Math.abs(risePct) < 1e-12) {
+/** (高−低)/低；低≤0 或振幅≈0 时无法计算量价比 */
+function computeHlAmplitudeRatio(low: number, high: number): number | null {
+  if (!Number.isFinite(low) || !Number.isFinite(high) || low <= 0) {
     return null;
   }
-  return Math.abs(vol / risePct) / VOLUME_PRICE_RATIO_DIVISOR;
+  const amp = (high - low) / low;
+  if (!Number.isFinite(amp) || Math.abs(amp) < 1e-12) {
+    return null;
+  }
+  return amp;
+}
+
+function computeVolumePriceRatio(vol: number, low: number, high: number): number | null {
+  const amp = computeHlAmplitudeRatio(low, high);
+  if (amp == null || !Number.isFinite(vol)) {
+    return null;
+  }
+  return Math.abs(vol / amp) / VOLUME_PRICE_RATIO_DIVISOR;
 }
 
 function formatVolumePriceRatio(value: number): string {
@@ -153,6 +185,7 @@ function formatVolumePriceRatio(value: number): string {
 function buildKlineTooltipHtml(
   bars: { date: string; open: number; close: number; low: number; high: number; volume: number }[],
   dataIndex: number,
+  vprMean?: number | null,
 ): string {
   if (dataIndex < 0 || dataIndex >= bars.length) return '';
   const { date, open: op, close: cl, low: lo, high: hi, volume: vol } = bars[dataIndex];
@@ -169,16 +202,29 @@ function buildKlineTooltipHtml(
     parts.push(
       `<p class="kline-tip__row"><span class="kline-tip__label">涨幅</span><span class="${risePctCssClass(risePct)}">${formatSignedRisePct(risePct)}</span><span class="kline-tip__hint">（收−开）/开</span></p>`,
     );
-    const volumePriceRatio = computeVolumePriceRatio(vol, risePct);
+  }
+
+  const amp = computeHlAmplitudeRatio(lo, hi);
+  if (amp != null) {
+    parts.push(
+      `<p class="kline-tip__row"><span class="kline-tip__label">振幅</span><span class="kline-tip__val">${formatSignedRisePct(amp)}</span><span class="kline-tip__hint">（高−低）/低</span></p>`,
+    );
+    const volumePriceRatio = computeVolumePriceRatio(vol, lo, hi);
     if (volumePriceRatio != null) {
       parts.push(
-        `<p class="kline-tip__row"><span class="kline-tip__label">量价比</span><span class="kline-tip__vpr">${formatVolumePriceRatio(volumePriceRatio)}</span></p>`,
-      );
-    } else {
-      parts.push(
-        `<p class="kline-tip__row"><span class="kline-tip__label">量价比</span><span class="kline-tip__hint">—（涨幅为 0，无法计算）</span></p>`,
+        `<p class="kline-tip__row"><span class="kline-tip__label">量价比</span><span class="kline-tip__vpr">${formatVolumePriceRatio(volumePriceRatio)}</span><span class="kline-tip__hint">|量/振幅|÷${VOLUME_PRICE_RATIO_DIVISOR}</span></p>`,
       );
     }
+  } else {
+    parts.push(
+      `<p class="kline-tip__row"><span class="kline-tip__label">量价比</span><span class="kline-tip__hint">—（低≤0 或高=低，无法计算）</span></p>`,
+    );
+  }
+
+  if (vprMean != null && Number.isFinite(vprMean)) {
+    parts.push(
+      `<p class="kline-tip__row"><span class="kline-tip__label">量价比均值</span><span class="kline-tip__vpr">${formatVolumePriceRatio(vprMean)}</span><span class="kline-tip__hint">（当前窗口有效 K 线）</span></p>`,
+    );
   }
 
   parts.push('</div>');
@@ -316,7 +362,50 @@ function formatVolumeCompact(v: number): string {
   return v.toFixed(4);
 }
 
+type KlineBarRow = {
+  date: string;
+  open: number;
+  close: number;
+  low: number;
+  high: number;
+  volume: number;
+};
+
+function buildVolumePriceRatioBarData(bars: KlineBarRow[]) {
+  return bars.map((b) => {
+    const vpr = computeVolumePriceRatio(b.volume, b.low, b.high);
+    if (vpr == null) return null;
+    return {
+      value: vpr,
+      itemStyle: {
+        color: VPR_BAR_COLOR,
+        borderRadius: [1, 1, 0, 0],
+      },
+    };
+  });
+}
+
+function extractVprValue(item: { value: number } | null | undefined): number | null {
+  if (item == null) return null;
+  const v = Number(item.value);
+  return Number.isFinite(v) ? v : null;
+}
+
+/** 当前可见 K 线窗口内有效量价比的算术平均（无有效值时返回 null） */
+function computeVprMean(vprBarData: Array<{ value: number } | null>): number | null {
+  let sum = 0;
+  let count = 0;
+  for (const item of vprBarData) {
+    const v = extractVprValue(item);
+    if (v == null) continue;
+    sum += v;
+    count += 1;
+  }
+  return count > 0 ? sum / count : null;
+}
+
 function buildOption(detail: TradeDetail | null) {
+  const showVpr = props.showVolumePriceRatioChart;
   const source = Array.isArray(detail?.klineData) ? detail!.klineData : [];
   const bars = source.map((row) => ({
     date: toAxisTime(row.dtime),
@@ -339,6 +428,8 @@ function buildOption(detail: TradeDetail | null) {
       },
     };
   });
+  const vprBarData = showVpr ? buildVolumePriceRatioBarData(bars) : [];
+  const vprMean = showVpr ? computeVprMean(vprBarData) : null;
 
   const peakLine = buildPeakValleyLineData(detail, dates);
   const peakLineSeriesData = peakLine.map((item) => ({
@@ -397,20 +488,243 @@ function buildOption(detail: TradeDetail | null) {
           [closeTime, closePrice],
         ]
       : [];
-  const timeMarkLine: Array<{ xAxis: string; lineStyle?: Record<string, unknown>; label?: Record<string, unknown> }> = [];
-  if (showOrderMarks) {
-    if (openTime) {
-      timeMarkLine.push({
-        xAxis: openTime,
-        lineStyle: { color: OKX_RISE, width: 1.2, type: 'dashed' },
-        label: { show: true, formatter: `开仓 ${toAxisTime(detail?.openTime ?? '')}`, color: OKX_RISE },
-      });
-    }
-    if (closeTime) {
-      timeMarkLine.push({
-        xAxis: closeTime,
-        lineStyle: { color: OKX_FALL, width: 1.2, type: 'dashed' },
-        label: { show: true, formatter: `平仓 ${toAxisTime(detail?.closeTime ?? '')}`, color: OKX_FALL },
+  const xZoomIndices = showVpr ? [0, 1, 2] : [0, 1];
+  /** K 线 60% + 成交量/量价比各 20%（自底向上叠放，预留底部 dataZoom） */
+  const chartGrids = showVpr
+    ? [
+        { left: CHART_GRID_LEFT, right: CHART_GRID_RIGHT, top: CHART_HEAD_TOP, bottom: '40%' },
+        { left: CHART_GRID_LEFT, right: CHART_GRID_RIGHT, bottom: '20%', height: '20%' },
+        { left: CHART_GRID_LEFT, right: CHART_GRID_RIGHT, bottom: CHART_SLIDER_BOTTOM, height: '20%' },
+      ]
+    : [
+        { left: CHART_GRID_LEFT, right: CHART_GRID_RIGHT, top: CHART_HEAD_TOP, bottom: 308 },
+        { left: CHART_GRID_LEFT, right: CHART_GRID_RIGHT, height: 224, bottom: 56 },
+      ];
+  const chartXAxis = [
+    {
+      type: 'category' as const,
+      gridIndex: 0,
+      data: dates,
+      boundaryGap: true,
+      axisLine: { lineStyle: { color: '#ebedf0' } },
+      axisLabel: { show: false },
+      splitLine: { show: false },
+    },
+    {
+      type: 'category' as const,
+      gridIndex: 1,
+      data: dates,
+      boundaryGap: true,
+      axisLine: { lineStyle: { color: '#ebedf0' } },
+      axisLabel: showVpr ? { show: false } : { color: '#707a8a', fontSize: 11, margin: 10 },
+      splitLine: { show: false },
+    },
+  ];
+  if (showVpr) {
+    chartXAxis.push({
+      type: 'category' as const,
+      gridIndex: 2,
+      data: dates,
+      boundaryGap: true,
+      axisLine: { lineStyle: { color: '#ebedf0' } },
+      axisLabel: { color: '#707a8a', fontSize: 11, margin: 10 },
+      splitLine: { show: false },
+    });
+  }
+  const chartYAxis = [
+    {
+      gridIndex: 0,
+      scale: true,
+      axisLine: { show: false },
+      splitLine: { lineStyle: { color: '#ebedf0', type: 'dashed' } },
+      axisLabel: { color: '#707a8a', fontSize: 11 },
+    },
+    {
+      gridIndex: 1,
+      scale: true,
+      splitNumber: 2,
+      axisLine: { show: false },
+      splitLine: { lineStyle: { color: '#ebedf0', type: 'dashed' } },
+      axisLabel: {
+        color: '#707a8a',
+        fontSize: 10,
+        formatter: (v: string | number) => formatVolumeCompact(Number(v)),
+      },
+    },
+  ];
+  if (showVpr) {
+    chartYAxis.push({
+      gridIndex: 2,
+      scale: true,
+      splitNumber: 2,
+      axisLine: { show: false },
+      splitLine: { lineStyle: { color: '#ebedf0', type: 'dashed' } },
+      axisLabel: {
+        color: VPR_BAR_COLOR,
+        fontSize: 10,
+        formatter: (v: string | number) => formatVolumePriceRatio(Number(v)),
+      },
+    });
+  }
+
+  const chartSeries: Record<string, unknown>[] = [
+    {
+      name: 'K线',
+      type: 'candlestick',
+      xAxisIndex: 0,
+      yAxisIndex: 0,
+      data: ohlc,
+      itemStyle: {
+        color: OKX_RISE,
+        color0: OKX_FALL,
+        borderColor: OKX_RISE,
+        borderColor0: OKX_FALL,
+      },
+    },
+    {
+      name: '峰谷折线',
+      type: 'line',
+      xAxisIndex: 0,
+      yAxisIndex: 0,
+      data: peakLineSeriesData,
+      connectNulls: false,
+      showSymbol: true,
+      symbol: 'circle',
+      symbolSize: 7,
+      lineStyle: { width: 2, color: PEAK_VALLEY_COLOR, type: 'solid' },
+      itemStyle: { color: PEAK_VALLEY_COLOR },
+      z: 5,
+      tooltip: {
+        show: true,
+        trigger: 'item',
+        backgroundColor: 'rgba(255, 255, 255, 0.96)',
+        borderColor: '#ebedf0',
+        textStyle: { color: '#121214', fontSize: 12 },
+        extraCssText: 'box-shadow:0 4px 16px rgba(18,18,20,0.08);',
+        formatter(params: { dataIndex?: number; value?: unknown }) {
+          let idx =
+            typeof params.dataIndex === 'number' && params.dataIndex >= 0 && params.dataIndex < peakLine.length
+              ? params.dataIndex
+              : -1;
+          if (idx < 0 && Array.isArray(params.value) && params.value.length >= 2) {
+            const t = String(params.value[0]);
+            const y = Number(params.value[1]);
+            idx = peakLine.findIndex((p) => p.time === t && p.value === y);
+          }
+          if (idx < 0 || idx >= peakLine.length) return '';
+          const pt = peakLine[idx];
+          const axisTime = pt.time;
+          const y = pt.value;
+          const nm = pt.name ?? '';
+          const ratio = pt.ratio != null && Number.isFinite(pt.ratio) ? pt.ratio : null;
+          const ratioLine =
+            ratio != null
+              ? `<br/><span style="color:#707a8a">峰谷比</span> <span style="font-weight:600">${ratio.toFixed(
+                  4,
+                )}</span><span style="color:#707a8a;font-size:11px">（峰/参考谷）</span>`
+              : '';
+          const title = nm ? `<div style="font-weight:600;margin-bottom:4px">${nm}</div>` : '';
+          return `${title}<div style="margin-bottom:2px">${axisTime}</div>价 ${formatPrice(y)}${ratioLine}`;
+        },
+      },
+    },
+    {
+      name: '开平仓连线',
+      type: 'line',
+      xAxisIndex: 0,
+      yAxisIndex: 0,
+      data: openCloseLinkData,
+      connectNulls: false,
+      showSymbol: false,
+      lineStyle: { width: 3, color: OPEN_CLOSE_LINK, type: 'solid' },
+      z: 9,
+    },
+    {
+      name: '开仓',
+      type: 'scatter',
+      xAxisIndex: 0,
+      yAxisIndex: 0,
+      data: openMark,
+      symbol: 'triangle',
+      symbolSize: 26,
+      label: {
+        show: true,
+        position: 'top',
+        color: '#121214',
+        fontSize: 40,
+        fontWeight: 800,
+      },
+      itemStyle: { color: OKX_RISE, borderColor: '#0a5c40', borderWidth: 1 },
+      z: 10,
+    },
+    {
+      name: '平仓',
+      type: 'scatter',
+      xAxisIndex: 0,
+      yAxisIndex: 0,
+      data: closeMark,
+      symbol: 'triangle',
+      symbolRotate: 180,
+      symbolSize: 26,
+      label: {
+        show: true,
+        position: 'bottom',
+        color: '#121214',
+        fontSize: 40,
+        fontWeight: 800,
+      },
+      itemStyle: { color: OKX_FALL, borderColor: '#8f1f2b', borderWidth: 1 },
+      z: 10,
+    },
+    {
+      name: '成交量',
+      type: 'bar',
+      xAxisIndex: 1,
+      yAxisIndex: 1,
+      data: volumeBarData,
+      barMaxWidth: 14,
+      emphasis: { focus: 'series' },
+      tooltip: { show: false },
+    },
+  ];
+  if (showVpr) {
+    chartSeries.push({
+      name: '量价比',
+      type: 'bar',
+      xAxisIndex: 2,
+      yAxisIndex: 2,
+      data: vprBarData,
+      barMaxWidth: 14,
+      emphasis: { focus: 'series' },
+      tooltip: { show: false },
+      z: 2,
+    });
+    if (vprMean != null && Number.isFinite(vprMean)) {
+      chartSeries.push({
+        name: '量价比均值',
+        type: 'line',
+        xAxisIndex: 2,
+        yAxisIndex: 2,
+        data: dates.map(() => vprMean),
+        connectNulls: true,
+        showSymbol: false,
+        smooth: false,
+        silent: true,
+        lineStyle: {
+          color: VPR_BAR_COLOR,
+          type: 'dashed',
+          width: 1.5,
+          opacity: 0.9,
+        },
+        endLabel: {
+          show: true,
+          formatter: `均值 ${formatVolumePriceRatio(vprMean)}`,
+          color: VPR_BAR_COLOR,
+          fontSize: 10,
+          fontWeight: 600,
+        },
+        z: 3,
+        tooltip: { show: false },
       });
     }
   }
@@ -448,18 +762,15 @@ function buildOption(detail: TradeDetail | null) {
             : typeof volParam?.dataIndex === 'number' && volParam.dataIndex >= 0
               ? volParam.dataIndex
               : -1;
-        return buildKlineTooltipHtml(bars, dataIndex);
+        return buildKlineTooltipHtml(bars, dataIndex, vprMean);
       },
     },
     legend: { show: false },
-    grid: [
-      { left: 56, right: 28, top: 44, bottom: 308 },
-      { left: 56, right: 28, height: 224, bottom: 56 },
-    ],
+    grid: chartGrids,
     dataZoom: [
       {
         type: 'inside',
-        xAxisIndex: [0, 1],
+        xAxisIndex: xZoomIndices,
         filterMode: 'filter',
         zoomOnMouseWheel: true,
         moveOnMouseMove: true,
@@ -467,7 +778,7 @@ function buildOption(detail: TradeDetail | null) {
       },
       {
         type: 'slider',
-        xAxisIndex: [0, 1],
+        xAxisIndex: xZoomIndices,
         bottom: 6,
         height: 20,
         borderColor: '#ebedf0',
@@ -477,173 +788,9 @@ function buildOption(detail: TradeDetail | null) {
         textStyle: { color: '#707a8a' },
       },
     ],
-    xAxis: [
-      {
-        type: 'category',
-        gridIndex: 0,
-        data: dates,
-        boundaryGap: true,
-        axisLine: { lineStyle: { color: '#ebedf0' } },
-        axisLabel: { show: false },
-        splitLine: { show: false },
-      },
-      {
-        type: 'category',
-        gridIndex: 1,
-        data: dates,
-        boundaryGap: true,
-        axisLine: { lineStyle: { color: '#ebedf0' } },
-        axisLabel: { color: '#707a8a', fontSize: 11, margin: 10 },
-        splitLine: { show: false },
-      },
-    ],
-    yAxis: [
-      {
-        gridIndex: 0,
-        scale: true,
-        axisLine: { show: false },
-        splitLine: { lineStyle: { color: '#ebedf0', type: 'dashed' } },
-        axisLabel: { color: '#707a8a', fontSize: 11 },
-      },
-      {
-        gridIndex: 1,
-        scale: true,
-        splitNumber: 2,
-        axisLine: { show: false },
-        splitLine: { lineStyle: { color: '#ebedf0', type: 'dashed' } },
-        axisLabel: {
-          color: '#707a8a',
-          fontSize: 10,
-          formatter: (v: string | number) => formatVolumeCompact(Number(v)),
-        },
-      },
-    ],
-    series: [
-      {
-        name: 'K线',
-        type: 'candlestick',
-        xAxisIndex: 0,
-        yAxisIndex: 0,
-        data: ohlc,
-        markLine: {
-          symbol: ['none', 'none'],
-          precision: 6,
-          data: timeMarkLine,
-        },
-        itemStyle: {
-          color: OKX_RISE,
-          color0: OKX_FALL,
-          borderColor: OKX_RISE,
-          borderColor0: OKX_FALL,
-        },
-      },
-      {
-        name: '峰谷折线',
-        type: 'line',
-        xAxisIndex: 0,
-        yAxisIndex: 0,
-        data: peakLineSeriesData,
-        connectNulls: false,
-        showSymbol: true,
-        symbol: 'circle',
-        symbolSize: 7,
-        lineStyle: { width: 2, color: PEAK_VALLEY_COLOR, type: 'solid' },
-        itemStyle: { color: PEAK_VALLEY_COLOR },
-        z: 5,
-        tooltip: {
-          show: true,
-          trigger: 'item',
-          backgroundColor: 'rgba(255, 255, 255, 0.96)',
-          borderColor: '#ebedf0',
-          textStyle: { color: '#121214', fontSize: 12 },
-          extraCssText: 'box-shadow:0 4px 16px rgba(18,18,20,0.08);',
-          /** ECharts 折线 tooltip 里 params.data 常被压成只剩 value/label，ratio 用 dataIndex 回查 peakLine */
-          formatter(params: { dataIndex?: number; value?: unknown }) {
-            let idx =
-              typeof params.dataIndex === 'number' && params.dataIndex >= 0 && params.dataIndex < peakLine.length
-                ? params.dataIndex
-                : -1;
-            if (idx < 0 && Array.isArray(params.value) && params.value.length >= 2) {
-              const t = String(params.value[0]);
-              const y = Number(params.value[1]);
-              idx = peakLine.findIndex((p) => p.time === t && p.value === y);
-            }
-            if (idx < 0 || idx >= peakLine.length) return '';
-            const pt = peakLine[idx];
-            const axisTime = pt.time;
-            const y = pt.value;
-            const nm = pt.name ?? '';
-            const ratio = pt.ratio != null && Number.isFinite(pt.ratio) ? pt.ratio : null;
-            const ratioLine =
-              ratio != null
-                ? `<br/><span style="color:#707a8a">峰谷比</span> <span style="font-weight:600">${ratio.toFixed(
-                    4,
-                  )}</span><span style="color:#707a8a;font-size:11px">（峰/参考谷）</span>`
-                : '';
-            const title = nm ? `<div style="font-weight:600;margin-bottom:4px">${nm}</div>` : '';
-            return `${title}<div style="margin-bottom:2px">${axisTime}</div>价 ${formatPrice(y)}${ratioLine}`;
-          },
-        },
-      },
-      {
-        name: '开平仓连线',
-        type: 'line',
-        xAxisIndex: 0,
-        yAxisIndex: 0,
-        data: openCloseLinkData,
-        connectNulls: false,
-        showSymbol: false,
-        lineStyle: { width: 3, color: OPEN_CLOSE_LINK, type: 'solid' },
-        z: 9,
-      },
-      {
-        name: '开仓',
-        type: 'scatter',
-        xAxisIndex: 0,
-        yAxisIndex: 0,
-        data: openMark,
-        symbol: 'triangle',
-        symbolSize: 26,
-        label: {
-          show: true,
-          position: 'top',
-          color: '#121214',
-          fontSize: 40,
-          fontWeight: 800,
-        },
-        itemStyle: { color: OKX_RISE, borderColor: '#0a5c40', borderWidth: 1 },
-        z: 10,
-      },
-      {
-        name: '平仓',
-        type: 'scatter',
-        xAxisIndex: 0,
-        yAxisIndex: 0,
-        data: closeMark,
-        symbol: 'triangle',
-        symbolRotate: 180,
-        symbolSize: 26,
-        label: {
-          show: true,
-          position: 'bottom',
-          color: '#121214',
-          fontSize: 40,
-          fontWeight: 800,
-        },
-        itemStyle: { color: OKX_FALL, borderColor: '#8f1f2b', borderWidth: 1 },
-        z: 10,
-      },
-      {
-        name: '成交量',
-        type: 'bar',
-        xAxisIndex: 1,
-        yAxisIndex: 1,
-        data: volumeBarData,
-        barMaxWidth: 14,
-        emphasis: { focus: 'series' },
-        tooltip: { show: false },
-      },
-    ],
+    xAxis: chartXAxis,
+    yAxis: chartYAxis,
+    series: chartSeries,
   };
 }
 
@@ -837,6 +984,16 @@ watch(
     background: #7c5cfc;
     border-radius: 2px;
   }
+
+  &.vpr-mean::before {
+    background: transparent;
+    border: 1.5px dashed #7c5cfc;
+    border-radius: 0;
+    height: 0;
+    width: 14px;
+    top: 50%;
+    transform: translateY(-50%);
+  }
 }
 
 .kline-panel__body {
@@ -851,6 +1008,10 @@ watch(
   flex: 1;
   min-height: 380px;
   width: 100%;
+
+  &--with-vpr {
+    min-height: 440px;
+  }
 }
 </style>
 
