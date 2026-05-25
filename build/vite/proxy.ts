@@ -8,6 +8,9 @@ const init: ProxyTargetList = {
   [API_BASE_URL]: {
     target: API_TARGET_URL,
     changeOrigin: true,
+    /** 后端未启动时尽快失败，避免前端长时间 loading */
+    timeout: 15_000,
+    proxyTimeout: 15_000,
     //rewrite: (path) => path.replace(new RegExp(`^${API_BASE_URL}`), ''),
   },
   // mock

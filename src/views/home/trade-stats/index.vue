@@ -184,6 +184,15 @@
     <p class="backtest-progress-dialog__percent">{{ backtestProgressPercentLabel }}</p>
     <p class="backtest-progress-dialog__detail">{{ backtestProgressDetailText }}</p>
     <template #footer>
+      <el-button
+        v-if="backtestProgress.running"
+        type="danger"
+        plain
+        :loading="backtestInterrupting"
+        @click="interruptBacktest"
+      >
+        中断回测
+      </el-button>
       <el-button v-if="backtestProgress.running && backtestProgressPolling" @click="closeBacktestProgressPanel">
         关闭进度（后台继续）
       </el-button>
@@ -246,6 +255,7 @@ interface BacktestRunResponse {
 interface BacktestProgressData {
   running?: boolean;
   finished?: boolean;
+  cancelled?: boolean;
   percent?: number;
   processedTicks?: number;
   totalTicks?: number;
@@ -256,8 +266,18 @@ interface BacktestProgressData {
   capital?: number | string;
 }
 
+interface BacktestInterruptResponse {
+  result?: boolean;
+  msg?: string;
+  data?: {
+    interrupted?: boolean;
+    msg?: string;
+  };
+}
+
 const loading = ref(false);
 const backtestStarting = ref(false);
+const backtestInterrupting = ref(false);
 const backtestConfirmVisible = ref(false);
 const backtestConfirmRange = reactive({ start: '', end: '' });
 const strategySwitchesLoading = ref(false);
@@ -289,6 +309,7 @@ const backtestProgressPolling = ref(false);
 const backtestProgress = reactive({
   running: false,
   finished: false,
+  cancelled: false,
   percent: 0,
   processedTicks: 0,
   totalTicks: 0,
@@ -311,11 +332,13 @@ const backtestProgressIndeterminate = computed(
 
 const backtestProgressPercentLabel = computed(() => {
   if (backtestProgressIndeterminate.value) return '正在启动回测…';
+  if (backtestProgress.cancelled && !backtestProgress.running) return `已中断 ${backtestProgressPercent.value}%`;
   return `${backtestProgressPercent.value}%`;
 });
 
 const backtestProgressStatus = computed(() => {
   if (backtestProgress.running) return undefined;
+  if (backtestProgress.cancelled) return 'warning';
   if (backtestProgress.finished || backtestProgressPercent.value >= 100) return 'success';
   return undefined;
 });
@@ -330,7 +353,13 @@ const backtestProgressDetailText = computed(() => {
   const tickPart =
     totalTicks > 0 ? `进度：${processedTicks} / ${totalTicks} 根 15m（${backtestProgressPercent.value}%）` : '正在初始化回测…';
   const cur = currentTick ? `当前时刻：${currentTick}` : '';
-  const state = running ? '运行中' : backtestProgress.finished ? '已完成' : '未运行';
+  const state = running
+    ? '运行中'
+    : backtestProgress.cancelled
+      ? '已中断'
+      : backtestProgress.finished
+        ? '已完成'
+        : '未运行';
   return [tickPart, cur, `状态：${state}`].filter(Boolean).join(' · ');
 });
 const rows = ref<TradeStatRow[]>([]);
@@ -785,6 +814,7 @@ function applyBacktestProgress(d: BacktestProgressData | undefined) {
   if (!d) return;
   backtestProgress.running = Boolean(d.running);
   backtestProgress.finished = Boolean(d.finished);
+  backtestProgress.cancelled = Boolean(d.cancelled);
   backtestProgress.percent = Number(d.percent ?? 0) || 0;
   backtestProgress.processedTicks = Number(d.processedTicks ?? 0) || 0;
   backtestProgress.totalTicks = Number(d.totalTicks ?? 0) || 0;
@@ -823,9 +853,14 @@ async function pollBacktestProgressOnce(force = false) {
   const data = await fetchBacktestProgressSnapshot();
   if (!data) return;
   const running = Boolean(data.running);
-  if (backtestWasRunning && !running && data.finished) {
-    ElMessage.success('回测已完成，可点击「筛选」刷新统计数据');
-    void fetchStats(false);
+  if (backtestWasRunning && !running) {
+    if (data.cancelled) {
+      ElMessage.warning('回测已中断，正在刷新统计…');
+      void fetchStats(false);
+    } else if (data.finished) {
+      ElMessage.success('回测已完成，可点击「筛选」刷新统计数据');
+      void fetchStats(false);
+    }
   }
   backtestWasRunning = running;
   if (!running && backtestProgress.finished) {
@@ -846,6 +881,28 @@ function startBacktestPolling() {
 
 function closeBacktestProgressPanel() {
   backtestProgressVisible.value = false;
+}
+
+async function interruptBacktest() {
+  if (!backtestProgress.running || backtestInterrupting.value) return;
+  backtestInterrupting.value = true;
+  try {
+    const res = await post<BacktestInterruptResponse>({
+      url: '/okx/okxLocalHistoryBacktestInterrupt',
+      data: {},
+    });
+    const interrupted = res?.data?.interrupted === true;
+    if (res?.result === false || !interrupted) {
+      ElMessage.warning(res?.data?.msg ?? res?.msg ?? '未能中断回测');
+      return;
+    }
+    ElMessage.info(res?.data?.msg ?? '已请求中断，请稍候…');
+    await pollBacktestProgressOnce(true);
+  } catch {
+    ElMessage.error('中断请求失败');
+  } finally {
+    backtestInterrupting.value = false;
+  }
 }
 
 function onBacktestProgressDialogClosed() {
@@ -908,6 +965,7 @@ function resetBacktestProgressUi(startTime: string, endTime: string) {
   backtestProgress.totalTicks = 0;
   backtestProgress.running = true;
   backtestProgress.finished = false;
+  backtestProgress.cancelled = false;
   backtestProgress.currentTick = '';
 }
 

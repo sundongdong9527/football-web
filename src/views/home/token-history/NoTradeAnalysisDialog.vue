@@ -228,8 +228,9 @@ const LONG_ENTRY_CHECK_KEY_ORDER = [
   'ohlc',
   'lastBarOhlc',
   'peakCount',
-  'lastTwoPeaksGap',
+  'lastThreePeaksRise',
   'lastPeakFromNow',
+  'lastTwoPeaksLeftValleyRise',
   'allPeaksBelowLast',
   'volBand10',
   'peakRatioMean',
@@ -237,6 +238,7 @@ const LONG_ENTRY_CHECK_KEY_ORDER = [
   'lastBarYang',
   'closeInBand',
   'lastBarVprRank',
+  'lastBarVprTop2SinceLastPeak',
   'lastThreePeakValleyRatio',
 ] as const;
 

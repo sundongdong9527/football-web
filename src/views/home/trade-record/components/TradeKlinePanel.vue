@@ -45,6 +45,8 @@ const OKX_RISE = '#0ECB81';
 const OKX_FALL = '#F5465C';
 /** 量价比 = |成交量 / ((高−低)/低)| / 该除数 */
 const VOLUME_PRICE_RATIO_DIVISOR = 1000;
+/** 与回测/订单详情峰检测一致：klineData 前段为信号窗口（201 根 15m） */
+const SIGNAL_WINDOW_BARS = 201;
 /** 三格布局：K 线 60% / 成交量 20% / 量价比 20%（仅 showVolumePriceRatioChart 时） */
 const CHART_GRID_LEFT = 56;
 const CHART_GRID_RIGHT = 28;
@@ -223,7 +225,7 @@ function buildKlineTooltipHtml(
 
   if (vprMean != null && Number.isFinite(vprMean)) {
     parts.push(
-      `<p class="kline-tip__row"><span class="kline-tip__label">量价比均值</span><span class="kline-tip__vpr">${formatVolumePriceRatio(vprMean)}</span><span class="kline-tip__hint">（当前窗口有效 K 线）</span></p>`,
+      `<p class="kline-tip__row"><span class="kline-tip__label">量价比均值</span><span class="kline-tip__vpr">${formatVolumePriceRatio(vprMean)}</span><span class="kline-tip__hint">（前 ${SIGNAL_WINDOW_BARS} 根信号 K，不含开仓后 K）</span></p>`,
     );
   }
 
@@ -391,7 +393,13 @@ function extractVprValue(item: { value: number } | null | undefined): number | n
   return Number.isFinite(v) ? v : null;
 }
 
-/** 当前可见 K 线窗口内有效量价比的算术平均（无有效值时返回 null） */
+/** 信号窗口（klineData 前 {@link SIGNAL_WINDOW_BARS} 根）内有效量价比算术平均，不含开仓后追加 K */
+function computeVprMeanFromSignalWindow(bars: KlineBarRow[]): number | null {
+  const head = bars.slice(0, Math.min(SIGNAL_WINDOW_BARS, bars.length));
+  return computeVprMean(buildVolumePriceRatioBarData(head));
+}
+
+/** 有效量价比的算术平均（无有效值时返回 null） */
 function computeVprMean(vprBarData: Array<{ value: number } | null>): number | null {
   let sum = 0;
   let count = 0;
@@ -429,7 +437,7 @@ function buildOption(detail: TradeDetail | null) {
     };
   });
   const vprBarData = showVpr ? buildVolumePriceRatioBarData(bars) : [];
-  const vprMean = showVpr ? computeVprMean(vprBarData) : null;
+  const vprMean = showVpr ? computeVprMeanFromSignalWindow(bars) : null;
 
   const peakLine = buildPeakValleyLineData(detail, dates);
   const peakLineSeriesData = peakLine.map((item) => ({
