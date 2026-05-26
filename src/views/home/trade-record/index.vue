@@ -1,20 +1,29 @@
 <template>
-  <div
-    v-loading="pageLoading"
-    class="trade-record-page"
-    element-loading-text="数据加载中..."
-    element-loading-background="rgba(255,255,255,0.72)"
-  >
+  <div class="trade-record-page">
     <!-- 详情只由下方 watch(selectedId) 拉取，避免与 @select 重复请求 -->
-    <OrderListPanel v-model="selectedId" v-model:query-date="queryDate" :orders="orders" />
-    <TradeKlinePanel
+    <OrderListPanel
+      v-model="selectedId"
+      v-model:query-date="queryDate"
+      v-loading="listLoading"
       :orders="orders"
-      :selected-order-id="selectedId"
-      :detail="selectedDetail"
-      show-volume-price-ratio-chart
-      show-analysis-button
-      @analyze="openAnalysis"
+      element-loading-text="加载订单列表…"
+      element-loading-background="rgba(255,255,255,0.65)"
     />
+    <div
+      class="trade-record-page__chart"
+      v-loading="detailLoading"
+      element-loading-text="绘制 K 线…"
+      element-loading-background="rgba(255,255,255,0.55)"
+    >
+      <TradeKlinePanel
+        :orders="orders"
+        :selected-order-id="selectedId"
+        :detail="selectedDetail"
+        show-volume-price-ratio-chart
+        show-analysis-button
+        @analyze="openAnalysis"
+      />
+    </div>
     <NoTradeAnalysisDialog
       v-model="analysisVisible"
       :inst-id="selectedInstIdForAnalysis"
@@ -25,7 +34,7 @@
 
 <script setup lang="ts">
 import dayjs from 'dayjs';
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import OrderListPanel from './components/OrderListPanel.vue';
 import TradeKlinePanel from './components/TradeKlinePanel.vue';
@@ -87,7 +96,6 @@ const selectedDetail = ref<OkxOrderDetail | null>(null);
 const queryDate = ref(resolveQueryDate(route.query.date));
 const listLoading = ref(false);
 const detailLoading = ref(false);
-const pageLoading = computed(() => listLoading.value || detailLoading.value);
 const analysisVisible = ref(false);
 
 function formatSignalDateTime(raw: string | null | undefined): string {
@@ -157,6 +165,11 @@ async function fetchOrderDetail(orderId: string) {
   } catch {
     selectedDetail.value = null;
   } finally {
+    // 等 Vue 提交 + 图表 rAF 绘制后再关 loading，避免接口已返回仍长时间白屏
+    await nextTick();
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
     detailLoading.value = false;
   }
 }
@@ -215,8 +228,11 @@ watch(
   max-width: 380px;
 }
 
-.trade-record-page > :last-child {
+.trade-record-page__chart {
   flex: 1;
   min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 </style>

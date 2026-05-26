@@ -262,22 +262,48 @@ const focusAnchorTime = computed(() => {
   return props.detail?.openTime ?? null;
 });
 
-function snapToNearestAxisTime(targetTime: string, axisTimes: string[]): string {
-  if (!targetTime || !axisTimes.length) return '';
-  const target = dayjs(targetTime);
-  if (!target.isValid()) return '';
+interface AxisTimeIndex {
+  dates: string[];
+  /** 与 dates 同序，用于二分定位最近 K */
+  ms: number[];
+}
 
-  let nearest = axisTimes[0];
-  let minDiff = Math.abs(dayjs(axisTimes[0]).valueOf() - target.valueOf());
-  for (let i = 1; i < axisTimes.length; i++) {
-    const curr = axisTimes[i];
-    const diff = Math.abs(dayjs(curr).valueOf() - target.valueOf());
-    if (diff < minDiff) {
-      minDiff = diff;
-      nearest = curr;
+function buildAxisTimeIndex(dates: string[]): AxisTimeIndex {
+  const ms = new Array<number>(dates.length);
+  for (let i = 0; i < dates.length; i++) {
+    ms[i] = dayjs(dates[i]).valueOf();
+  }
+  return { dates, ms };
+}
+
+/** O(log n) 找最近刻度，避免峰谷点多时反复全表扫描 */
+function snapToNearestAxisTime(targetTime: string, axis: AxisTimeIndex): string {
+  const { dates, ms } = axis;
+  if (!targetTime || !dates.length) return '';
+  const target = dayjs(targetTime).valueOf();
+  if (!Number.isFinite(target)) return '';
+
+  let lo = 0;
+  let hi = ms.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (ms[mid] < target) lo = mid + 1;
+    else hi = mid;
+  }
+  let best = lo;
+  let minDiff = Math.abs(ms[lo] - target);
+  if (lo > 0) {
+    const d = Math.abs(ms[lo - 1] - target);
+    if (d < minDiff) {
+      minDiff = d;
+      best = lo - 1;
     }
   }
-  return nearest;
+  if (lo + 1 < ms.length) {
+    const d = Math.abs(ms[lo + 1] - target);
+    if (d < minDiff) best = lo + 1;
+  }
+  return dates[best];
 }
 
 function resolvePeakValleySource(detail: TradeDetail | null): DetailPeakItem[] {
@@ -301,18 +327,18 @@ interface PeakLinePoint {
   ratio?: number | null;
 }
 
-function buildPeakValleyLineData(detail: TradeDetail | null, dates: string[]): PeakLinePoint[] {
+function buildPeakValleyLineData(detail: TradeDetail | null, axis: AxisTimeIndex): PeakLinePoint[] {
   const source = resolvePeakValleySource(detail);
   const points: PeakLinePoint[] = [];
 
   for (const row of source) {
-    const peakTime = snapToNearestAxisTime(toAxisTime(row.peakTime ?? ''), dates);
+    const peakTime = snapToNearestAxisTime(toAxisTime(row.peakTime ?? ''), axis);
     const peakValue = normalizeNumber(row.peakValue);
     if (peakTime && peakValue !== null) {
       points.push({ time: peakTime, value: peakValue, name: row.name });
     }
 
-    const valleyTime = snapToNearestAxisTime(toAxisTime(row.valleyTime ?? ''), dates);
+    const valleyTime = snapToNearestAxisTime(toAxisTime(row.valleyTime ?? ''), axis);
     const valleyValue = normalizeNumber(row.valleyValue);
     if (valleyTime && valleyValue !== null) {
       points.push({ time: valleyTime, value: valleyValue, name: row.name });
@@ -322,13 +348,13 @@ function buildPeakValleyLineData(detail: TradeDetail | null, dates: string[]): P
   // allPeaks：新格式 { name, value, dtime, ratio? } 或旧格式 { peakTime, peakValue }；合并为一点时保留 ratio
   for (const row of detail?.allPeaks ?? []) {
     const ratio = normalizeNumber(row.ratio);
-    const t = snapToNearestAxisTime(toAxisTime(row.dtime ?? row.peakTime ?? ''), dates);
+    const t = snapToNearestAxisTime(toAxisTime(row.dtime ?? row.peakTime ?? ''), axis);
     const v = normalizeNumber(row.value ?? row.peakValue);
     if (t && v !== null) points.push({ time: t, value: v, name: row.name, ratio });
   }
 
   for (const row of detail?.allValleys ?? []) {
-    const t = snapToNearestAxisTime(toAxisTime(row.valleyTime ?? ''), dates);
+    const t = snapToNearestAxisTime(toAxisTime(row.valleyTime ?? ''), axis);
     const v = normalizeNumber(row.valleyValue);
     if (t && v !== null) points.push({ time: t, value: v, name: row.name });
   }
@@ -425,6 +451,7 @@ function buildOption(detail: TradeDetail | null) {
   }));
 
   const dates = bars.map((b) => b.date);
+  const axis = buildAxisTimeIndex(dates);
   const ohlc = bars.map((b) => [b.open, b.close, b.low, b.high]);
   const volumeBarData = bars.map((b) => {
     const up = b.close >= b.open;
@@ -439,7 +466,7 @@ function buildOption(detail: TradeDetail | null) {
   const vprBarData = showVpr ? buildVolumePriceRatioBarData(bars) : [];
   const vprMean = showVpr ? computeVprMeanFromSignalWindow(bars) : null;
 
-  const peakLine = buildPeakValleyLineData(detail, dates);
+  const peakLine = buildPeakValleyLineData(detail, axis);
   const peakLineSeriesData = peakLine.map((item) => ({
     value: [item.time, item.value],
     label: {
@@ -452,8 +479,8 @@ function buildOption(detail: TradeDetail | null) {
   }));
 
   const showOrderMarks = !props.hideOpenCloseMarkers;
-  const openTime = snapToNearestAxisTime(toAxisTime(detail?.openTime ?? ''), dates);
-  const closeTime = snapToNearestAxisTime(toAxisTime(detail?.closeTime ?? ''), dates);
+  const openTime = snapToNearestAxisTime(toAxisTime(detail?.openTime ?? ''), axis);
+  const closeTime = snapToNearestAxisTime(toAxisTime(detail?.closeTime ?? ''), axis);
   const openPrice = normalizeNumber(detail?.openPrice);
   const closePrice = normalizeNumber(detail?.closePrice);
 
@@ -822,10 +849,25 @@ function focusBarByTime(targetTime?: string | null) {
   c.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: barIndex });
 }
 
+let renderRaf = 0;
+
 function render() {
   const c = chart.value;
   if (!c) return;
-  c.setOption(buildOption(props.detail), { notMerge: true });
+  c.setOption(buildOption(props.detail), {
+    notMerge: true,
+    lazyUpdate: true,
+    silent: true,
+  });
+}
+
+function scheduleRender() {
+  if (renderRaf) cancelAnimationFrame(renderRaf);
+  renderRaf = requestAnimationFrame(() => {
+    renderRaf = 0;
+    render();
+    focusBarByTime(focusAnchorTime.value ?? undefined);
+  });
 }
 
 onMounted(() => {
@@ -842,6 +884,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  if (renderRaf) cancelAnimationFrame(renderRaf);
+  renderRaf = 0;
   ro?.disconnect();
   ro = null;
   chart.value?.dispose();
@@ -851,10 +895,8 @@ onBeforeUnmount(() => {
 watch(
   () => props.detail,
   () => {
-    render();
-    focusBarByTime(focusAnchorTime.value ?? undefined);
+    scheduleRender();
   },
-  { deep: true },
 );
 
 watch(
