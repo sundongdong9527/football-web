@@ -29,32 +29,6 @@
       <p v-if="summary" class="analysis-summary">{{ summary }}</p>
 
       <div
-        v-if="!isAggregate && detailContext && !loading"
-        class="analysis-detail-context"
-      >
-        <h4 class="analysis-detail-context__title">本断面价格与筛选条件</h4>
-        <p class="analysis-detail-context__price">
-          <span class="analysis-detail-context__label">当前检验价</span>
-          <strong>{{ detailContext.effectiveLastPriceText }}</strong>
-          <span v-if="detailContext.priceModeLabel" class="analysis-detail-context__mode">
-            （{{ detailContext.priceModeLabel }}）
-          </span>
-        </p>
-        <el-table
-          v-if="detailContext.metrics.length"
-          :data="detailContext.metrics"
-          border
-          stripe
-          size="small"
-          class="analysis-detail-context__table"
-        >
-          <el-table-column prop="label" label="指标" min-width="160" show-overflow-tooltip />
-          <el-table-column prop="threshold" label="筛选条件 / 阈值" min-width="200" show-overflow-tooltip />
-          <el-table-column prop="actual" label="本断面实测值" min-width="160" show-overflow-tooltip />
-        </el-table>
-      </div>
-
-      <div
         v-if="isAggregate && aggregateViewReady && !loading"
         class="analysis-full-pass-wrap"
       >
@@ -176,18 +150,6 @@ export interface ReasonStatRow {
   failCount: number;
 }
 
-export interface AnalysisDetailMetricRow {
-  label: string;
-  threshold: string;
-  actual: string;
-}
-
-export interface AnalysisDetailContext {
-  effectiveLastPriceText: string;
-  priceModeLabel: string;
-  metrics: AnalysisDetailMetricRow[];
-}
-
 interface ApiEnvelope<T> {
   result?: boolean;
   msg?: string;
@@ -220,7 +182,6 @@ const aggregateViewReady = ref(false);
 const responseMode = ref<'aggregate' | 'detail' | ''>('');
 const responseSignalAt = ref('');
 const selectedSlot = ref('');
-const detailContext = ref<AnalysisDetailContext | null>(null);
 
 /** 与后端 LocalHistoryBacktestTest#LONG_ENTRY_CHECK_KEY_ORDER 一致：数据验证在前 */
 const LONG_ENTRY_CHECK_KEY_ORDER = [
@@ -322,48 +283,6 @@ function onClosed() {
   responseMode.value = '';
   responseSignalAt.value = '';
   selectedSlot.value = '';
-  detailContext.value = null;
-}
-
-/** 「本断面价格与筛选条件」数值展示：保留 2 位小数 */
-function formatDetailDecimalText(raw: unknown): string {
-  const s = String(raw ?? '').trim();
-  if (!s || s === '—' || s === '无效') return s || '—';
-  if (!/\d/.test(s)) return s;
-
-  const lone = Number(s);
-  if (Number.isFinite(lone) && /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(s)) {
-    return lone.toFixed(2);
-  }
-
-  return s.replace(/-?\d+\.\d+/g, (m) => {
-    const n = Number(m);
-    return Number.isFinite(n) ? n.toFixed(2) : m;
-  });
-}
-
-function normalizeDetailContext(raw: unknown): AnalysisDetailContext | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const o = raw as Record<string, unknown>;
-  const ep = o.effectiveLastPrice;
-  const effectiveLastPriceText =
-    ep != null && Number.isFinite(Number(ep)) ? formatDetailDecimalText(ep) : '—';
-  const priceModeLabel = o.priceModeLabel != null ? String(o.priceModeLabel).trim() : '';
-  const metrics: AnalysisDetailMetricRow[] = [];
-  if (Array.isArray(o.metrics)) {
-    for (const item of o.metrics) {
-      if (!item || typeof item !== 'object') continue;
-      const m = item as Record<string, unknown>;
-      const label = String(m.label ?? '').trim();
-      if (!label) continue;
-      metrics.push({
-        label,
-        threshold: formatDetailDecimalText(m.threshold ?? '—'),
-        actual: formatDetailDecimalText(m.actual ?? '—'),
-      });
-    }
-  }
-  return { effectiveLastPriceText, priceModeLabel, metrics };
 }
 
 function toPassed(raw: unknown): boolean {
@@ -443,7 +362,6 @@ async function loadAnalysis() {
   aggregateViewReady.value = false;
   responseMode.value = '';
   responseSignalAt.value = '';
-  detailContext.value = null;
   try {
     const res = await post<
       ApiEnvelope<{
@@ -454,7 +372,6 @@ async function loadAnalysis() {
         reasonStats?: unknown;
         signalDateTime?: string;
         fullPassSlots?: unknown;
-        detailContext?: unknown;
       }>
     >({
       url: '/okx/okxHistoryNoTradeAnalysis',
@@ -477,14 +394,12 @@ async function loadAnalysis() {
       reasonStats.value = normalizeReasonStats(d?.reasonStats);
       fullPassSlots.value = normalizeFullPassSlots(d?.fullPassSlots);
       aggregateViewReady.value = true;
-      detailContext.value = null;
     } else {
       fullPassSlots.value = [];
       aggregateViewReady.value = false;
       const rawChecks = d?.checks ?? d?.strategies;
       checks.value = normalizeChecks(rawChecks);
       responseSignalAt.value = (d?.signalDateTime && String(d.signalDateTime).trim()) || slot;
-      detailContext.value = normalizeDetailContext(d?.detailContext);
     }
   } catch {
     summary.value = '无法连接分析接口（/okx/okxHistoryNoTradeAnalysis）';
@@ -721,41 +636,6 @@ watch(
   color: var(--el-text-color-secondary);
 }
 
-.analysis-detail-context {
-  margin: 12px 0 16px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  border: 1px solid var(--el-border-color-lighter);
-  background: linear-gradient(135deg, rgba(64, 158, 255, 0.06) 0%, #fff 60%);
-}
-
-.analysis-detail-context__title {
-  margin: 0 0 8px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-
-.analysis-detail-context__price {
-  margin: 0 0 10px;
-  font-size: 13px;
-  color: var(--el-text-color-regular);
-}
-
-.analysis-detail-context__label {
-  margin-right: 6px;
-  color: var(--el-text-color-secondary);
-}
-
-.analysis-detail-context__mode {
-  margin-left: 4px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-
-.analysis-detail-context__table {
-  width: 100%;
-}
 </style>
 
 <style lang="less">

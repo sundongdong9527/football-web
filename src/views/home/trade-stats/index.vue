@@ -319,6 +319,8 @@ const backtestProgress = reactive({
 });
 let backtestPollTimer: ReturnType<typeof setInterval> | null = null;
 let backtestWasRunning = false;
+/** 启动回测 API 进行中：忽略服务端上一轮已结束的进度快照 */
+let backtestLaunching = false;
 
 const backtestProgressPercent = computed(() => {
   const p = Number(backtestProgress.percent);
@@ -812,6 +814,7 @@ function unwrapBacktestProgress(res: unknown): BacktestProgressData | undefined 
 
 function applyBacktestProgress(d: BacktestProgressData | undefined) {
   if (!d) return;
+  if (backtestLaunching && !d.running) return;
   backtestProgress.running = Boolean(d.running);
   backtestProgress.finished = Boolean(d.finished);
   backtestProgress.cancelled = Boolean(d.cancelled);
@@ -969,6 +972,18 @@ function resetBacktestProgressUi(startTime: string, endTime: string) {
   backtestProgress.currentTick = '';
 }
 
+function clearStaleBacktestProgressUi() {
+  if (backtestProgress.running || backtestProgressPolling.value || backtestLaunching) return;
+  backtestProgress.percent = 0;
+  backtestProgress.processedTicks = 0;
+  backtestProgress.totalTicks = 0;
+  backtestProgress.finished = false;
+  backtestProgress.cancelled = false;
+  backtestProgress.currentTick = '';
+  backtestProgress.startTime = '';
+  backtestProgress.endTime = '';
+}
+
 async function openBacktestFlow() {
   if (backtestProgress.running || backtestProgressPolling.value) {
     await showBacktestProgressPanel();
@@ -980,6 +995,7 @@ async function openBacktestFlow() {
     return;
   }
   const { start: startTime, end: endTime } = coerceStatsDateRange();
+  clearStaleBacktestProgressUi();
   backtestConfirmRange.start = startTime;
   backtestConfirmRange.end = endTime;
   backtestConfirmVisible.value = true;
@@ -1008,18 +1024,18 @@ async function confirmBacktestAndRun() {
 
   backtestConfirmVisible.value = false;
   resetBacktestProgressUi(startTime, endTime);
-  await showBacktestProgressPanel();
+  backtestProgressVisible.value = true;
 
+  backtestLaunching = true;
   try {
     const res = await post<BacktestRunResponse>({
       url: '/okx/okxLocalHistoryBacktestRun',
       data: { startTime, endTime },
     });
     if (res?.result === false) {
-      stopBacktestPolling();
       backtestProgressVisible.value = false;
       backtestProgress.running = false;
-      ElMessage.warning(res?.msg ?? '回测未启动');
+      ElMessage.warning(res?.msg ?? res?.data?.msg ?? '回测未启动');
       return;
     }
     if (res?.data?.startTime) backtestProgress.startTime = res.data.startTime;
@@ -1027,12 +1043,12 @@ async function confirmBacktestAndRun() {
     startBacktestPolling();
     ElMessage.success(`回测已启动（${startTime} 至 ${endTime}）`);
   } catch (e: unknown) {
-    stopBacktestPolling();
     backtestProgressVisible.value = false;
     backtestProgress.running = false;
     const err = e as { msg?: string };
     ElMessage.error(err?.msg ?? '回测启动失败');
   } finally {
+    backtestLaunching = false;
     backtestStarting.value = false;
   }
 }
