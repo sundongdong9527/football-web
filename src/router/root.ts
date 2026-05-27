@@ -86,6 +86,14 @@ export default [
         },
         component: () => import('@/views/home/trade-stats/index.vue'),
       },
+      {
+        path: 'rally-stats',
+        name: 'rally-stats',
+        meta: {
+          title: '拉升统计',
+        },
+        component: () => import('@/views/home/rally-stats/index.vue'),
+      },
     ],
   },
 ];

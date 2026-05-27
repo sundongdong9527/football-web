@@ -19,8 +19,8 @@
         <span class="dot rise-down">跌</span>
         <span v-if="showVolumePriceRatioChart" class="dot vpr">量价比</span>
         <span v-if="showVolumePriceRatioChart" class="dot vpr-mean">量价比均值</span>
-        <span v-if="!hideOpenCloseMarkers" class="dot open">开仓</span>
-        <span v-if="!hideOpenCloseMarkers" class="dot close">平仓</span>
+        <span v-if="!hideOpenCloseMarkers" class="dot open">{{ markerOpenLegend }}</span>
+        <span v-if="!hideOpenCloseMarkers" class="dot close">{{ markerCloseLegend }}</span>
       </div>
     </header>
     <div class="kline-panel__body">
@@ -114,6 +114,8 @@ const props = withDefaults(
     historyQueryDate?: string;
     /** 是否在成交量下方展示量价比柱状图（前端按 vol 与 (高−低)/低 计算） */
     showVolumePriceRatioChart?: boolean;
+    /** 起止点标注文案：trade=开/平，rally=起/终 */
+    markerLabelMode?: 'trade' | 'rally';
   }>(),
   {
     chartTitle: '行情走势',
@@ -121,8 +123,12 @@ const props = withDefaults(
     showAnalysisButton: false,
     historyQueryDate: '',
     showVolumePriceRatioChart: true,
+    markerLabelMode: 'trade',
   },
 );
+
+const markerOpenLegend = computed(() => (props.markerLabelMode === 'rally' ? '起点' : '开仓'));
+const markerCloseLegend = computed(() => (props.markerLabelMode === 'rally' ? '终点' : '平仓'));
 
 const emit = defineEmits<{
   analyze: [];
@@ -249,8 +255,10 @@ const focusHint = computed(() => {
     if (s && e) return `时间范围：${s} ～ ${e}`;
     return o.timeLabel ? `已选：${o.name} · ${o.timeLabel}` : `已选：${o.name}`;
   }
-  const openText = props.detail?.openTime ? `开仓：${props.detail.openTime}` : `下单：${o.timeLabel}`;
-  const closeText = props.detail?.closeTime ? ` ｜ 平仓：${props.detail.closeTime}` : ' ｜ 未平仓';
+  const openPrefix = props.markerLabelMode === 'rally' ? '起点' : '开仓';
+  const closePrefix = props.markerLabelMode === 'rally' ? '终点' : '平仓';
+  const openText = props.detail?.openTime ? `${openPrefix}：${props.detail.openTime}` : `下单：${o.timeLabel}`;
+  const closeText = props.detail?.closeTime ? ` ｜ ${closePrefix}：${props.detail.closeTime}` : ' ｜ 未平仓';
   return `${openText}${closeText}`;
 });
 
@@ -479,6 +487,9 @@ function buildOption(detail: TradeDetail | null) {
   }));
 
   const showOrderMarks = !props.hideOpenCloseMarkers;
+  const isRallyMarkers = props.markerLabelMode === 'rally';
+  const openTag = isRallyMarkers ? '起' : '开';
+  const closeTag = isRallyMarkers ? '终' : '平';
   const openTime = snapToNearestAxisTime(toAxisTime(detail?.openTime ?? ''), axis);
   const closeTime = snapToNearestAxisTime(toAxisTime(detail?.closeTime ?? ''), axis);
   const openPrice = normalizeNumber(detail?.openPrice);
@@ -495,7 +506,7 @@ function buildOption(detail: TradeDetail | null) {
               color: '#121214',
               fontSize: 40,
               fontWeight: 800,
-              formatter: `开 ${formatPrice(openPrice)}`,
+              formatter: `${openTag} ${formatPrice(openPrice)}`,
             },
           },
         ]
@@ -511,7 +522,7 @@ function buildOption(detail: TradeDetail | null) {
               color: '#121214',
               fontSize: 40,
               fontWeight: 800,
-              formatter: `平 ${formatPrice(closePrice)}`,
+              formatter: `${closeTag} ${formatPrice(closePrice)}`,
             },
           },
         ]
@@ -664,7 +675,7 @@ function buildOption(detail: TradeDetail | null) {
       },
     },
     {
-      name: '开平仓连线',
+      name: isRallyMarkers ? '起止连线' : '开平仓连线',
       type: 'line',
       xAxisIndex: 0,
       yAxisIndex: 0,
@@ -675,7 +686,7 @@ function buildOption(detail: TradeDetail | null) {
       z: 9,
     },
     {
-      name: '开仓',
+      name: isRallyMarkers ? '起点' : '开仓',
       type: 'scatter',
       xAxisIndex: 0,
       yAxisIndex: 0,
@@ -693,7 +704,7 @@ function buildOption(detail: TradeDetail | null) {
       z: 10,
     },
     {
-      name: '平仓',
+      name: isRallyMarkers ? '终点' : '平仓',
       type: 'scatter',
       xAxisIndex: 0,
       yAxisIndex: 0,

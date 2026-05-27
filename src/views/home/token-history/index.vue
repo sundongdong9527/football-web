@@ -26,8 +26,10 @@
       element-loading-background="rgba(255,255,255,0.55)"
     >
       <TradeKlinePanel
-        chart-title="代币历史走势"
-        hide-open-close-markers
+        :chart-title="chartTitle"
+        :hide-open-close-markers="!rallyHighlightMode"
+        :marker-label-mode="rallyHighlightMode ? 'rally' : 'trade'"
+        show-volume-price-ratio-chart
         show-analysis-button
         :orders="orders"
         :selected-order-id="selectedId"
@@ -53,6 +55,7 @@
  */
 import dayjs from 'dayjs';
 import { computed, onUnmounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import OrderListPanel from '../trade-record/components/OrderListPanel.vue';
 import TradeKlinePanel from '../trade-record/components/TradeKlinePanel.vue';
 import { type TradeOrder } from '../trade-record/mockData';
@@ -85,6 +88,8 @@ interface OkxOrderDetail {
   closeTime?: string | null;
   openPrice?: number | string | null;
   closePrice?: number | string | null;
+  rallyStart?: string | null;
+  rallyEnd?: string | null;
   klineData?: OkxKlineItem[];
   lastThreePeaks?: OkxPeakItem[];
 }
@@ -161,11 +166,37 @@ async function loadInstIdsTradedOnDate(): Promise<string[]> {
   }
 }
 
+const route = useRoute();
+
+function resolveQueryDate(q: unknown): string {
+  const raw = typeof q === 'string' ? q : Array.isArray(q) ? String(q[0] ?? '') : '';
+  const t = raw.trim();
+  if (t && dayjs(t, 'YYYY-MM-DD', true).isValid()) return dayjs(t, 'YYYY-MM-DD').format('YYYY-MM-DD');
+  return dayjs().format('YYYY-MM-DD');
+}
+
+function resolveQueryString(q: unknown): string {
+  const raw = typeof q === 'string' ? q : Array.isArray(q) ? String(q[0] ?? '') : '';
+  return raw.trim();
+}
+
 const orders = ref<TradeOrder[]>([]);
 const selectedId = ref<string | null>(null);
 const selectedDetail = ref<OkxOrderDetail | null>(null);
-/** 默认当天，可在左侧日期框修改 */
-const queryDate = ref(dayjs().format('YYYY-MM-DD'));
+/** 默认当天，可在左侧日期框修改；亦可通过路由 ?date= 注入 */
+const queryDate = ref(resolveQueryDate(route.query.date));
+/** 从拉升统计页跳转：?instId=&rallyStart=&rallyEnd= */
+const rallyInstId = ref(resolveQueryString(route.query.instId));
+const rallyStart = ref(resolveQueryString(route.query.rallyStart));
+const rallyEnd = ref(resolveQueryString(route.query.rallyEnd));
+
+const rallyHighlightMode = computed(
+  () => Boolean(rallyInstId.value && rallyStart.value && rallyEnd.value),
+);
+
+const chartTitle = computed(() =>
+  rallyHighlightMode.value ? '平滑拉升区间走势' : '代币历史走势',
+);
 const listLoading = ref(false);
 const detailLoading = ref(false);
 /** 已有合约列表后，改日不再全屏遮罩，仅左侧小 loading */
@@ -223,7 +254,9 @@ async function fetchInstList() {
     }));
     orders.value = mergePaperOrdersIntoHistoryRows(baseRows, paperOrders);
 
-    if (!orders.value.some((o) => o.id === selectedId.value)) {
+    if (rallyInstId.value) {
+      applyRouteRallySelection();
+    } else if (!orders.value.some((o) => o.id === selectedId.value)) {
       selectedId.value = orders.value[0]?.id ?? null;
     }
     listHydrated.value = orders.value.length > 0;
@@ -245,7 +278,7 @@ async function onQueryDateEffect() {
   }
 }
 
-/** 左侧切换合约：只拉 K 线详情（/okx/okxHistoryCurveDetail），与「分析」弹窗（/okx/okxHistoryNoTradeAnalysis）无关 */
+/** 左侧切换合约：历史日曲线或拉升区间曲线（与「分析」弹窗无关） */
 async function fetchCurveDetail(orderId: string) {
   const row = orders.value.find((o) => o.id === orderId);
   const instId = row?.historyInstId ?? parseHistoryRowId(orderId)?.instId;
@@ -255,9 +288,16 @@ async function fetchCurveDetail(orderId: string) {
   }
   detailLoading.value = true;
   try {
+    const useRally =
+      rallyHighlightMode.value &&
+      instId === rallyInstId.value &&
+      rallyStart.value &&
+      rallyEnd.value;
     const res = await post<ApiEnvelope<OkxOrderDetail>>({
-      url: '/okx/okxHistoryCurveDetail',
-      data: { instId, queryDate: queryDate.value },
+      url: useRally ? '/okx/okxSmoothRallyCurveDetail' : '/okx/okxHistoryCurveDetail',
+      data: useRally
+        ? { instId, rallyStart: rallyStart.value, rallyEnd: rallyEnd.value }
+        : { instId, queryDate: queryDate.value },
     });
     selectedDetail.value = res?.result === false ? null : (res?.data ?? null);
   } catch {
@@ -268,9 +308,50 @@ async function fetchCurveDetail(orderId: string) {
   }
 }
 
+function applyRouteRallySelection() {
+  if (!rallyInstId.value) return;
+  const targetId = makeHistoryRowId(rallyInstId.value);
+  if (orders.value.some((o) => o.id === targetId)) {
+    selectedId.value = targetId;
+    return;
+  }
+  const extra = toHistoryTradeRow(rallyInstId.value, orders.value.length);
+  orders.value = [extra, ...orders.value];
+  selectedId.value = extra.id;
+}
+
+function syncFromRouteQuery() {
+  const qDate = route.query.date;
+  if (qDate) {
+    queryDate.value = resolveQueryDate(qDate);
+  }
+  rallyInstId.value = resolveQueryString(route.query.instId);
+  rallyStart.value = resolveQueryString(route.query.rallyStart);
+  rallyEnd.value = resolveQueryString(route.query.rallyEnd);
+  if (rallyEnd.value) {
+    const d = dayjs(rallyEnd.value);
+    if (d.isValid()) {
+      queryDate.value = d.format('YYYY-MM-DD');
+    }
+  }
+}
+
+watch(
+  () => [route.query.instId, route.query.rallyStart, route.query.rallyEnd, route.query.date],
+  () => {
+    syncFromRouteQuery();
+    if (listHydrated.value) {
+      applyRouteRallySelection();
+      const sid = selectedId.value;
+      if (sid) void fetchCurveDetail(sid);
+    }
+  },
+);
+
 watch(
   () => queryDate.value,
   () => {
+    syncFromRouteQuery();
     if (!listHydrated.value) {
       void fetchInstList();
       return;
@@ -305,6 +386,8 @@ onUnmounted(() => {
     queryDateDebounceTimer = null;
   }
 });
+
+syncFromRouteQuery();
 </script>
 
 <style scoped lang="less">
