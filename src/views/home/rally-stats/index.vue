@@ -20,7 +20,7 @@
       </div>
       <p class="rally-filter-hint">
         规则：15m K 线，自某根<strong>检验价</strong>（低→高 80%，与回测一致）起 <strong>12 小时内</strong>检验价涨幅
-        <strong>≥ 6%</strong>，且途中相对运行检验价高点的回撤 ≤ <strong>3%</strong>；起点须在「以<strong>结束点</strong>为锚向前 201 根」峰谷结构中的<strong>谷底或谷底左右 1 根 K</strong>。扫描多线程执行。
+        <strong>≥ 6%</strong>，且途中相对运行检验价高点的回撤 ≤ <strong>3%</strong>；命中段至少 <strong>4 根 K</strong>；起点须在「以<strong>结束点</strong>为锚向前 201 根」峰谷结构中的<strong>谷底或谷底左右 1 根 K</strong>。扫描多线程执行。
       </p>
     </el-card>
 
@@ -448,7 +448,7 @@ async function loadBatches() {
       const stillExists =
         selectedBatchId.value != null && batches.value.some((b) => b.id === selectedBatchId.value);
       if (!stillExists) {
-        selectedBatchId.value = batches.value[batches.value.length - 1].id;
+        selectedBatchId.value = batches.value[0].id;
       }
       await loadHits();
       await loadHitTimeStats();
