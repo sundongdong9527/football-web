@@ -61,5 +61,11 @@ import LeftMenu from '@/components/LeftMenu/index.vue';
   padding: 0 !important;
   overflow: hidden;
   box-sizing: border-box;
+
+  :deep(> *) {
+    height: 100%;
+    min-height: 0;
+    box-sizing: border-box;
+  }
 }
 </style>

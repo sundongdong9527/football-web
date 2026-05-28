@@ -50,20 +50,21 @@
           :data="batches"
           stripe
           highlight-current-row
-          height="320"
+          :height="tableHeight"
           empty-text="暂无批次，请选择日期后扫描"
+          class="rally-data-table"
           @current-change="onBatchSelect"
         >
           <el-table-column prop="id" label="批次" width="72" />
-          <el-table-column label="区间" min-width="200">
+          <el-table-column label="区间" min-width="168" show-overflow-tooltip>
             <template #default="{ row }">
               {{ row.startTime }} ～ {{ row.endTime }}
             </template>
           </el-table-column>
-          <el-table-column prop="hitTokenCount" label="代币数" width="80" align="right" />
-          <el-table-column prop="hitEventCount" label="事件数" width="80" align="right" />
-          <el-table-column prop="status" label="状态" width="80" />
-          <el-table-column prop="createdAt" label="创建时间" min-width="160" />
+          <el-table-column prop="hitTokenCount" label="代币" width="64" align="right" class-name="rally-col--hide-xs" />
+          <el-table-column prop="hitEventCount" label="事件" width="64" align="right" />
+          <el-table-column prop="status" label="状态" width="72" />
+          <el-table-column prop="createdAt" label="创建时间" min-width="140" show-overflow-tooltip class-name="rally-col--hide-sm" />
         </el-table>
       </el-card>
 
@@ -84,24 +85,24 @@
         <el-table
           :data="hits"
           stripe
-          height="320"
+          :height="tableHeight"
           empty-text="请选择左侧批次"
           class="rally-hit-table"
           @row-click="openHistoryCurve"
         >
-          <el-table-column prop="instId" label="合约" min-width="140" show-overflow-tooltip />
-          <el-table-column prop="startDtime" label="起点" min-width="158" />
-          <el-table-column prop="endDtime" label="终点" min-width="158" />
-          <el-table-column label="涨幅" width="88" align="right">
+          <el-table-column prop="instId" label="合约" min-width="120" show-overflow-tooltip />
+          <el-table-column prop="startDtime" label="起点" min-width="140" show-overflow-tooltip class-name="rally-col--hide-sm" />
+          <el-table-column prop="endDtime" label="终点" min-width="140" show-overflow-tooltip />
+          <el-table-column label="涨幅" width="76" align="right">
             <template #default="{ row }">{{ formatPct(row.risePct) }}</template>
           </el-table-column>
-          <el-table-column label="最大回撤" width="96" align="right">
+          <el-table-column label="回撤" width="76" align="right" class-name="rally-col--hide-xs">
             <template #default="{ row }">{{ formatPct(row.maxDrawdownPct) }}</template>
           </el-table-column>
-          <el-table-column prop="barCount" label="K数" width="64" align="right" />
-          <el-table-column label="操作" width="88" fixed="right">
+          <el-table-column prop="barCount" label="K" width="52" align="right" class-name="rally-col--hide-xs" />
+          <el-table-column label="操作" :width="actionColWidth">
             <template #default="{ row }">
-              <el-button type="primary" link @click.stop="openHistoryCurve(row)">看曲线</el-button>
+              <el-button type="primary" link @click.stop="openHistoryCurve(row)">曲线</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -110,17 +111,40 @@
             v-model:current-page="hitPage"
             v-model:page-size="hitPageSize"
             :total="hitTotal"
-            layout="total, prev, pager, next"
+            :layout="hitPagerLayout"
+            :pager-count="pagerButtonCount"
+            small
             @current-change="loadHits"
           />
         </div>
       </el-card>
     </div>
 
+    <section v-if="selectedBatchId" class="rally-time-stats">
+      <el-card shadow="never" class="rally-time-stats__card">
+        <template #header>
+          <div class="rally-time-stats__head">
+            <span>起点时刻分布（24 小时）</span>
+            <span class="rally-time-stats__hint">批次 #{{ selectedBatchId }} · 共 {{ hitTimeStatsTotal }} 条命中</span>
+          </div>
+        </template>
+        <div ref="startTimeChartRef" class="rally-time-stats__chart"></div>
+      </el-card>
+      <el-card shadow="never" class="rally-time-stats__card">
+        <template #header>
+          <div class="rally-time-stats__head">
+            <span>成交 K 线数量分布</span>
+            <span class="rally-time-stats__hint">起点至终点 K 线根数</span>
+          </div>
+        </template>
+        <div ref="barCountChartRef" class="rally-time-stats__chart"></div>
+      </el-card>
+    </section>
+
     <el-dialog
       v-model="scanProgressVisible"
       title="拉升扫描进度"
-      width="720px"
+      :width="progressDialogWidth"
       append-to-body
       align-center
       :close-on-click-modal="false"
@@ -172,9 +196,12 @@
 <script setup lang="ts">
 import dayjs from 'dayjs';
 import { ElMessage } from 'element-plus';
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { useWindowSize } from '@vueuse/core';
 import { useRouter } from 'vue-router';
 import { post } from '@/utils/http/axios';
+import echarts from '@/common/echarts';
+import type { ECharts } from 'echarts/core';
 
 interface ApiEnvelope<T> {
   result?: boolean;
@@ -243,7 +270,47 @@ interface ScanSummary {
   totalInst: number;
 }
 
+interface HitTimeStatsData {
+  hours?: string[];
+  startCounts?: number[];
+  barCountLabels?: string[];
+  barCountCounts?: number[];
+  total?: number;
+}
+
 const router = useRouter();
+const { width: viewportWidth, height: viewportHeight } = useWindowSize();
+
+const chartHeight = computed(() => {
+  if (viewportWidth.value < 480) return 200;
+  if (viewportWidth.value < 768) return 220;
+  return 240;
+});
+
+const progressDialogWidth = computed(() => {
+  if (viewportWidth.value < 480) return '96%';
+  if (viewportWidth.value < 768) return '92%';
+  return '720px';
+});
+
+const hitPagerLayout = computed(() =>
+  viewportWidth.value < 640 ? 'total, prev, next' : 'total, prev, pager, next',
+);
+
+const pagerButtonCount = computed(() => (viewportWidth.value < 640 ? 5 : 7));
+
+const actionColWidth = computed(() => (viewportWidth.value < 480 ? 56 : 64));
+
+const chartHeightPx = computed(() => `${chartHeight.value}px`);
+
+const isCompactChart = computed(() => viewportWidth.value < 640);
+
+let lastChartPayload: {
+  hours: string[];
+  startCounts: number[];
+  barCountLabels: string[];
+  barCountCounts: number[];
+} | null = null;
 const dateRange = ref<[string, string]>([
   dayjs().subtract(7, 'day').format('YYYY-MM-DD'),
   dayjs().format('YYYY-MM-DD'),
@@ -278,6 +345,25 @@ const hitPage = ref(1);
 const hitPageSize = ref(50);
 const hitTotal = ref(0);
 const lastScanSummary = ref<ScanSummary | null>(null);
+
+const tableHeight = computed(() => {
+  let reserved = 64 + 16 + 128 + 44;
+  if (lastScanSummary.value) reserved += 76;
+  const h = viewportHeight.value - reserved;
+  if (viewportWidth.value < 480) return Math.max(160, Math.min(260, h));
+  if (viewportWidth.value < 768) return Math.max(180, Math.min(300, h));
+  if (viewportWidth.value < 1100) return Math.max(200, Math.min(360, h));
+  return Math.max(220, Math.min(420, h));
+});
+
+const hitTimeStatsTotal = ref(0);
+const startTimeChartRef = ref<HTMLElement | null>(null);
+const barCountChartRef = ref<HTMLElement | null>(null);
+let startTimeChart: ECharts | null = null;
+let barCountChart: ECharts | null = null;
+let timeStatsResizeObserver: ResizeObserver | null = null;
+
+const HOUR_LABELS = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(2, '0')}:00`);
 
 const scanProgressPercent = computed(() => {
   const p = Number(scanProgress.percent);
@@ -358,9 +444,14 @@ async function loadBatches() {
       return;
     }
     batches.value = Array.isArray(res?.data) ? res.data : [];
-    if (batches.value.length > 0 && !selectedBatchId.value) {
-      selectedBatchId.value = batches.value[0].id;
+    if (batches.value.length > 0) {
+      const stillExists =
+        selectedBatchId.value != null && batches.value.some((b) => b.id === selectedBatchId.value);
+      if (!stillExists) {
+        selectedBatchId.value = batches.value[batches.value.length - 1].id;
+      }
       await loadHits();
+      await loadHitTimeStats();
     }
   } catch {
     ElMessage.error('无法加载扫描批次');
@@ -403,6 +494,162 @@ function onBatchSelect(row: RallyBatchRow | null | undefined) {
   selectedBatchId.value = row.id;
   hitPage.value = 1;
   void loadHits();
+  void loadHitTimeStats();
+}
+
+async function ensureTimeChartsReady(): Promise<boolean> {
+  await nextTick();
+  if (!selectedBatchId.value) return false;
+  if (startTimeChartRef.value && !startTimeChart) {
+    startTimeChart = echarts.init(startTimeChartRef.value);
+  }
+  if (barCountChartRef.value && !barCountChart) {
+    barCountChart = echarts.init(barCountChartRef.value);
+  }
+  if (!timeStatsResizeObserver) {
+    timeStatsResizeObserver = new ResizeObserver(() => {
+      startTimeChart?.resize();
+      barCountChart?.resize();
+    });
+  }
+  if (startTimeChartRef.value) timeStatsResizeObserver.observe(startTimeChartRef.value);
+  if (barCountChartRef.value) timeStatsResizeObserver.observe(barCountChartRef.value);
+  return Boolean(startTimeChart && barCountChart);
+}
+
+function renderHitTimeCharts(
+  hours: string[],
+  startCounts: number[],
+  barCountLabels: string[],
+  barCountCounts: number[],
+) {
+  if (!startTimeChart || !barCountChart) return;
+  lastChartPayload = { hours, startCounts, barCountLabels, barCountCounts };
+  const startLabels = hours.length === 24 ? hours : HOUR_LABELS;
+  const startData = startCounts.length === 24 ? startCounts : new Array(24).fill(0);
+  const barLabels = barCountLabels.length > 0 ? barCountLabels : [];
+  const barData = barCountCounts.length > 0 ? barCountCounts : [];
+  const startHas = startData.some((n) => n > 0);
+  const barHas = barData.some((n) => n > 0);
+  const compact = isCompactChart.value;
+  const grid = compact
+    ? { left: 28, right: 8, top: 12, bottom: compact && viewportWidth.value < 520 ? 40 : 28 }
+    : { left: 40, right: 16, top: 16, bottom: 28 };
+  const axisLabel = {
+    interval: compact ? 'auto' : 1,
+    fontSize: compact ? 9 : 10,
+    rotate: viewportWidth.value < 520 ? 45 : 0,
+  };
+
+  startTimeChart.setOption(
+    {
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      grid,
+      xAxis: { type: 'category', data: startLabels, axisLabel },
+      yAxis: { type: 'value', minInterval: 1 },
+      series: [
+        {
+          type: 'bar',
+          data: startData,
+          itemStyle: { color: '#409eff', borderRadius: [2, 2, 0, 0] },
+        },
+      ],
+      graphic: startHas
+        ? []
+        : [{ type: 'text', left: 'center', top: 'middle', style: { text: '暂无数据', fill: '#909399', fontSize: 14 } }],
+    },
+    { replaceMerge: ['series', 'graphic'] },
+  );
+
+  const barAxisLabel = {
+    interval: compact ? 'auto' : 0,
+    fontSize: compact ? 9 : 10,
+    rotate: barLabels.length > 16 || viewportWidth.value < 520 ? 45 : 0,
+  };
+
+  const barGrid = {
+    ...grid,
+    bottom: compact ? 52 : 44,
+  };
+
+  barCountChart.setOption(
+    {
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
+        formatter: (params: unknown) => {
+          const items = Array.isArray(params) ? params : [params];
+          const first = items[0] as { axisValue?: string; value?: number } | undefined;
+          if (!first) return '';
+          return `${first.axisValue ?? ''} 根<br/>命中 ${first.value ?? 0} 次`;
+        },
+      },
+      grid: barGrid,
+      xAxis: {
+        type: 'category',
+        data: barLabels,
+        axisLabel: barAxisLabel,
+        name: 'K 线根数',
+        nameLocation: 'middle',
+        nameGap: compact ? 28 : 24,
+        nameTextStyle: { fontSize: 11, color: '#909399' },
+      },
+      yAxis: { type: 'value', minInterval: 1 },
+      series: [
+        {
+          type: 'bar',
+          data: barData,
+          itemStyle: { color: '#0ecb81', borderRadius: [2, 2, 0, 0] },
+        },
+      ],
+      graphic: barHas
+        ? []
+        : [{ type: 'text', left: 'center', top: 'middle', style: { text: '暂无数据', fill: '#909399', fontSize: 14 } }],
+    },
+    { replaceMerge: ['series', 'graphic'] },
+  );
+}
+
+async function loadHitTimeStats() {
+  const batchId = selectedBatchId.value;
+  if (!batchId) {
+    hitTimeStatsTotal.value = 0;
+    renderHitTimeCharts(HOUR_LABELS, [], [], []);
+    return;
+  }
+  try {
+    const res = await post<ApiEnvelope<HitTimeStatsData>>({
+      url: '/okx/okxSmoothRallyHitTimeStats',
+      data: { batchId },
+    });
+    if (res?.result === false) {
+      hitTimeStatsTotal.value = 0;
+      renderHitTimeCharts(HOUR_LABELS, [], [], []);
+      return;
+    }
+    const d = res?.data;
+    const hours = Array.isArray(d?.hours) ? d!.hours!.map(String) : HOUR_LABELS;
+    const startCounts = Array.isArray(d?.startCounts)
+      ? d!.startCounts!.map((n) => Number(n) || 0)
+      : [];
+    const barCountLabels = Array.isArray(d?.barCountLabels)
+      ? d!.barCountLabels!.map(String)
+      : [];
+    const barCountCounts = Array.isArray(d?.barCountCounts)
+      ? d!.barCountCounts!.map((n) => Number(n) || 0)
+      : [];
+    hitTimeStatsTotal.value = Number(d?.total ?? 0) || 0;
+    const ready = await ensureTimeChartsReady();
+    if (!ready) return;
+    renderHitTimeCharts(hours, startCounts, barCountLabels, barCountCounts);
+    startTimeChart?.resize();
+    barCountChart?.resize();
+  } catch {
+    hitTimeStatsTotal.value = 0;
+    if (await ensureTimeChartsReady()) {
+      renderHitTimeCharts(HOUR_LABELS, [], [], []);
+    }
+  }
 }
 
 function stopScanPolling() {
@@ -492,6 +739,7 @@ async function pollScanProgressOnce(force = false) {
       selectedBatchId.value = Number(data.batchId);
       await loadBatches();
       await loadHits();
+      await loadHitTimeStats();
     }
   }
   scanWasRunning = running;
@@ -610,58 +858,117 @@ onMounted(() => {
   void syncScanProgressIfRunning();
 });
 
+watch(viewportWidth, () => {
+  startTimeChart?.resize();
+  barCountChart?.resize();
+  if (lastChartPayload) {
+    renderHitTimeCharts(
+      lastChartPayload.hours,
+      lastChartPayload.startCounts,
+      lastChartPayload.barCountLabels,
+      lastChartPayload.barCountCounts,
+    );
+  }
+});
+
+watch(chartHeight, () => {
+  nextTick(() => {
+    startTimeChart?.resize();
+    barCountChart?.resize();
+  });
+});
+
 onBeforeUnmount(() => {
   stopScanPolling();
+  timeStatsResizeObserver?.disconnect();
+  startTimeChart?.dispose();
+  barCountChart?.dispose();
 });
 </script>
 
 <style scoped lang="less">
 .rally-stats-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
   height: 100%;
   min-height: 0;
-  padding: 16px;
-  box-sizing: border-box;
-  overflow: auto;
+  margin: 0;
+  padding: 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
   background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rally-filter-card,
+.rally-panel,
+.rally-time-stats__card,
+.rally-summary-card {
+  min-width: 0;
+
+  :deep(.el-card__header) {
+    padding: 10px 12px;
+  }
+
+  :deep(.el-card__body) {
+    padding: 12px;
+  }
 }
 
 .rally-filter-card {
   flex-shrink: 0;
+  min-width: 0;
 }
 
 .rally-filter-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: stretch;
   gap: 12px;
 
   &__range {
-    min-width: 280px;
+    flex: 1 1 240px;
+    min-width: 0;
+    max-width: 100%;
+
+    :deep(.el-date-editor) {
+      width: 100% !important;
+      max-width: 100%;
+      box-sizing: border-box;
+    }
   }
 
   &__actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
+    flex: 1 1 auto;
+    align-items: center;
   }
 }
 
 .rally-filter-hint {
-  margin: 12px 0 0;
+  margin: 8px 0 0;
   font-size: 13px;
   color: #707a8a;
   line-height: 1.5;
+  word-break: break-word;
 }
 
 .rally-summary {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
 }
 
 .rally-summary-card {
+  min-width: 0;
+
   &__label {
     font-size: 13px;
     color: #707a8a;
@@ -672,6 +979,7 @@ onBeforeUnmount(() => {
     font-size: 22px;
     font-weight: 600;
     color: #121214;
+    word-break: break-all;
 
     &.rise {
       color: #0ecb81;
@@ -681,24 +989,54 @@ onBeforeUnmount(() => {
 
 .rally-panels {
   display: grid;
-  grid-template-columns: 1fr 1.4fr;
-  gap: 16px;
-  min-height: 400px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  align-items: stretch;
 }
 
 .rally-panel {
   min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+
+  :deep(.el-card__body) {
+    min-width: 0;
+    min-height: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
 
   &__head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 8px 12px;
+    min-width: 0;
+
+    > span {
+      min-width: 0;
+      word-break: break-word;
+    }
   }
 
   &__filter {
     width: 200px;
+    max-width: 100%;
+    flex-shrink: 1;
   }
+}
+
+.rally-data-table,
+.rally-hit-table {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
 }
 
 .rally-hit-table {
@@ -709,6 +1047,49 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: flex-end;
   margin-top: 12px;
+  flex-shrink: 0;
+
+  :deep(.el-pagination) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 8px;
+  }
+}
+
+.rally-time-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+}
+
+.rally-time-stats__card {
+  min-width: 0;
+}
+
+.rally-time-stats__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+
+  > span:first-child {
+    min-width: 0;
+  }
+}
+
+.rally-time-stats__hint {
+  font-size: 12px;
+  font-weight: 400;
+  color: #707a8a;
+}
+
+.rally-time-stats__chart {
+  height: v-bind(chartHeightPx);
+  width: 100%;
+  min-width: 0;
 }
 
 .rally-progress-dialog__range {
@@ -737,11 +1118,112 @@ onBeforeUnmount(() => {
 
 @media (max-width: 1100px) {
   .rally-summary {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .rally-panels {
     grid-template-columns: 1fr;
+  }
+
+  .rally-time-stats {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .rally-stats-page {
+    padding: 8px;
+    gap: 8px;
+  }
+
+  .rally-filter-row__actions {
+    width: 100%;
+
+    .el-button {
+      flex: 1 1 calc(50% - 4px);
+      min-width: 0;
+      padding-left: 8px;
+      padding-right: 8px;
+    }
+  }
+
+  .rally-panel__head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .rally-panel__filter {
+    width: 100%;
+  }
+
+  .rally-summary-card__value {
+    font-size: 18px;
+  }
+
+  .rally-hit-pager {
+    justify-content: center;
+
+    :deep(.el-pagination) {
+      justify-content: center;
+    }
+  }
+}
+
+@media (max-width: 640px) {
+  :deep(.rally-col--hide-sm) {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .rally-stats-page {
+    padding: 6px;
+    gap: 6px;
+  }
+
+  .rally-filter-hint {
+    font-size: 12px;
+  }
+
+  .rally-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .rally-summary-card__label {
+    font-size: 12px;
+  }
+
+  .rally-summary-card__value {
+    font-size: 16px;
+    margin-top: 4px;
+  }
+
+  :deep(.rally-col--hide-xs) {
+    display: none;
+  }
+}
+</style>
+
+<style lang="less">
+.rally-progress-dialog.el-dialog {
+  max-width: calc(100vw - 16px);
+}
+
+@media (max-width: 768px) {
+  .rally-progress-dialog.el-dialog {
+    margin: 12px auto !important;
+  }
+
+  .rally-progress-dialog.el-dialog .el-dialog__body {
+    padding: 12px 16px 16px;
+  }
+
+  .rally-progress-dialog.el-dialog .el-dialog__footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: flex-end;
   }
 }
 </style>
