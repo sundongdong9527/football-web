@@ -13,6 +13,7 @@
       <div class="kline-panel__legend">
         <span class="dot kline">K线</span>
         <span class="dot path">峰谷折线</span>
+        <span v-if="showLargePeakLine" class="dot large-peak">大峰连线</span>
         <span class="dot vol-up">量涨</span>
         <span class="dot vol-down">量跌</span>
         <span class="dot rise-up">涨</span>
@@ -55,6 +56,7 @@ const CHART_SLIDER_BOTTOM = 32;
 const VPR_BAR_COLOR = '#7c5cfc';
 const OPEN_CLOSE_LINK = '#fcaf17';
 const PEAK_VALLEY_COLOR = '#009ad6';
+const HIGH_SPREAD_PEAK_COLOR = '#e6a23c';
 /** 默认展示更宽区间，避免进入页面时K线过于放大 */
 const DEFAULT_VISIBLE_RATIO = 1;
 
@@ -81,6 +83,9 @@ interface DetailPeakItem {
   valleyIndex?: number;
   valleyTime?: string;
   valleyValue?: number | string;
+  peakSpread?: number | string;
+  avgPeakSpread?: number | string;
+  spreadMean?: number | string;
 }
 
 interface TradeDetail {
@@ -95,6 +100,11 @@ interface TradeDetail {
   peaksAndValleys?: DetailPeakItem[];
   allPeakValleys?: DetailPeakItem[];
   lastThreePeaks?: DetailPeakItem[];
+  /** 大峰峰顶（交易记录详情） */
+  largePeaks?: DetailPeakItem[];
+  /** @deprecated 使用 largePeaks */
+  highSpreadPeaks?: DetailPeakItem[];
+  avgPeakSpread?: number | string;
 }
 
 const props = withDefaults(
@@ -114,6 +124,8 @@ const props = withDefaults(
     historyQueryDate?: string;
     /** 是否在成交量下方展示量价比柱状图（前端按 vol 与 (高−低)/低 计算） */
     showVolumePriceRatioChart?: boolean;
+    /** 交易记录：绘制大峰（峰谷差>均峰）折线 */
+    showLargePeakLine?: boolean;
     /** 起止点标注文案：trade=开/平，rally=起/终 */
     markerLabelMode?: 'trade' | 'rally';
   }>(),
@@ -123,6 +135,7 @@ const props = withDefaults(
     showAnalysisButton: false,
     historyQueryDate: '',
     showVolumePriceRatioChart: true,
+    showLargePeakLine: false,
     markerLabelMode: 'trade',
   },
 );
@@ -239,10 +252,19 @@ function buildKlineTooltipHtml(
   return parts.join('');
 }
 
-function toAxisTime(value?: string | null): string {
-  if (!value) return '';
-  const d = dayjs(value);
-  return d.isValid() ? d.format('YYYY-MM-DD HH:mm:ss') : value;
+function toAxisTime(value?: string | number | null): string {
+  if (value == null || value === '') return '';
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const d = dayjs(value);
+    return d.isValid() ? d.format('YYYY-MM-DD HH:mm:ss') : '';
+  }
+  const raw = String(value).trim();
+  if (/^\d{13,}$/.test(raw)) {
+    const d = dayjs(Number(raw));
+    return d.isValid() ? d.format('YYYY-MM-DD HH:mm:ss') : '';
+  }
+  const d = dayjs(raw);
+  return d.isValid() ? d.format('YYYY-MM-DD HH:mm:ss') : raw;
 }
 
 const focusHint = computed(() => {
@@ -333,6 +355,9 @@ interface PeakLinePoint {
   value: number;
   name?: string;
   ratio?: number | null;
+  peakSpread?: number | null;
+  spreadMean?: number | null;
+  avgPeakSpread?: number | null;
 }
 
 function buildPeakValleyLineData(detail: TradeDetail | null, axis: AxisTimeIndex): PeakLinePoint[] {
@@ -382,6 +407,112 @@ function buildPeakValleyLineData(detail: TradeDetail | null, axis: AxisTimeIndex
     }
   }
   return Array.from(byKey.values()).sort((a, b) => dayjs(a.time).valueOf() - dayjs(b.time).valueOf());
+}
+
+const AVG_PEAK_SPREAD_POOL = 10;
+
+interface ParsedPeakValleyPair {
+  marker: string;
+  peakTime: string;
+  peakValue: number;
+  valleyValue: number;
+  spread: number;
+}
+
+/** 从 allPeaks（A峰/A谷…）解析峰谷对，用于接口未返回 largePeaks 时的前端兜底。 */
+function parsePeakValleyPairsFromAllPeaks(allPeaks: DetailPeakItem[]): ParsedPeakValleyPair[] {
+  const map = new Map<string, { marker: string; peakTime?: string; peakValue?: number; valleyValue?: number }>();
+  for (const row of allPeaks) {
+    const name = String(row.name ?? '').trim();
+    const m = name.match(/^(.+)(峰|谷)$/);
+    if (!m) continue;
+    const marker = m[1];
+    const kind = m[2];
+    const val = normalizeNumber(row.value ?? row.peakValue ?? row.valleyValue);
+    if (val === null) continue;
+    const entry = map.get(marker) ?? { marker };
+    if (kind === '峰') {
+      entry.peakValue = val;
+      entry.peakTime = toAxisTime(row.dtime ?? row.peakTime ?? '');
+    } else {
+      entry.valleyValue = val;
+    }
+    map.set(marker, entry);
+  }
+  const pairs: ParsedPeakValleyPair[] = [];
+  for (const entry of map.values()) {
+    if (entry.peakValue == null || entry.valleyValue == null || !entry.peakTime) continue;
+    pairs.push({
+      marker: entry.marker,
+      peakTime: entry.peakTime,
+      peakValue: entry.peakValue,
+      valleyValue: entry.valleyValue,
+      spread: entry.peakValue - entry.valleyValue,
+    });
+  }
+  pairs.sort((a, b) => dayjs(a.peakTime).valueOf() - dayjs(b.peakTime).valueOf());
+  return pairs;
+}
+
+function computeLargePeakRowsFromAllPeaks(allPeaks: DetailPeakItem[]): DetailPeakItem[] {
+  const pairs = parsePeakValleyPairsFromAllPeaks(allPeaks);
+  if (pairs.length === 0) return [];
+  const k = Math.min(AVG_PEAK_SPREAD_POOL, pairs.length);
+  const avg = pairs.slice(-k).reduce((s, p) => s + p.spread, 0) / k;
+  return pairs
+    .filter((p) => p.spread > avg + 1e-12)
+    .map((p) => ({
+      name: `${p.marker}大峰`,
+      dtime: p.peakTime,
+      value: p.peakValue,
+      peakSpread: p.spread,
+      avgPeakSpread: avg,
+    }));
+}
+
+function resolveLargePeakSourceRows(detail: TradeDetail | null): DetailPeakItem[] {
+  const fromApi = detail?.largePeaks ?? detail?.highSpreadPeaks;
+  if (Array.isArray(fromApi) && fromApi.length > 0) return fromApi;
+  if (Array.isArray(detail?.allPeaks) && detail.allPeaks.length > 0) {
+    return computeLargePeakRowsFromAllPeaks(detail.allPeaks);
+  }
+  return [];
+}
+
+function buildLargePeakLineData(detail: TradeDetail | null, axis: AxisTimeIndex): PeakLinePoint[] {
+  const source = resolveLargePeakSourceRows(detail);
+  if (source.length === 0) return [];
+  const points: PeakLinePoint[] = [];
+  for (const row of source) {
+    const rawTime = toAxisTime(row.dtime ?? row.peakTime ?? '');
+    const t = rawTime ? snapToNearestAxisTime(rawTime, axis) : '';
+    const v = normalizeNumber(row.value ?? row.peakValue);
+    if (!t || v === null) continue;
+    points.push({
+      time: t,
+      value: v,
+      name: row.name,
+      ratio: normalizeNumber(row.ratio),
+      peakSpread: normalizeNumber(row.peakSpread),
+      spreadMean: normalizeNumber(row.avgPeakSpread ?? row.spreadMean ?? detail?.avgPeakSpread),
+      avgPeakSpread: normalizeNumber(row.avgPeakSpread ?? row.spreadMean ?? detail?.avgPeakSpread),
+    });
+  }
+  points.sort((a, b) => dayjs(a.time).valueOf() - dayjs(b.time).valueOf());
+  return points;
+}
+
+function formatLargePeakTip(pt: PeakLinePoint | undefined): string {
+  if (!pt) return '';
+  const parts: string[] = [];
+  if (pt.peakSpread != null && Number.isFinite(pt.peakSpread)) {
+    parts.push(`峰谷差 ${formatPrice(pt.peakSpread)}`);
+  }
+  const avg = pt.avgPeakSpread ?? pt.spreadMean;
+  if (avg != null && Number.isFinite(avg)) {
+    parts.push(`均峰 ${formatPrice(avg)}`);
+  }
+  return parts.length ? `<br/><span style="color:#707a8a">${parts.join(' · ')}</span>` : '';
 }
 
 function pickVolume(row: DetailKlineItem): number {
@@ -482,6 +613,20 @@ function buildOption(detail: TradeDetail | null) {
       position: 'top',
       color: PEAK_VALLEY_COLOR,
       fontSize: 10,
+      formatter: item.name ?? '',
+    },
+  }));
+
+  const showLargePeak = props.showLargePeakLine;
+  const largePeakLine = showLargePeak ? buildLargePeakLineData(detail, axis) : [];
+  const largePeakLineSeriesData = largePeakLine.map((item) => ({
+    value: [item.time, item.value],
+    label: {
+      show: Boolean(item.name),
+      position: 'top',
+      color: HIGH_SPREAD_PEAK_COLOR,
+      fontSize: 10,
+      fontWeight: 600,
       formatter: item.name ?? '',
     },
   }));
@@ -674,6 +819,50 @@ function buildOption(detail: TradeDetail | null) {
         },
       },
     },
+    ...(showLargePeak && largePeakLine.length > 0
+      ? [
+          {
+            name: '大峰连线',
+            type: 'line',
+            xAxisIndex: 0,
+            yAxisIndex: 0,
+            data: largePeakLineSeriesData,
+            connectNulls: false,
+            showSymbol: true,
+            symbol: 'diamond',
+            symbolSize: 9,
+            lineStyle: { width: 2.5, color: HIGH_SPREAD_PEAK_COLOR, type: 'solid' },
+            itemStyle: { color: HIGH_SPREAD_PEAK_COLOR, borderColor: '#fff', borderWidth: 1 },
+            z: 6,
+            tooltip: {
+              show: true,
+              trigger: 'item',
+              backgroundColor: 'rgba(255, 255, 255, 0.96)',
+              borderColor: '#ebedf0',
+              textStyle: { color: '#121214', fontSize: 12 },
+              extraCssText: 'box-shadow:0 4px 16px rgba(18,18,20,0.08);',
+              formatter(params: { dataIndex?: number; value?: unknown }) {
+                let idx =
+                  typeof params.dataIndex === 'number' &&
+                  params.dataIndex >= 0 &&
+                  params.dataIndex < largePeakLine.length
+                    ? params.dataIndex
+                    : -1;
+                if (idx < 0 && Array.isArray(params.value) && params.value.length >= 2) {
+                  const t = String(params.value[0]);
+                  const y = Number(params.value[1]);
+                  idx = largePeakLine.findIndex((p) => p.time === t && p.value === y);
+                }
+                if (idx < 0 || idx >= largePeakLine.length) return '';
+                const pt = largePeakLine[idx];
+                const nm = pt.name ?? '';
+                const title = nm ? `<div style="font-weight:600;margin-bottom:4px">${nm}</div>` : '';
+                return `${title}<div style="margin-bottom:2px">${pt.time}</div>峰顶 ${formatPrice(pt.value)}${formatLargePeakTip(pt)}`;
+              },
+            },
+          },
+        ]
+      : []),
     {
       name: isRallyMarkers ? '起止连线' : '开平仓连线',
       type: 'line',
@@ -1017,6 +1206,12 @@ watch(
 
   &.path::before {
     background: var(--okx-path);
+    height: 3px;
+    border-radius: 1px;
+  }
+
+  &.large-peak::before {
+    background: #e6a23c;
     height: 3px;
     border-radius: 1px;
   }

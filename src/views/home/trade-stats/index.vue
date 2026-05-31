@@ -98,7 +98,7 @@
         <template #header>
           <div class="chart-card__header-row">
             <span>止盈时间分析</span>
-            <span class="chart-card__hint">统计止盈订单平仓时间（24小时分布）</span>
+            <span class="chart-card__hint">统计止盈订单持仓时长（0-4 / 4-8 / 8-12 / 12+ 小时）</span>
           </div>
         </template>
         <div ref="takeProfitTimeRef" class="chart"></div>
@@ -107,7 +107,7 @@
         <template #header>
           <div class="chart-card__header-row">
             <span>止损时间分析</span>
-            <span class="chart-card__hint">统计止损订单平仓时间（24小时分布）</span>
+            <span class="chart-card__hint">统计止损订单持仓时长（0-4 / 4-8 / 8-12 / 12+ 小时）</span>
           </div>
         </template>
         <div ref="stopLossTimeRef" class="chart"></div>
@@ -578,9 +578,17 @@ function buildDailyTradeStackCounts() {
   };
 }
 
+const HOLD_DURATION_BUCKET_LABELS = ['0-4小时', '4-8小时', '8-12小时', '12小时以上'] as const;
+
+function holdDurationBucketIndex(durationHours: number): number {
+  if (durationHours <= 4) return 0;
+  if (durationHours <= 8) return 1;
+  if (durationHours <= 12) return 2;
+  return 3;
+}
+
 function buildReasonDurationPie(targetReason: '止盈' | '止损') {
-  const labels = ['1小时', '2小时', '3小时', '4小时', '5小时', '6小时', '7小时', '8小时'];
-  const buckets = new Array<number>(labels.length).fill(0);
+  const buckets = new Array<number>(HOLD_DURATION_BUCKET_LABELS.length).fill(0);
   for (const r of rows.value) {
     if (!hasValidCloseTime(r)) continue;
     if ((r.status ?? '').toUpperCase() !== 'CLOSED') continue;
@@ -589,18 +597,11 @@ function buildReasonDurationPie(targetReason: '止盈' | '止损') {
     const durationMinutes = dayjs(r.closeTime!).diff(dayjs(r.openTime), 'minute');
     if (durationMinutes < 0) continue;
     const durationHours = durationMinutes / 60;
-    if (durationHours <= 1) buckets[0] += 1;
-    else if (durationHours <= 2) buckets[1] += 1;
-    else if (durationHours <= 3) buckets[2] += 1;
-    else if (durationHours <= 4) buckets[3] += 1;
-    else if (durationHours <= 5) buckets[4] += 1;
-    else if (durationHours <= 6) buckets[5] += 1;
-    else if (durationHours <= 7) buckets[6] += 1;
-    else buckets[7] += 1; // >=7 小时统一并入 8小时
+    buckets[holdDurationBucketIndex(durationHours)] += 1;
   }
-  return labels
-    .map((name, idx) => ({ name, value: buckets[idx] }))
-    .filter((item) => item.value > 0);
+  return HOLD_DURATION_BUCKET_LABELS.map((name, idx) => ({ name, value: buckets[idx] })).filter(
+    (item) => item.value > 0,
+  );
 }
 
 function renderCharts() {
@@ -722,7 +723,7 @@ function renderCharts() {
   takeProfitTimeChart.setOption({
     tooltip: { trigger: 'item' },
     legend: { type: 'scroll', bottom: 0, textStyle: { color: '#606266' } },
-    color: ['#16a34a', '#22c55e', '#4ade80', '#84cc16', '#65a30d', '#0ea5a4', '#06b6d4', '#0284c7'],
+    color: ['#16a34a', '#22c55e', '#4ade80', '#65a30d'],
     series: [
       {
         type: 'pie',
@@ -742,7 +743,7 @@ function renderCharts() {
   stopLossTimeChart.setOption({
     tooltip: { trigger: 'item' },
     legend: { type: 'scroll', bottom: 0, textStyle: { color: '#606266' } },
-    color: ['#dc2626', '#ef4444', '#f97316', '#f59e0b', '#eab308', '#d946ef', '#a855f7', '#7c3aed'],
+    color: ['#dc2626', '#ef4444', '#f97316', '#f59e0b'],
     series: [
       {
         type: 'pie',

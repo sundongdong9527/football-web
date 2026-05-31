@@ -124,11 +124,11 @@
       <el-card shadow="never" class="rally-time-stats__card">
         <template #header>
           <div class="rally-time-stats__head">
-            <span>起点时刻分布（24 小时）</span>
+            <span>结束点每日命中次数</span>
             <span class="rally-time-stats__hint">批次 #{{ selectedBatchId }} · 共 {{ hitTimeStatsTotal }} 条命中</span>
           </div>
         </template>
-        <div ref="startTimeChartRef" class="rally-time-stats__chart"></div>
+        <div ref="endDailyChartRef" class="rally-time-stats__chart"></div>
       </el-card>
       <el-card shadow="never" class="rally-time-stats__card">
         <template #header>
@@ -271,8 +271,8 @@ interface ScanSummary {
 }
 
 interface HitTimeStatsData {
-  hours?: string[];
-  startCounts?: number[];
+  days?: string[];
+  endDailyCounts?: number[];
   barCountLabels?: string[];
   barCountCounts?: number[];
   total?: number;
@@ -306,8 +306,8 @@ const chartHeightPx = computed(() => `${chartHeight.value}px`);
 const isCompactChart = computed(() => viewportWidth.value < 640);
 
 let lastChartPayload: {
-  hours: string[];
-  startCounts: number[];
+  days: string[];
+  endDailyCounts: number[];
   barCountLabels: string[];
   barCountCounts: number[];
 } | null = null;
@@ -357,13 +357,11 @@ const tableHeight = computed(() => {
 });
 
 const hitTimeStatsTotal = ref(0);
-const startTimeChartRef = ref<HTMLElement | null>(null);
+const endDailyChartRef = ref<HTMLElement | null>(null);
 const barCountChartRef = ref<HTMLElement | null>(null);
-let startTimeChart: ECharts | null = null;
+let endDailyChart: ECharts | null = null;
 let barCountChart: ECharts | null = null;
 let timeStatsResizeObserver: ResizeObserver | null = null;
-
-const HOUR_LABELS = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(2, '0')}:00`);
 
 const scanProgressPercent = computed(() => {
   const p = Number(scanProgress.percent);
@@ -500,61 +498,72 @@ function onBatchSelect(row: RallyBatchRow | null | undefined) {
 async function ensureTimeChartsReady(): Promise<boolean> {
   await nextTick();
   if (!selectedBatchId.value) return false;
-  if (startTimeChartRef.value && !startTimeChart) {
-    startTimeChart = echarts.init(startTimeChartRef.value);
+  if (endDailyChartRef.value && !endDailyChart) {
+    endDailyChart = echarts.init(endDailyChartRef.value);
   }
   if (barCountChartRef.value && !barCountChart) {
     barCountChart = echarts.init(barCountChartRef.value);
   }
   if (!timeStatsResizeObserver) {
     timeStatsResizeObserver = new ResizeObserver(() => {
-      startTimeChart?.resize();
+      endDailyChart?.resize();
       barCountChart?.resize();
     });
   }
-  if (startTimeChartRef.value) timeStatsResizeObserver.observe(startTimeChartRef.value);
+  if (endDailyChartRef.value) timeStatsResizeObserver.observe(endDailyChartRef.value);
   if (barCountChartRef.value) timeStatsResizeObserver.observe(barCountChartRef.value);
-  return Boolean(startTimeChart && barCountChart);
+  return Boolean(endDailyChart && barCountChart);
 }
 
 function renderHitTimeCharts(
-  hours: string[],
-  startCounts: number[],
+  days: string[],
+  endDailyCounts: number[],
   barCountLabels: string[],
   barCountCounts: number[],
 ) {
-  if (!startTimeChart || !barCountChart) return;
-  lastChartPayload = { hours, startCounts, barCountLabels, barCountCounts };
-  const startLabels = hours.length === 24 ? hours : HOUR_LABELS;
-  const startData = startCounts.length === 24 ? startCounts : new Array(24).fill(0);
+  if (!endDailyChart || !barCountChart) return;
+  lastChartPayload = { days, endDailyCounts, barCountLabels, barCountCounts };
+  const dayLabels = days.length > 0 ? days : [];
+  const dayData = endDailyCounts.length > 0 ? endDailyCounts : [];
   const barLabels = barCountLabels.length > 0 ? barCountLabels : [];
   const barData = barCountCounts.length > 0 ? barCountCounts : [];
-  const startHas = startData.some((n) => n > 0);
+  const endDailyHas = dayData.some((n) => n > 0);
   const barHas = barData.some((n) => n > 0);
   const compact = isCompactChart.value;
   const grid = compact
     ? { left: 28, right: 8, top: 12, bottom: compact && viewportWidth.value < 520 ? 40 : 28 }
     : { left: 40, right: 16, top: 16, bottom: 28 };
   const axisLabel = {
-    interval: compact ? 'auto' : 1,
+    interval: compact ? 'auto' : 0,
     fontSize: compact ? 9 : 10,
-    rotate: viewportWidth.value < 520 ? 45 : 0,
+    rotate: dayLabels.length > 14 || viewportWidth.value < 520 ? 45 : 0,
   };
 
-  startTimeChart.setOption(
+  endDailyChart.setOption(
     {
-      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      tooltip: {
+        trigger: 'axis',
+        formatter: (params: unknown) => {
+          const items = Array.isArray(params) ? params : [params];
+          const first = items[0] as { axisValue?: string; value?: number } | undefined;
+          if (!first) return '';
+          return `${first.axisValue ?? ''}<br/>命中 ${first.value ?? 0} 次`;
+        },
+      },
+      color: ['#409eff'],
       grid,
-      xAxis: { type: 'category', data: startLabels, axisLabel },
+      xAxis: { type: 'category', data: dayLabels, axisLabel },
       yAxis: { type: 'value', minInterval: 1 },
       series: [
         {
-          type: 'bar',
-          data: startData,
-          itemStyle: { color: '#409eff', borderRadius: [2, 2, 0, 0] },
+          type: 'line',
+          smooth: true,
+          showSymbol: dayLabels.length <= 60,
+          data: dayData,
+          areaStyle: { opacity: 0.18 },
         },
       ],
-      graphic: startHas
+      graphic: endDailyHas
         ? []
         : [{ type: 'text', left: 'center', top: 'middle', style: { text: '暂无数据', fill: '#909399', fontSize: 14 } }],
     },
@@ -614,7 +623,7 @@ async function loadHitTimeStats() {
   const batchId = selectedBatchId.value;
   if (!batchId) {
     hitTimeStatsTotal.value = 0;
-    renderHitTimeCharts(HOUR_LABELS, [], [], []);
+    renderHitTimeCharts([], [], [], []);
     return;
   }
   try {
@@ -624,13 +633,13 @@ async function loadHitTimeStats() {
     });
     if (res?.result === false) {
       hitTimeStatsTotal.value = 0;
-      renderHitTimeCharts(HOUR_LABELS, [], [], []);
+      renderHitTimeCharts([], [], [], []);
       return;
     }
     const d = res?.data;
-    const hours = Array.isArray(d?.hours) ? d!.hours!.map(String) : HOUR_LABELS;
-    const startCounts = Array.isArray(d?.startCounts)
-      ? d!.startCounts!.map((n) => Number(n) || 0)
+    const days = Array.isArray(d?.days) ? d!.days!.map(String) : [];
+    const endDailyCounts = Array.isArray(d?.endDailyCounts)
+      ? d!.endDailyCounts!.map((n) => Number(n) || 0)
       : [];
     const barCountLabels = Array.isArray(d?.barCountLabels)
       ? d!.barCountLabels!.map(String)
@@ -641,13 +650,13 @@ async function loadHitTimeStats() {
     hitTimeStatsTotal.value = Number(d?.total ?? 0) || 0;
     const ready = await ensureTimeChartsReady();
     if (!ready) return;
-    renderHitTimeCharts(hours, startCounts, barCountLabels, barCountCounts);
-    startTimeChart?.resize();
+    renderHitTimeCharts(days, endDailyCounts, barCountLabels, barCountCounts);
+    endDailyChart?.resize();
     barCountChart?.resize();
   } catch {
     hitTimeStatsTotal.value = 0;
     if (await ensureTimeChartsReady()) {
-      renderHitTimeCharts(HOUR_LABELS, [], [], []);
+      renderHitTimeCharts([], [], [], []);
     }
   }
 }
@@ -859,12 +868,12 @@ onMounted(() => {
 });
 
 watch(viewportWidth, () => {
-  startTimeChart?.resize();
+  endDailyChart?.resize();
   barCountChart?.resize();
   if (lastChartPayload) {
     renderHitTimeCharts(
-      lastChartPayload.hours,
-      lastChartPayload.startCounts,
+      lastChartPayload.days,
+      lastChartPayload.endDailyCounts,
       lastChartPayload.barCountLabels,
       lastChartPayload.barCountCounts,
     );
@@ -873,7 +882,7 @@ watch(viewportWidth, () => {
 
 watch(chartHeight, () => {
   nextTick(() => {
-    startTimeChart?.resize();
+    endDailyChart?.resize();
     barCountChart?.resize();
   });
 });
@@ -881,7 +890,7 @@ watch(chartHeight, () => {
 onBeforeUnmount(() => {
   stopScanPolling();
   timeStatsResizeObserver?.disconnect();
-  startTimeChart?.dispose();
+  endDailyChart?.dispose();
   barCountChart?.dispose();
 });
 </script>
