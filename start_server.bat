@@ -21,8 +21,7 @@ if not exist "%PROJECT_DIR%" (
     exit /b 1
 )
 
-:: ====================== 核心修复 ======================
-:: 先编译 → 再打包，不会因为clean丢失文件
+:: 先编译 → 再打包，不会因为 clean 丢失文件
 call mvn compile
 if errorlevel 1 (
     echo.
