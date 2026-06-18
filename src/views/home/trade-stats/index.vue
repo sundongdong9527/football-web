@@ -1060,6 +1060,15 @@ async function syncBacktestProgressIfRunning() {
   await showBacktestProgressPanel();
 }
 
+function resizeAllCharts() {
+  trendChart?.resize();
+  closeReasonPieChart?.resize();
+  pnlRatioPieChart?.resize();
+  dailyCountChart?.resize();
+  takeProfitTimeChart?.resize();
+  stopLossTimeChart?.resize();
+}
+
 onMounted(async () => {
   loading.value = true;
   await nextTick();
@@ -1079,17 +1088,16 @@ onMounted(async () => {
   if (takeProfitTimeRef.value) takeProfitTimeChart = echarts.init(takeProfitTimeRef.value);
   if (stopLossTimeRef.value) stopLossTimeChart = echarts.init(stopLossTimeRef.value);
   renderCharts();
-  resizeObserver = new ResizeObserver(() => {
-    trendChart?.resize();
-    closeReasonPieChart?.resize();
-    pnlRatioPieChart?.resize();
-    dailyCountChart?.resize();
-    takeProfitTimeChart?.resize();
-    stopLossTimeChart?.resize();
-  });
-  [trendRef.value, closeReasonPieRef.value, pnlRatioPieRef.value, dailyCountRef.value, takeProfitTimeRef.value, stopLossTimeRef.value].forEach(
-    (el) => el && resizeObserver?.observe(el),
-  );
+  resizeObserver = new ResizeObserver(() => resizeAllCharts());
+  [
+    trendRef.value,
+    closeReasonPieRef.value,
+    pnlRatioPieRef.value,
+    dailyCountRef.value,
+    takeProfitTimeRef.value,
+    stopLossTimeRef.value,
+  ].forEach((el) => el && resizeObserver?.observe(el));
+  window.addEventListener('resize', resizeAllCharts);
   void syncBacktestProgressIfRunning();
 });
 
@@ -1103,6 +1111,7 @@ watch(
 
 onBeforeUnmount(() => {
   stopBacktestPolling();
+  window.removeEventListener('resize', resizeAllCharts);
   resizeObserver?.disconnect();
   dailyCountChart?.off('click', onDailyCountBarClick);
   trendChart?.dispose();
@@ -1122,7 +1131,7 @@ onBeforeUnmount(() => {
   background: #f4f6fa;
   box-sizing: border-box;
   width: 100%;
-  height: 100%;
+  flex: 1;
   min-height: 0;
   overflow: hidden;
   align-content: start;
@@ -1170,7 +1179,11 @@ onBeforeUnmount(() => {
 }
 
 .trade-stats-root {
-  display: contents;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .backtest-confirm-dialog__body {
@@ -1342,12 +1355,19 @@ onBeforeUnmount(() => {
   width: 100%;
   min-height: 0;
   height: 100%;
+  overflow: hidden;
 }
 
 .chart-card {
   border: 1px solid #e9edf3;
   border-radius: 10px;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
   :deep(.el-card__header) {
+    flex-shrink: 0;
     padding: 10px 10px 6px;
     font-size: 13px;
     font-weight: 700;
@@ -1355,7 +1375,12 @@ onBeforeUnmount(() => {
     text-align: center;
   }
   :deep(.el-card__body) {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
     padding: 4px 6px 6px;
+    display: flex;
+    flex-direction: column;
   }
 }
 
@@ -1373,8 +1398,10 @@ onBeforeUnmount(() => {
 }
 
 .chart {
-  height: 100%;
-  min-height: 220px;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  height: auto;
 }
 
 @media (max-width: 1400px) {
@@ -1393,7 +1420,16 @@ onBeforeUnmount(() => {
   .charts-grid {
     grid-template-columns: 1fr;
     grid-template-rows: unset;
+    flex: none;
     height: auto;
+    overflow: visible;
+  }
+  .chart-card {
+    height: auto;
+    min-height: 280px;
+  }
+  .chart {
+    min-height: 220px;
   }
   .stats-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));

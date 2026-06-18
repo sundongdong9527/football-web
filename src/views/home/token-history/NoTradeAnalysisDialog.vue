@@ -190,20 +190,14 @@ const LONG_ENTRY_CHECK_KEY_ORDER = [
   'lastBarOhlc',
   'peakCount',
   'lastThreePeaksRise',
-  'lastPeakFromNow',
   'lastTwoPeaksLeftValleyRise',
   'allPeaksBelowLast',
   'volBand10',
-  'peakRatioMean',
   'peakEmaTrend',
   'lastPeakIsLarge',
   'priceBelowHighSpreadValley',
-  'lastThreeBarPattern',
   'lastBarYang',
-  'closeInBand',
   'lastBarVprRank',
-  'lastBarVprTop2SinceLastPeak',
-  'lastThreePeakValleyRatio',
 ] as const;
 
 function checkSortKey(c: StrategyCheckRow): string {
