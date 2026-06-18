@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "football-mysql": {
+      "command": "node",
+      "args": [
+        "C:\\Users\\jack\\AppData\\Roaming\\npm\\node_modules\\mcp-mysql\\dist\\index.js"
+      ],
+      "env": {
+        "MYSQL_HOST": "172.245.156.199",
+        "MYSQL_PORT": "13306",
+        "MYSQL_USER": "root",
+        "MYSQL_PASSWORD": "Shit542397123+",
+        "MYSQL_DATABASE": "myball"
+      }
+    }
+  }
+}
