@@ -98,7 +98,7 @@
         <template #header>
           <div class="chart-card__header-row">
             <span>止盈时间分析</span>
-            <span class="chart-card__hint">统计止盈订单持仓时长（0-4 / 4-8 / 8-12 / 12+ 小时）</span>
+            <span class="chart-card__hint">{{ takeProfitTimeHint }}</span>
           </div>
         </template>
         <div ref="takeProfitTimeRef" class="chart"></div>
@@ -107,7 +107,7 @@
         <template #header>
           <div class="chart-card__header-row">
             <span>止损时间分析</span>
-            <span class="chart-card__hint">统计止损订单持仓时长（0-4 / 4-8 / 8-12 / 12+ 小时）</span>
+            <span class="chart-card__hint">{{ stopLossTimeHint }}</span>
           </div>
         </template>
         <div ref="stopLossTimeRef" class="chart"></div>
@@ -410,6 +410,8 @@ const pnlRatioPieRef = ref<HTMLElement | null>(null);
 const dailyCountRef = ref<HTMLElement | null>(null);
 const takeProfitTimeRef = ref<HTMLElement | null>(null);
 const stopLossTimeRef = ref<HTMLElement | null>(null);
+const takeProfitTimeHint = ref('统计止盈订单持仓时长（按订单自动划分 4 段）');
+const stopLossTimeHint = ref('统计止损订单持仓时长（按订单自动划分 4 段）');
 
 const router = useRouter();
 
@@ -482,7 +484,9 @@ function buildDailyPnlSeries() {
 }
 
 function normalizeCloseReason(reason?: string | null): string {
-  const v = (reason ?? '').trim().toUpperCase();
+  const raw = (reason ?? '').trim();
+  if (!raw) return '未知原因';
+  const v = raw.toUpperCase();
   const reasonMap: Record<string, string> = {
     TP: '止盈',
     TAKE_PROFIT: '止盈',
@@ -494,7 +498,13 @@ function normalizeCloseReason(reason?: string | null): string {
     RISK: '风控平仓',
     LIQUIDATION: '强平',
   };
-  return reasonMap[v] ?? (reason?.trim() || '未知原因');
+  if (reasonMap[v]) return reasonMap[v];
+  // 回测等中文文案归并：止盈1:2 → 止盈；跟踪止损 → 止损
+  if (raw.includes('止盈')) return '止盈';
+  if (raw.includes('止损')) return '止损';
+  if (raw.includes('强平')) return '强平';
+  if (raw.includes('满') && raw.includes('小时')) return '超时平仓';
+  return raw;
 }
 
 /** 平仓原因饼图：止盈用绿色，其余语义色 */
@@ -578,17 +588,79 @@ function buildDailyTradeStackCounts() {
   };
 }
 
-const HOLD_DURATION_BUCKET_LABELS = ['0-4小时', '4-8小时', '8-12小时', '12小时以上'] as const;
+/** 按该批订单持仓时长 [0, max] 等宽切成 4 段；边界尽量取整小时，末段为「边界以上」 */
+function buildFourAutoRanges(durationsHours: number[]): {
+  labels: string[];
+  bucketIndex: (hours: number) => number;
+  rangeText: string;
+} {
+  const maxH = Math.max(0, ...durationsHours);
+  if (!(maxH > 0)) {
+    return {
+      labels: ['0小时'],
+      bucketIndex: () => 0,
+      rangeText: '0小时',
+    };
+  }
 
-function holdDurationBucketIndex(durationHours: number): number {
-  if (durationHours <= 4) return 0;
-  if (durationHours <= 8) return 1;
-  if (durationHours <= 12) return 2;
-  return 3;
+  // 向上取整到整数小时，再尽量均分出 3 个整数分界点
+  const maxCeil = Math.max(1, Math.ceil(maxH));
+  let e1 = Math.max(1, Math.round(maxCeil / 4));
+  let e2 = Math.max(e1 + 1, Math.round(maxCeil / 2));
+  let e3 = Math.max(e2 + 1, Math.round((maxCeil * 3) / 4));
+  // 保证 0 < e1 < e2 < e3，且末段仍能盖住 max
+  if (e3 >= maxCeil) {
+    e3 = Math.max(e2 + 1, maxCeil);
+  }
+  if (e2 >= e3) {
+    e2 = Math.max(e1 + 1, e3 - 1);
+  }
+  if (e1 >= e2) {
+    e1 = Math.max(1, e2 - 1);
+  }
+  // 极短持仓（不足 1 小时）退化：用分钟整数边界
+  if (maxH < 1) {
+    const maxMin = Math.max(1, Math.ceil(maxH * 60));
+    let m1 = Math.max(1, Math.round(maxMin / 4));
+    let m2 = Math.max(m1 + 1, Math.round(maxMin / 2));
+    let m3 = Math.max(m2 + 1, Math.round((maxMin * 3) / 4));
+    if (m3 > maxMin) m3 = maxMin;
+    if (m2 >= m3) m2 = Math.max(m1 + 1, m3 - 1);
+    if (m1 >= m2) m1 = Math.max(1, m2 - 1);
+    const labels = [`0-${m1}分钟`, `${m1}-${m2}分钟`, `${m2}-${m3}分钟`, `${m3}分钟以上`];
+    return {
+      labels,
+      bucketIndex: (hours: number) => {
+        const mins = hours * 60;
+        if (mins <= m1) return 0;
+        if (mins <= m2) return 1;
+        if (mins <= m3) return 2;
+        return 3;
+      },
+      rangeText: labels.join(' / '),
+    };
+  }
+
+  const labels = [
+    `0-${e1}小时`,
+    `${e1}-${e2}小时`,
+    `${e2}-${e3}小时`,
+    `${e3}小时以上`,
+  ];
+  return {
+    labels,
+    bucketIndex: (hours: number) => {
+      if (hours <= e1) return 0;
+      if (hours <= e2) return 1;
+      if (hours <= e3) return 2;
+      return 3;
+    },
+    rangeText: labels.join(' / '),
+  };
 }
 
-function buildReasonDurationPie(targetReason: '止盈' | '止损') {
-  const buckets = new Array<number>(HOLD_DURATION_BUCKET_LABELS.length).fill(0);
+function collectReasonHoldHours(targetReason: '止盈' | '止损'): number[] {
+  const out: number[] = [];
   for (const r of rows.value) {
     if (!hasValidCloseTime(r)) continue;
     if ((r.status ?? '').toUpperCase() !== 'CLOSED') continue;
@@ -596,12 +668,34 @@ function buildReasonDurationPie(targetReason: '止盈' | '止损') {
     if (!r.openTime || !dayjs(r.openTime).isValid()) continue;
     const durationMinutes = dayjs(r.closeTime!).diff(dayjs(r.openTime), 'minute');
     if (durationMinutes < 0) continue;
-    const durationHours = durationMinutes / 60;
-    buckets[holdDurationBucketIndex(durationHours)] += 1;
+    out.push(durationMinutes / 60);
   }
-  return HOLD_DURATION_BUCKET_LABELS.map((name, idx) => ({ name, value: buckets[idx] })).filter(
-    (item) => item.value > 0,
-  );
+  return out;
+}
+
+function buildReasonDurationPie(targetReason: '止盈' | '止损') {
+  const durations = collectReasonHoldHours(targetReason);
+  if (durations.length === 0) {
+    if (targetReason === '止盈') {
+      takeProfitTimeHint.value = '统计止盈订单持仓时长（暂无数据）';
+    } else {
+      stopLossTimeHint.value = '统计止损订单持仓时长（暂无数据）';
+    }
+    return [];
+  }
+  const ranges = buildFourAutoRanges(durations);
+  if (targetReason === '止盈') {
+    takeProfitTimeHint.value = `统计止盈订单持仓时长（${ranges.rangeText}）`;
+  } else {
+    stopLossTimeHint.value = `统计止损订单持仓时长（${ranges.rangeText}）`;
+  }
+  const buckets = new Array<number>(ranges.labels.length).fill(0);
+  for (const h of durations) {
+    buckets[ranges.bucketIndex(h)] += 1;
+  }
+  return ranges.labels
+    .map((name, idx) => ({ name, value: buckets[idx] }))
+    .filter((item) => item.value > 0);
 }
 
 function renderCharts() {

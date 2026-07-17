@@ -25,7 +25,9 @@ export function resolveCloseReasonText(item: OkxPaperOrderItem): string {
   const status = (item.status ?? '').toUpperCase();
   if (status !== 'CLOSED') return status || '-';
 
-  const reason = (item.closeReason ?? '').toUpperCase();
+  const raw = (item.closeReason ?? '').trim();
+  if (!raw) return '已平仓';
+  const reason = raw.toUpperCase();
   const reasonMap: Record<string, string> = {
     TP: '止盈',
     TAKE_PROFIT: '止盈',
@@ -37,7 +39,12 @@ export function resolveCloseReasonText(item: OkxPaperOrderItem): string {
     RISK: '风控平仓',
     LIQUIDATION: '强平',
   };
-  return reasonMap[reason] ?? (item.closeReason || '已平仓');
+  if (reasonMap[reason]) return reasonMap[reason];
+  if (raw.includes('止盈')) return '止盈';
+  if (raw.includes('止损')) return '止损';
+  if (raw.includes('强平')) return '强平';
+  if (raw.includes('满') && raw.includes('小时')) return '超时平仓';
+  return raw;
 }
 
 /** 选中自然日 → 平仓时间闭区间 [当天 00:00:00, 当天 23:59:59] */

@@ -4,9 +4,6 @@ cls
 
 :: ====================== 配置区（按需修改）======================
 set "PROJECT_DIR=D:\WorkSpace\football"
-rem Spring Boot 3 需要 JDK 17+（系统默认 JAVA_HOME 若为 8 会导致 --release 17 编译失败）
-set "JAVA_HOME=D:\Program Files\Java\jdk-17.0.18.8-hotspot"
-set "PATH=%JAVA_HOME%\bin;%PATH%"
 set "USER=root"
 set "HOST=172.245.156.199"
 set "PORT=22"

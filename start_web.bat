@@ -10,7 +10,14 @@ echo ==============================================
 echo.
 
 :: ===================== 【你的配置】=====================
-set "LOCAL_PROJECT=D:\vscode_ws\football-web"
+:: 前端目录自动探测：1) 本脚本所在目录  2) D:\WorkSpace\football-web  3) D:\vscode_ws\football-web
+set "LOCAL_PROJECT="
+set "CANDIDATE=%~dp0"
+if "%CANDIDATE:~-1%"=="\" set "CANDIDATE=%CANDIDATE:~0,-1%"
+if exist "%CANDIDATE%\package.json" set "LOCAL_PROJECT=%CANDIDATE%"
+if not defined LOCAL_PROJECT if exist "D:\WorkSpace\football-web\package.json" set "LOCAL_PROJECT=D:\WorkSpace\football-web"
+if not defined LOCAL_PROJECT if exist "D:\vscode_ws\football-web\package.json" set "LOCAL_PROJECT=D:\vscode_ws\football-web"
+
 set "SERVER_IP=172.245.156.199"
 set "SERVER_USER=root"
 set "SERVER_PATH=/root/.openclaw/workspace/app/football-web"
@@ -24,11 +31,19 @@ set "ORIGINAL_NODE="
 set "BEST_NODE="
 set "DEPLOY_FAILED=0"
 
+if not defined LOCAL_PROJECT (
+    echo ❌ 未找到前端项目目录（需含 package.json）
+    echo    已尝试：本脚本目录 / D:\WorkSpace\football-web / D:\vscode_ws\football-web
+    pause
+    exit /b 1
+)
 if not exist "%LOCAL_PROJECT%" (
     echo ❌ 项目目录不存在：%LOCAL_PROJECT%
     pause
     exit /b 1
 )
+echo 📁 使用前端目录：%LOCAL_PROJECT%
+echo.
 
 :: 检查 NVM 是否存在
 where nvm >nul 2>&1
