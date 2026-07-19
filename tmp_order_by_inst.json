@@ -1,0 +1,2243 @@
+[
+  {
+    "inst_id": "HUMA-USDT-SWAP",
+    "cnt": 108,
+    "gross_pnl": "593.9663",
+    "round_trip_notional": "216000",
+    "tp_cnt": "53",
+    "sl_cnt": "55",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "APR-USDT-SWAP",
+    "cnt": 88,
+    "gross_pnl": "305.7123",
+    "round_trip_notional": "176000",
+    "tp_cnt": "41",
+    "sl_cnt": "47",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "RAVE-USDT-SWAP",
+    "cnt": 98,
+    "gross_pnl": "424.7433",
+    "round_trip_notional": "196000",
+    "tp_cnt": "45",
+    "sl_cnt": "53",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "BREV-USDT-SWAP",
+    "cnt": 95,
+    "gross_pnl": "310.6610",
+    "round_trip_notional": "190000",
+    "tp_cnt": "46",
+    "sl_cnt": "49",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "LIGHT-USDT-SWAP",
+    "cnt": 108,
+    "gross_pnl": "349.0128",
+    "round_trip_notional": "216000",
+    "tp_cnt": "45",
+    "sl_cnt": "63",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ATOM-USDT-SWAP",
+    "cnt": 88,
+    "gross_pnl": "289.1596",
+    "round_trip_notional": "176000",
+    "tp_cnt": "41",
+    "sl_cnt": "47",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "FLOW-USDT-SWAP",
+    "cnt": 96,
+    "gross_pnl": "285.2647",
+    "round_trip_notional": "192000",
+    "tp_cnt": "40",
+    "sl_cnt": "55",
+    "other_cnt": "1"
+  },
+  {
+    "inst_id": "OL-USDT-SWAP",
+    "cnt": 95,
+    "gross_pnl": "95.1716",
+    "round_trip_notional": "190000",
+    "tp_cnt": "33",
+    "sl_cnt": "62",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ZEC-USDT-SWAP",
+    "cnt": 71,
+    "gross_pnl": "263.4475",
+    "round_trip_notional": "142000",
+    "tp_cnt": "34",
+    "sl_cnt": "37",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "XAU-USDT-SWAP",
+    "cnt": 55,
+    "gross_pnl": "80.1883",
+    "round_trip_notional": "110000",
+    "tp_cnt": "17",
+    "sl_cnt": "27",
+    "other_cnt": "11"
+  },
+  {
+    "inst_id": "MORPHO-USDT-SWAP",
+    "cnt": 80,
+    "gross_pnl": "304.4277",
+    "round_trip_notional": "160000",
+    "tp_cnt": "41",
+    "sl_cnt": "39",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "QTUM-USDT-SWAP",
+    "cnt": 52,
+    "gross_pnl": "196.1321",
+    "round_trip_notional": "104000",
+    "tp_cnt": "27",
+    "sl_cnt": "25",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "DYDX-USDT-SWAP",
+    "cnt": 75,
+    "gross_pnl": "286.8691",
+    "round_trip_notional": "150000",
+    "tp_cnt": "36",
+    "sl_cnt": "39",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "PENGU-USDT-SWAP",
+    "cnt": 67,
+    "gross_pnl": "257.8140",
+    "round_trip_notional": "134000",
+    "tp_cnt": "32",
+    "sl_cnt": "35",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "TRUMP-USDT-SWAP",
+    "cnt": 64,
+    "gross_pnl": "119.2717",
+    "round_trip_notional": "128000",
+    "tp_cnt": "26",
+    "sl_cnt": "37",
+    "other_cnt": "1"
+  },
+  {
+    "inst_id": "BARD-USDT-SWAP",
+    "cnt": 94,
+    "gross_pnl": "331.1941",
+    "round_trip_notional": "188000",
+    "tp_cnt": "43",
+    "sl_cnt": "51",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "DOOD-USDT-SWAP",
+    "cnt": 75,
+    "gross_pnl": "257.5687",
+    "round_trip_notional": "150000",
+    "tp_cnt": "38",
+    "sl_cnt": "37",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "IOST-USDT-SWAP",
+    "cnt": 66,
+    "gross_pnl": "103.1184",
+    "round_trip_notional": "132000",
+    "tp_cnt": "25",
+    "sl_cnt": "41",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "METIS-USDT-SWAP",
+    "cnt": 79,
+    "gross_pnl": "180.1837",
+    "round_trip_notional": "158000",
+    "tp_cnt": "34",
+    "sl_cnt": "45",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ORDI-USDT-SWAP",
+    "cnt": 60,
+    "gross_pnl": "257.8971",
+    "round_trip_notional": "120000",
+    "tp_cnt": "31",
+    "sl_cnt": "29",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "BEAT-USDT-SWAP",
+    "cnt": 118,
+    "gross_pnl": "638.2917",
+    "round_trip_notional": "236000",
+    "tp_cnt": "51",
+    "sl_cnt": "67",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "F-USDT-SWAP",
+    "cnt": 74,
+    "gross_pnl": "209.4892",
+    "round_trip_notional": "148000",
+    "tp_cnt": "34",
+    "sl_cnt": "40",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ZBT-USDT-SWAP",
+    "cnt": 76,
+    "gross_pnl": "520.4230",
+    "round_trip_notional": "152000",
+    "tp_cnt": "43",
+    "sl_cnt": "33",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "APE-USDT-SWAP",
+    "cnt": 97,
+    "gross_pnl": "422.3290",
+    "round_trip_notional": "194000",
+    "tp_cnt": "50",
+    "sl_cnt": "47",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "0G-USDT-SWAP",
+    "cnt": 96,
+    "gross_pnl": "62.8810",
+    "round_trip_notional": "192000",
+    "tp_cnt": "32",
+    "sl_cnt": "64",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "BCH-USDT-SWAP",
+    "cnt": 77,
+    "gross_pnl": "67.8971",
+    "round_trip_notional": "154000",
+    "tp_cnt": "24",
+    "sl_cnt": "53",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "GRASS-USDT-SWAP",
+    "cnt": 99,
+    "gross_pnl": "297.7790",
+    "round_trip_notional": "198000",
+    "tp_cnt": "42",
+    "sl_cnt": "57",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ACT-USDT-SWAP",
+    "cnt": 89,
+    "gross_pnl": "205.8939",
+    "round_trip_notional": "178000",
+    "tp_cnt": "38",
+    "sl_cnt": "51",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "API3-USDT-SWAP",
+    "cnt": 79,
+    "gross_pnl": "182.8466",
+    "round_trip_notional": "158000",
+    "tp_cnt": "37",
+    "sl_cnt": "42",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "EDEN-USDT-SWAP",
+    "cnt": 92,
+    "gross_pnl": "314.9768",
+    "round_trip_notional": "184000",
+    "tp_cnt": "44",
+    "sl_cnt": "48",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "BERA-USDT-SWAP",
+    "cnt": 92,
+    "gross_pnl": "507.0682",
+    "round_trip_notional": "184000",
+    "tp_cnt": "43",
+    "sl_cnt": "49",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "BAT-USDT-SWAP",
+    "cnt": 93,
+    "gross_pnl": "164.3183",
+    "round_trip_notional": "186000",
+    "tp_cnt": "36",
+    "sl_cnt": "57",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ETH-USD-SWAP",
+    "cnt": 63,
+    "gross_pnl": "21.3558",
+    "round_trip_notional": "126000",
+    "tp_cnt": "20",
+    "sl_cnt": "41",
+    "other_cnt": "2"
+  },
+  {
+    "inst_id": "ETH-USDT-SWAP",
+    "cnt": 62,
+    "gross_pnl": "41.7150",
+    "round_trip_notional": "124000",
+    "tp_cnt": "21",
+    "sl_cnt": "40",
+    "other_cnt": "1"
+  },
+  {
+    "inst_id": "ZRO-USDT-SWAP",
+    "cnt": 77,
+    "gross_pnl": "207.3175",
+    "round_trip_notional": "154000",
+    "tp_cnt": "32",
+    "sl_cnt": "45",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SKY-USDT-SWAP",
+    "cnt": 81,
+    "gross_pnl": "97.4512",
+    "round_trip_notional": "162000",
+    "tp_cnt": "30",
+    "sl_cnt": "51",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "WET-USDT-SWAP",
+    "cnt": 72,
+    "gross_pnl": "215.7031",
+    "round_trip_notional": "144000",
+    "tp_cnt": "30",
+    "sl_cnt": "42",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SENT-USDT-SWAP",
+    "cnt": 89,
+    "gross_pnl": "260.4407",
+    "round_trip_notional": "178000",
+    "tp_cnt": "39",
+    "sl_cnt": "50",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "WCT-USDT-SWAP",
+    "cnt": 64,
+    "gross_pnl": "229.7672",
+    "round_trip_notional": "128000",
+    "tp_cnt": "26",
+    "sl_cnt": "38",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "MOVE-USDT-SWAP",
+    "cnt": 64,
+    "gross_pnl": "65.4027",
+    "round_trip_notional": "128000",
+    "tp_cnt": "24",
+    "sl_cnt": "40",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SSV-USDT-SWAP",
+    "cnt": 64,
+    "gross_pnl": "62.1730",
+    "round_trip_notional": "128000",
+    "tp_cnt": "25",
+    "sl_cnt": "39",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "CC-USDT-SWAP",
+    "cnt": 84,
+    "gross_pnl": "242.5899",
+    "round_trip_notional": "168000",
+    "tp_cnt": "38",
+    "sl_cnt": "46",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ZK-USDT-SWAP",
+    "cnt": 75,
+    "gross_pnl": "166.7189",
+    "round_trip_notional": "150000",
+    "tp_cnt": "28",
+    "sl_cnt": "47",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "AXS-USDT-SWAP",
+    "cnt": 86,
+    "gross_pnl": "258.4835",
+    "round_trip_notional": "172000",
+    "tp_cnt": "36",
+    "sl_cnt": "50",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "JELLYJELLY-USDT-SWAP",
+    "cnt": 84,
+    "gross_pnl": "295.6718",
+    "round_trip_notional": "168000",
+    "tp_cnt": "38",
+    "sl_cnt": "46",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "PARTI-USDT-SWAP",
+    "cnt": 90,
+    "gross_pnl": "143.7619",
+    "round_trip_notional": "180000",
+    "tp_cnt": "33",
+    "sl_cnt": "57",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "GAS-USDT-SWAP",
+    "cnt": 59,
+    "gross_pnl": "79.4084",
+    "round_trip_notional": "118000",
+    "tp_cnt": "25",
+    "sl_cnt": "33",
+    "other_cnt": "1"
+  },
+  {
+    "inst_id": "SAPIEN-USDT-SWAP",
+    "cnt": 87,
+    "gross_pnl": "154.0972",
+    "round_trip_notional": "174000",
+    "tp_cnt": "34",
+    "sl_cnt": "53",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "LUNA-USDT-SWAP",
+    "cnt": 76,
+    "gross_pnl": "280.6384",
+    "round_trip_notional": "152000",
+    "tp_cnt": "35",
+    "sl_cnt": "41",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "PIPPIN-USDT-SWAP",
+    "cnt": 92,
+    "gross_pnl": "483.8707",
+    "round_trip_notional": "184000",
+    "tp_cnt": "38",
+    "sl_cnt": "54",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SOON-USDT-SWAP",
+    "cnt": 78,
+    "gross_pnl": "227.0713",
+    "round_trip_notional": "156000",
+    "tp_cnt": "32",
+    "sl_cnt": "46",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "TRX-USDT-SWAP",
+    "cnt": 60,
+    "gross_pnl": "42.8535",
+    "round_trip_notional": "120000",
+    "tp_cnt": "15",
+    "sl_cnt": "34",
+    "other_cnt": "11"
+  },
+  {
+    "inst_id": "EGLD-USDT-SWAP",
+    "cnt": 73,
+    "gross_pnl": "117.1864",
+    "round_trip_notional": "146000",
+    "tp_cnt": "29",
+    "sl_cnt": "44",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "MON-USDT-SWAP",
+    "cnt": 81,
+    "gross_pnl": "334.4025",
+    "round_trip_notional": "162000",
+    "tp_cnt": "38",
+    "sl_cnt": "43",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "CHZ-USDT-SWAP",
+    "cnt": 91,
+    "gross_pnl": "234.7028",
+    "round_trip_notional": "182000",
+    "tp_cnt": "38",
+    "sl_cnt": "53",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "AEVO-USDT-SWAP",
+    "cnt": 90,
+    "gross_pnl": "152.2031",
+    "round_trip_notional": "180000",
+    "tp_cnt": "35",
+    "sl_cnt": "55",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "MASK-USDT-SWAP",
+    "cnt": 71,
+    "gross_pnl": "204.0963",
+    "round_trip_notional": "142000",
+    "tp_cnt": "34",
+    "sl_cnt": "37",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "HYPE-USDT-SWAP",
+    "cnt": 78,
+    "gross_pnl": "210.1246",
+    "round_trip_notional": "156000",
+    "tp_cnt": "33",
+    "sl_cnt": "45",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "PYTH-USDT-SWAP",
+    "cnt": 55,
+    "gross_pnl": "153.1190",
+    "round_trip_notional": "110000",
+    "tp_cnt": "26",
+    "sl_cnt": "29",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SIGN-USDT-SWAP",
+    "cnt": 108,
+    "gross_pnl": "188.3151",
+    "round_trip_notional": "216000",
+    "tp_cnt": "40",
+    "sl_cnt": "68",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "AERO-USDT-SWAP",
+    "cnt": 82,
+    "gross_pnl": "225.7041",
+    "round_trip_notional": "164000",
+    "tp_cnt": "39",
+    "sl_cnt": "43",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "KGEN-USDT-SWAP",
+    "cnt": 97,
+    "gross_pnl": "330.0480",
+    "round_trip_notional": "194000",
+    "tp_cnt": "46",
+    "sl_cnt": "51",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "PEPE-USDT-SWAP",
+    "cnt": 55,
+    "gross_pnl": "177.6864",
+    "round_trip_notional": "110000",
+    "tp_cnt": "24",
+    "sl_cnt": "31",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "GMT-USDT-SWAP",
+    "cnt": 61,
+    "gross_pnl": "112.4612",
+    "round_trip_notional": "122000",
+    "tp_cnt": "27",
+    "sl_cnt": "34",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "LAB-USDT-SWAP",
+    "cnt": 102,
+    "gross_pnl": "589.3275",
+    "round_trip_notional": "204000",
+    "tp_cnt": "48",
+    "sl_cnt": "54",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "MAGIC-USDT-SWAP",
+    "cnt": 76,
+    "gross_pnl": "226.0499",
+    "round_trip_notional": "152000",
+    "tp_cnt": "34",
+    "sl_cnt": "42",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SAHARA-USDT-SWAP",
+    "cnt": 75,
+    "gross_pnl": "224.0528",
+    "round_trip_notional": "150000",
+    "tp_cnt": "31",
+    "sl_cnt": "44",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "KAITO-USDT-SWAP",
+    "cnt": 87,
+    "gross_pnl": "292.6130",
+    "round_trip_notional": "174000",
+    "tp_cnt": "41",
+    "sl_cnt": "46",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "MET-USDT-SWAP",
+    "cnt": 80,
+    "gross_pnl": "290.8492",
+    "round_trip_notional": "160000",
+    "tp_cnt": "37",
+    "sl_cnt": "43",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "HMSTR-USDT-SWAP",
+    "cnt": 80,
+    "gross_pnl": "118.3462",
+    "round_trip_notional": "160000",
+    "tp_cnt": "29",
+    "sl_cnt": "51",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "BOME-USDT-SWAP",
+    "cnt": 88,
+    "gross_pnl": "303.9958",
+    "round_trip_notional": "176000",
+    "tp_cnt": "41",
+    "sl_cnt": "47",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "DASH-USDT-SWAP",
+    "cnt": 89,
+    "gross_pnl": "461.1499",
+    "round_trip_notional": "178000",
+    "tp_cnt": "45",
+    "sl_cnt": "44",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "LINEA-USDT-SWAP",
+    "cnt": 82,
+    "gross_pnl": "248.9410",
+    "round_trip_notional": "164000",
+    "tp_cnt": "38",
+    "sl_cnt": "44",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ADA-USDT-SWAP",
+    "cnt": 69,
+    "gross_pnl": "122.6424",
+    "round_trip_notional": "138000",
+    "tp_cnt": "26",
+    "sl_cnt": "42",
+    "other_cnt": "1"
+  },
+  {
+    "inst_id": "APT-USDT-SWAP",
+    "cnt": 99,
+    "gross_pnl": "163.6230",
+    "round_trip_notional": "198000",
+    "tp_cnt": "40",
+    "sl_cnt": "59",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "BLUR-USDT-SWAP",
+    "cnt": 76,
+    "gross_pnl": "325.9439",
+    "round_trip_notional": "152000",
+    "tp_cnt": "37",
+    "sl_cnt": "39",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ALGO-USDT-SWAP",
+    "cnt": 82,
+    "gross_pnl": "233.1594",
+    "round_trip_notional": "164000",
+    "tp_cnt": "36",
+    "sl_cnt": "46",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "CELO-USDT-SWAP",
+    "cnt": 65,
+    "gross_pnl": "57.3032",
+    "round_trip_notional": "130000",
+    "tp_cnt": "23",
+    "sl_cnt": "42",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "RENDER-USDT-SWAP",
+    "cnt": 73,
+    "gross_pnl": "263.8369",
+    "round_trip_notional": "146000",
+    "tp_cnt": "33",
+    "sl_cnt": "40",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "CFX-USDT-SWAP",
+    "cnt": 84,
+    "gross_pnl": "166.9149",
+    "round_trip_notional": "168000",
+    "tp_cnt": "36",
+    "sl_cnt": "48",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "FLOKI-USDT-SWAP",
+    "cnt": 64,
+    "gross_pnl": "122.0345",
+    "round_trip_notional": "128000",
+    "tp_cnt": "26",
+    "sl_cnt": "38",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "VANA-USDT-SWAP",
+    "cnt": 69,
+    "gross_pnl": "76.5541",
+    "round_trip_notional": "138000",
+    "tp_cnt": "25",
+    "sl_cnt": "44",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "OKB-USDT-SWAP",
+    "cnt": 59,
+    "gross_pnl": "73.8943",
+    "round_trip_notional": "118000",
+    "tp_cnt": "19",
+    "sl_cnt": "39",
+    "other_cnt": "1"
+  },
+  {
+    "inst_id": "XRP-USDT-SWAP",
+    "cnt": 47,
+    "gross_pnl": "105.8349",
+    "round_trip_notional": "94000",
+    "tp_cnt": "15",
+    "sl_cnt": "32",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "BNB-USDT-SWAP",
+    "cnt": 61,
+    "gross_pnl": "96.7238",
+    "round_trip_notional": "122000",
+    "tp_cnt": "22",
+    "sl_cnt": "38",
+    "other_cnt": "1"
+  },
+  {
+    "inst_id": "ZETA-USDT-SWAP",
+    "cnt": 51,
+    "gross_pnl": "57.5940",
+    "round_trip_notional": "102000",
+    "tp_cnt": "17",
+    "sl_cnt": "34",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "AIXBT-USDT-SWAP",
+    "cnt": 74,
+    "gross_pnl": "322.5058",
+    "round_trip_notional": "148000",
+    "tp_cnt": "39",
+    "sl_cnt": "35",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "BIO-USDT-SWAP",
+    "cnt": 97,
+    "gross_pnl": "266.3405",
+    "round_trip_notional": "194000",
+    "tp_cnt": "42",
+    "sl_cnt": "55",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ENSO-USDT-SWAP",
+    "cnt": 79,
+    "gross_pnl": "348.0153",
+    "round_trip_notional": "158000",
+    "tp_cnt": "41",
+    "sl_cnt": "38",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ZEN-USDT-SWAP",
+    "cnt": 51,
+    "gross_pnl": "36.2774",
+    "round_trip_notional": "102000",
+    "tp_cnt": "17",
+    "sl_cnt": "34",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "STABLE-USDT-SWAP",
+    "cnt": 93,
+    "gross_pnl": "441.6934",
+    "round_trip_notional": "186000",
+    "tp_cnt": "39",
+    "sl_cnt": "54",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "PIEVERSE-USDT-SWAP",
+    "cnt": 84,
+    "gross_pnl": "443.8816",
+    "round_trip_notional": "168000",
+    "tp_cnt": "40",
+    "sl_cnt": "44",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "AR-USDT-SWAP",
+    "cnt": 106,
+    "gross_pnl": "150.4388",
+    "round_trip_notional": "212000",
+    "tp_cnt": "38",
+    "sl_cnt": "68",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "VIRTUAL-USDT-SWAP",
+    "cnt": 56,
+    "gross_pnl": "217.5479",
+    "round_trip_notional": "112000",
+    "tp_cnt": "28",
+    "sl_cnt": "28",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "RAY-USDT-SWAP",
+    "cnt": 62,
+    "gross_pnl": "130.8289",
+    "round_trip_notional": "124000",
+    "tp_cnt": "28",
+    "sl_cnt": "34",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ENJ-USDT-SWAP",
+    "cnt": 95,
+    "gross_pnl": "518.1276",
+    "round_trip_notional": "190000",
+    "tp_cnt": "51",
+    "sl_cnt": "44",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ATH-USDT-SWAP",
+    "cnt": 88,
+    "gross_pnl": "373.8690",
+    "round_trip_notional": "176000",
+    "tp_cnt": "45",
+    "sl_cnt": "43",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "BAND-USDT-SWAP",
+    "cnt": 75,
+    "gross_pnl": "71.9268",
+    "round_trip_notional": "150000",
+    "tp_cnt": "28",
+    "sl_cnt": "47",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "RSR-USDT-SWAP",
+    "cnt": 69,
+    "gross_pnl": "195.8578",
+    "round_trip_notional": "138000",
+    "tp_cnt": "31",
+    "sl_cnt": "38",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "XRP-USD-SWAP",
+    "cnt": 48,
+    "gross_pnl": "121.2661",
+    "round_trip_notional": "96000",
+    "tp_cnt": "16",
+    "sl_cnt": "32",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "H-USDT-SWAP",
+    "cnt": 104,
+    "gross_pnl": "321.5027",
+    "round_trip_notional": "208000",
+    "tp_cnt": "44",
+    "sl_cnt": "60",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SPK-USDT-SWAP",
+    "cnt": 77,
+    "gross_pnl": "332.6318",
+    "round_trip_notional": "154000",
+    "tp_cnt": "36",
+    "sl_cnt": "41",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "MEME-USDT-SWAP",
+    "cnt": 58,
+    "gross_pnl": "90.2658",
+    "round_trip_notional": "116000",
+    "tp_cnt": "24",
+    "sl_cnt": "34",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "LTC-USDT-SWAP",
+    "cnt": 60,
+    "gross_pnl": "21.3631",
+    "round_trip_notional": "120000",
+    "tp_cnt": "16",
+    "sl_cnt": "43",
+    "other_cnt": "1"
+  },
+  {
+    "inst_id": "OP-USDT-SWAP",
+    "cnt": 66,
+    "gross_pnl": "168.2206",
+    "round_trip_notional": "132000",
+    "tp_cnt": "28",
+    "sl_cnt": "38",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "TAO-USDT-SWAP",
+    "cnt": 78,
+    "gross_pnl": "196.1752",
+    "round_trip_notional": "156000",
+    "tp_cnt": "36",
+    "sl_cnt": "42",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SUI-USDT-SWAP",
+    "cnt": 46,
+    "gross_pnl": "47.8617",
+    "round_trip_notional": "92000",
+    "tp_cnt": "14",
+    "sl_cnt": "32",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "LRC-USDT-SWAP",
+    "cnt": 82,
+    "gross_pnl": "181.2449",
+    "round_trip_notional": "164000",
+    "tp_cnt": "33",
+    "sl_cnt": "49",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ALLO-USDT-SWAP",
+    "cnt": 93,
+    "gross_pnl": "403.0123",
+    "round_trip_notional": "186000",
+    "tp_cnt": "45",
+    "sl_cnt": "48",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "IOTA-USDT-SWAP",
+    "cnt": 79,
+    "gross_pnl": "74.6801",
+    "round_trip_notional": "158000",
+    "tp_cnt": "28",
+    "sl_cnt": "51",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "STRK-USDT-SWAP",
+    "cnt": 65,
+    "gross_pnl": "254.4278",
+    "round_trip_notional": "130000",
+    "tp_cnt": "33",
+    "sl_cnt": "32",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "AVNT-USDT-SWAP",
+    "cnt": 93,
+    "gross_pnl": "129.2529",
+    "round_trip_notional": "186000",
+    "tp_cnt": "37",
+    "sl_cnt": "56",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "CRV-USDT-SWAP",
+    "cnt": 79,
+    "gross_pnl": "266.4435",
+    "round_trip_notional": "158000",
+    "tp_cnt": "38",
+    "sl_cnt": "41",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ZRX-USDT-SWAP",
+    "cnt": 63,
+    "gross_pnl": "-2.1372",
+    "round_trip_notional": "126000",
+    "tp_cnt": "19",
+    "sl_cnt": "44",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "RECALL-USDT-SWAP",
+    "cnt": 89,
+    "gross_pnl": "-32.7240",
+    "round_trip_notional": "178000",
+    "tp_cnt": "30",
+    "sl_cnt": "59",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SOPH-USDT-SWAP",
+    "cnt": 74,
+    "gross_pnl": "263.5628",
+    "round_trip_notional": "148000",
+    "tp_cnt": "37",
+    "sl_cnt": "37",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "LDO-USDT-SWAP",
+    "cnt": 65,
+    "gross_pnl": "156.4594",
+    "round_trip_notional": "130000",
+    "tp_cnt": "28",
+    "sl_cnt": "37",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ONDO-USDT-SWAP",
+    "cnt": 62,
+    "gross_pnl": "202.8948",
+    "round_trip_notional": "124000",
+    "tp_cnt": "30",
+    "sl_cnt": "32",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "PEOPLE-USDT-SWAP",
+    "cnt": 62,
+    "gross_pnl": "226.9791",
+    "round_trip_notional": "124000",
+    "tp_cnt": "31",
+    "sl_cnt": "31",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SATS-USDT-SWAP",
+    "cnt": 77,
+    "gross_pnl": "-1000.0000",
+    "round_trip_notional": "154000",
+    "tp_cnt": "10",
+    "sl_cnt": "67",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "PUMP-USDT-SWAP",
+    "cnt": 75,
+    "gross_pnl": "220.3472",
+    "round_trip_notional": "150000",
+    "tp_cnt": "32",
+    "sl_cnt": "43",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ARB-USDT-SWAP",
+    "cnt": 83,
+    "gross_pnl": "183.8261",
+    "round_trip_notional": "166000",
+    "tp_cnt": "34",
+    "sl_cnt": "49",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ASTER-USDT-SWAP",
+    "cnt": 78,
+    "gross_pnl": "162.4318",
+    "round_trip_notional": "156000",
+    "tp_cnt": "35",
+    "sl_cnt": "42",
+    "other_cnt": "1"
+  },
+  {
+    "inst_id": "ANIME-USDT-SWAP",
+    "cnt": 74,
+    "gross_pnl": "259.8151",
+    "round_trip_notional": "148000",
+    "tp_cnt": "35",
+    "sl_cnt": "39",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ARKM-USDT-SWAP",
+    "cnt": 91,
+    "gross_pnl": "270.5144",
+    "round_trip_notional": "182000",
+    "tp_cnt": "41",
+    "sl_cnt": "50",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "COAI-USDT-SWAP",
+    "cnt": 78,
+    "gross_pnl": "251.7853",
+    "round_trip_notional": "156000",
+    "tp_cnt": "32",
+    "sl_cnt": "46",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "NIGHT-USDT-SWAP",
+    "cnt": 92,
+    "gross_pnl": "273.2268",
+    "round_trip_notional": "184000",
+    "tp_cnt": "42",
+    "sl_cnt": "50",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "YB-USDT-SWAP",
+    "cnt": 73,
+    "gross_pnl": "187.5536",
+    "round_trip_notional": "146000",
+    "tp_cnt": "35",
+    "sl_cnt": "38",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "EIGEN-USDT-SWAP",
+    "cnt": 74,
+    "gross_pnl": "197.9009",
+    "round_trip_notional": "148000",
+    "tp_cnt": "30",
+    "sl_cnt": "44",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "RESOLV-USDT-SWAP",
+    "cnt": 104,
+    "gross_pnl": "389.9647",
+    "round_trip_notional": "208000",
+    "tp_cnt": "45",
+    "sl_cnt": "59",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "RLS-USDT-SWAP",
+    "cnt": 74,
+    "gross_pnl": "319.1931",
+    "round_trip_notional": "148000",
+    "tp_cnt": "38",
+    "sl_cnt": "36",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SOL-USD-SWAP",
+    "cnt": 52,
+    "gross_pnl": "101.3839",
+    "round_trip_notional": "104000",
+    "tp_cnt": "20",
+    "sl_cnt": "32",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SOL-USDT-SWAP",
+    "cnt": 48,
+    "gross_pnl": "106.6716",
+    "round_trip_notional": "96000",
+    "tp_cnt": "19",
+    "sl_cnt": "29",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "2Z-USDT-SWAP",
+    "cnt": 76,
+    "gross_pnl": "264.7023",
+    "round_trip_notional": "152000",
+    "tp_cnt": "36",
+    "sl_cnt": "40",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "CORE-USDT-SWAP",
+    "cnt": 82,
+    "gross_pnl": "335.5151",
+    "round_trip_notional": "164000",
+    "tp_cnt": "37",
+    "sl_cnt": "45",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "LPT-USDT-SWAP",
+    "cnt": 60,
+    "gross_pnl": "176.4058",
+    "round_trip_notional": "120000",
+    "tp_cnt": "25",
+    "sl_cnt": "34",
+    "other_cnt": "1"
+  },
+  {
+    "inst_id": "MERL-USDT-SWAP",
+    "cnt": 98,
+    "gross_pnl": "650.7317",
+    "round_trip_notional": "196000",
+    "tp_cnt": "52",
+    "sl_cnt": "46",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "XPL-USDT-SWAP",
+    "cnt": 71,
+    "gross_pnl": "276.0814",
+    "round_trip_notional": "142000",
+    "tp_cnt": "33",
+    "sl_cnt": "38",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "LAYER-USDT-SWAP",
+    "cnt": 63,
+    "gross_pnl": "205.9941",
+    "round_trip_notional": "126000",
+    "tp_cnt": "29",
+    "sl_cnt": "34",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "PLUME-USDT-SWAP",
+    "cnt": 85,
+    "gross_pnl": "264.7934",
+    "round_trip_notional": "170000",
+    "tp_cnt": "37",
+    "sl_cnt": "48",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "KSM-USDT-SWAP",
+    "cnt": 67,
+    "gross_pnl": "66.9717",
+    "round_trip_notional": "134000",
+    "tp_cnt": "22",
+    "sl_cnt": "45",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "AAVE-USDT-SWAP",
+    "cnt": 82,
+    "gross_pnl": "147.8886",
+    "round_trip_notional": "164000",
+    "tp_cnt": "31",
+    "sl_cnt": "51",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "GIGGLE-USDT-SWAP",
+    "cnt": 79,
+    "gross_pnl": "319.4958",
+    "round_trip_notional": "158000",
+    "tp_cnt": "36",
+    "sl_cnt": "43",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "UMA-USDT-SWAP",
+    "cnt": 67,
+    "gross_pnl": "248.9207",
+    "round_trip_notional": "134000",
+    "tp_cnt": "37",
+    "sl_cnt": "30",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SEI-USDT-SWAP",
+    "cnt": 50,
+    "gross_pnl": "4.8483",
+    "round_trip_notional": "100000",
+    "tp_cnt": "16",
+    "sl_cnt": "34",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ONT-USDT-SWAP",
+    "cnt": 66,
+    "gross_pnl": "132.5922",
+    "round_trip_notional": "132000",
+    "tp_cnt": "25",
+    "sl_cnt": "41",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ETHW-USDT-SWAP",
+    "cnt": 83,
+    "gross_pnl": "139.7664",
+    "round_trip_notional": "166000",
+    "tp_cnt": "35",
+    "sl_cnt": "48",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "DOT-USDT-SWAP",
+    "cnt": 80,
+    "gross_pnl": "40.0260",
+    "round_trip_notional": "160000",
+    "tp_cnt": "25",
+    "sl_cnt": "55",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ETHFI-USDT-SWAP",
+    "cnt": 82,
+    "gross_pnl": "155.2420",
+    "round_trip_notional": "164000",
+    "tp_cnt": "32",
+    "sl_cnt": "50",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "JUP-USDT-SWAP",
+    "cnt": 73,
+    "gross_pnl": "161.7183",
+    "round_trip_notional": "146000",
+    "tp_cnt": "30",
+    "sl_cnt": "43",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "WAL-USDT-SWAP",
+    "cnt": 51,
+    "gross_pnl": "95.9966",
+    "round_trip_notional": "102000",
+    "tp_cnt": "20",
+    "sl_cnt": "31",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "FARTCOIN-USDT-SWAP",
+    "cnt": 84,
+    "gross_pnl": "519.9578",
+    "round_trip_notional": "168000",
+    "tp_cnt": "48",
+    "sl_cnt": "36",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "MMT-USDT-SWAP",
+    "cnt": 69,
+    "gross_pnl": "244.0904",
+    "round_trip_notional": "138000",
+    "tp_cnt": "34",
+    "sl_cnt": "35",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "PI-USDT-SWAP",
+    "cnt": 78,
+    "gross_pnl": "322.6110",
+    "round_trip_notional": "156000",
+    "tp_cnt": "38",
+    "sl_cnt": "39",
+    "other_cnt": "1"
+  },
+  {
+    "inst_id": "BONK-USDT-SWAP",
+    "cnt": 68,
+    "gross_pnl": "143.6713",
+    "round_trip_notional": "136000",
+    "tp_cnt": "29",
+    "sl_cnt": "39",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "CRO-USDT-SWAP",
+    "cnt": 65,
+    "gross_pnl": "105.8464",
+    "round_trip_notional": "130000",
+    "tp_cnt": "22",
+    "sl_cnt": "42",
+    "other_cnt": "1"
+  },
+  {
+    "inst_id": "LIT-USDT-SWAP",
+    "cnt": 84,
+    "gross_pnl": "555.1897",
+    "round_trip_notional": "168000",
+    "tp_cnt": "49",
+    "sl_cnt": "35",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "NEO-USDT-SWAP",
+    "cnt": 54,
+    "gross_pnl": "141.7820",
+    "round_trip_notional": "108000",
+    "tp_cnt": "26",
+    "sl_cnt": "28",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "JTO-USDT-SWAP",
+    "cnt": 92,
+    "gross_pnl": "278.2221",
+    "round_trip_notional": "184000",
+    "tp_cnt": "43",
+    "sl_cnt": "49",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "DOGE-USD-SWAP",
+    "cnt": 71,
+    "gross_pnl": "42.0645",
+    "round_trip_notional": "142000",
+    "tp_cnt": "24",
+    "sl_cnt": "47",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "BABY-USDT-SWAP",
+    "cnt": 87,
+    "gross_pnl": "406.9594",
+    "round_trip_notional": "174000",
+    "tp_cnt": "44",
+    "sl_cnt": "43",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "FIL-USD-SWAP",
+    "cnt": 64,
+    "gross_pnl": "70.0740",
+    "round_trip_notional": "128000",
+    "tp_cnt": "24",
+    "sl_cnt": "40",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "COMP-USDT-SWAP",
+    "cnt": 77,
+    "gross_pnl": "189.5415",
+    "round_trip_notional": "154000",
+    "tp_cnt": "32",
+    "sl_cnt": "45",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SNX-USDT-SWAP",
+    "cnt": 73,
+    "gross_pnl": "102.6597",
+    "round_trip_notional": "146000",
+    "tp_cnt": "27",
+    "sl_cnt": "46",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ZORA-USDT-SWAP",
+    "cnt": 70,
+    "gross_pnl": "125.6220",
+    "round_trip_notional": "140000",
+    "tp_cnt": "29",
+    "sl_cnt": "41",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ME-USDT-SWAP",
+    "cnt": 73,
+    "gross_pnl": "141.3559",
+    "round_trip_notional": "146000",
+    "tp_cnt": "30",
+    "sl_cnt": "43",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "GPS-USDT-SWAP",
+    "cnt": 87,
+    "gross_pnl": "403.8093",
+    "round_trip_notional": "174000",
+    "tp_cnt": "40",
+    "sl_cnt": "47",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "POL-USDT-SWAP",
+    "cnt": 79,
+    "gross_pnl": "47.0525",
+    "round_trip_notional": "158000",
+    "tp_cnt": "27",
+    "sl_cnt": "52",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "PROVE-USDT-SWAP",
+    "cnt": 76,
+    "gross_pnl": "137.7565",
+    "round_trip_notional": "152000",
+    "tp_cnt": "31",
+    "sl_cnt": "45",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "NEAR-USDT-SWAP",
+    "cnt": 79,
+    "gross_pnl": "274.0227",
+    "round_trip_notional": "158000",
+    "tp_cnt": "37",
+    "sl_cnt": "42",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ICP-USDT-SWAP",
+    "cnt": 78,
+    "gross_pnl": "173.3803",
+    "round_trip_notional": "156000",
+    "tp_cnt": "34",
+    "sl_cnt": "44",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "WLFI-USDT-SWAP",
+    "cnt": 64,
+    "gross_pnl": "126.7131",
+    "round_trip_notional": "128000",
+    "tp_cnt": "23",
+    "sl_cnt": "41",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "MINA-USDT-SWAP",
+    "cnt": 62,
+    "gross_pnl": "-6.9280",
+    "round_trip_notional": "124000",
+    "tp_cnt": "20",
+    "sl_cnt": "42",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SUSHI-USDT-SWAP",
+    "cnt": 43,
+    "gross_pnl": "107.3987",
+    "round_trip_notional": "86000",
+    "tp_cnt": "19",
+    "sl_cnt": "24",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "TIA-USDT-SWAP",
+    "cnt": 58,
+    "gross_pnl": "274.7601",
+    "round_trip_notional": "116000",
+    "tp_cnt": "30",
+    "sl_cnt": "28",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "INJ-USDT-SWAP",
+    "cnt": 79,
+    "gross_pnl": "254.0739",
+    "round_trip_notional": "158000",
+    "tp_cnt": "35",
+    "sl_cnt": "44",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "GALA-USDT-SWAP",
+    "cnt": 73,
+    "gross_pnl": "312.4541",
+    "round_trip_notional": "146000",
+    "tp_cnt": "37",
+    "sl_cnt": "36",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "NOT-USDT-SWAP",
+    "cnt": 65,
+    "gross_pnl": "293.5219",
+    "round_trip_notional": "130000",
+    "tp_cnt": "35",
+    "sl_cnt": "30",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "BTC-USDT-SWAP",
+    "cnt": 63,
+    "gross_pnl": "172.0393",
+    "round_trip_notional": "126000",
+    "tp_cnt": "29",
+    "sl_cnt": "33",
+    "other_cnt": "1"
+  },
+  {
+    "inst_id": "IMX-USDT-SWAP",
+    "cnt": 65,
+    "gross_pnl": "168.7794",
+    "round_trip_notional": "130000",
+    "tp_cnt": "31",
+    "sl_cnt": "34",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "TRB-USDT-SWAP",
+    "cnt": 67,
+    "gross_pnl": "219.9503",
+    "round_trip_notional": "134000",
+    "tp_cnt": "33",
+    "sl_cnt": "34",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "FIL-USDT-SWAP",
+    "cnt": 61,
+    "gross_pnl": "73.7047",
+    "round_trip_notional": "122000",
+    "tp_cnt": "19",
+    "sl_cnt": "42",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SUI-USD-SWAP",
+    "cnt": 43,
+    "gross_pnl": "124.8657",
+    "round_trip_notional": "86000",
+    "tp_cnt": "20",
+    "sl_cnt": "23",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "LINK-USDT-SWAP",
+    "cnt": 57,
+    "gross_pnl": "30.7265",
+    "round_trip_notional": "114000",
+    "tp_cnt": "20",
+    "sl_cnt": "37",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "PENDLE-USDT-SWAP",
+    "cnt": 59,
+    "gross_pnl": "173.7173",
+    "round_trip_notional": "118000",
+    "tp_cnt": "28",
+    "sl_cnt": "31",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "XLM-USDT-SWAP",
+    "cnt": 59,
+    "gross_pnl": "38.2966",
+    "round_trip_notional": "118000",
+    "tp_cnt": "17",
+    "sl_cnt": "42",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "NMR-USDT-SWAP",
+    "cnt": 81,
+    "gross_pnl": "189.9556",
+    "round_trip_notional": "162000",
+    "tp_cnt": "35",
+    "sl_cnt": "45",
+    "other_cnt": "1"
+  },
+  {
+    "inst_id": "WIF-USDT-SWAP",
+    "cnt": 59,
+    "gross_pnl": "60.8627",
+    "round_trip_notional": "118000",
+    "tp_cnt": "22",
+    "sl_cnt": "37",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "AVAX-USDT-SWAP",
+    "cnt": 80,
+    "gross_pnl": "281.1988",
+    "round_trip_notional": "160000",
+    "tp_cnt": "40",
+    "sl_cnt": "40",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ETC-USDT-SWAP",
+    "cnt": 63,
+    "gross_pnl": "13.3261",
+    "round_trip_notional": "126000",
+    "tp_cnt": "19",
+    "sl_cnt": "44",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SAND-USDT-SWAP",
+    "cnt": 58,
+    "gross_pnl": "200.9579",
+    "round_trip_notional": "116000",
+    "tp_cnt": "29",
+    "sl_cnt": "29",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "S-USDT-SWAP",
+    "cnt": 66,
+    "gross_pnl": "122.7446",
+    "round_trip_notional": "132000",
+    "tp_cnt": "26",
+    "sl_cnt": "40",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ORDER-USDT-SWAP",
+    "cnt": 66,
+    "gross_pnl": "136.8509",
+    "round_trip_notional": "132000",
+    "tp_cnt": "27",
+    "sl_cnt": "39",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SHIB-USDT-SWAP",
+    "cnt": 41,
+    "gross_pnl": "141.9263",
+    "round_trip_notional": "82000",
+    "tp_cnt": "20",
+    "sl_cnt": "21",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "BTC-USD-SWAP",
+    "cnt": 60,
+    "gross_pnl": "89.9051",
+    "round_trip_notional": "120000",
+    "tp_cnt": "23",
+    "sl_cnt": "36",
+    "other_cnt": "1"
+  },
+  {
+    "inst_id": "MOODENG-USDT-SWAP",
+    "cnt": 68,
+    "gross_pnl": "400.6900",
+    "round_trip_notional": "136000",
+    "tp_cnt": "40",
+    "sl_cnt": "28",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "UNI-USDT-SWAP",
+    "cnt": 51,
+    "gross_pnl": "99.3762",
+    "round_trip_notional": "102000",
+    "tp_cnt": "21",
+    "sl_cnt": "30",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "USELESS-USDT-SWAP",
+    "cnt": 66,
+    "gross_pnl": "492.2699",
+    "round_trip_notional": "132000",
+    "tp_cnt": "36",
+    "sl_cnt": "30",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ENA-USDT-SWAP",
+    "cnt": 74,
+    "gross_pnl": "198.1236",
+    "round_trip_notional": "148000",
+    "tp_cnt": "31",
+    "sl_cnt": "43",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "TRUST-USDT-SWAP",
+    "cnt": 57,
+    "gross_pnl": "112.5861",
+    "round_trip_notional": "114000",
+    "tp_cnt": "24",
+    "sl_cnt": "33",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ZKP-USDT-SWAP",
+    "cnt": 76,
+    "gross_pnl": "217.0508",
+    "round_trip_notional": "152000",
+    "tp_cnt": "35",
+    "sl_cnt": "41",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "YGG-USDT-SWAP",
+    "cnt": 61,
+    "gross_pnl": "177.0781",
+    "round_trip_notional": "122000",
+    "tp_cnt": "25",
+    "sl_cnt": "36",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "THETA-USDT-SWAP",
+    "cnt": 68,
+    "gross_pnl": "221.9395",
+    "round_trip_notional": "136000",
+    "tp_cnt": "35",
+    "sl_cnt": "33",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SPX-USDT-SWAP",
+    "cnt": 59,
+    "gross_pnl": "206.7971",
+    "round_trip_notional": "118000",
+    "tp_cnt": "27",
+    "sl_cnt": "32",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "PNUT-USDT-SWAP",
+    "cnt": 49,
+    "gross_pnl": "141.4092",
+    "round_trip_notional": "98000",
+    "tp_cnt": "22",
+    "sl_cnt": "27",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "WLD-USDT-SWAP",
+    "cnt": 57,
+    "gross_pnl": "261.3030",
+    "round_trip_notional": "114000",
+    "tp_cnt": "29",
+    "sl_cnt": "28",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "TURBO-USDT-SWAP",
+    "cnt": 43,
+    "gross_pnl": "183.0173",
+    "round_trip_notional": "86000",
+    "tp_cnt": "23",
+    "sl_cnt": "20",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "NEIRO-USDT-SWAP",
+    "cnt": 52,
+    "gross_pnl": "292.2236",
+    "round_trip_notional": "104000",
+    "tp_cnt": "26",
+    "sl_cnt": "26",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "W-USDT-SWAP",
+    "cnt": 57,
+    "gross_pnl": "34.3767",
+    "round_trip_notional": "114000",
+    "tp_cnt": "20",
+    "sl_cnt": "37",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "DOGE-USDT-SWAP",
+    "cnt": 67,
+    "gross_pnl": "120.8383",
+    "round_trip_notional": "134000",
+    "tp_cnt": "29",
+    "sl_cnt": "38",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "HBAR-USDT-SWAP",
+    "cnt": 71,
+    "gross_pnl": "109.2693",
+    "round_trip_notional": "142000",
+    "tp_cnt": "27",
+    "sl_cnt": "44",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "RIVER-USDT-SWAP",
+    "cnt": 88,
+    "gross_pnl": "381.6272",
+    "round_trip_notional": "176000",
+    "tp_cnt": "33",
+    "sl_cnt": "55",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "FOGO-USDT-SWAP",
+    "cnt": 102,
+    "gross_pnl": "285.5073",
+    "round_trip_notional": "204000",
+    "tp_cnt": "46",
+    "sl_cnt": "56",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ZAMA-USDT-SWAP",
+    "cnt": 80,
+    "gross_pnl": "333.4437",
+    "round_trip_notional": "160000",
+    "tp_cnt": "39",
+    "sl_cnt": "41",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SPACE-USDT-SWAP",
+    "cnt": 68,
+    "gross_pnl": "368.4867",
+    "round_trip_notional": "136000",
+    "tp_cnt": "33",
+    "sl_cnt": "35",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ACU-USDT-SWAP",
+    "cnt": 67,
+    "gross_pnl": "256.8193",
+    "round_trip_notional": "134000",
+    "tp_cnt": "27",
+    "sl_cnt": "40",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "XAG-USDT-SWAP",
+    "cnt": 52,
+    "gross_pnl": "136.4846",
+    "round_trip_notional": "104000",
+    "tp_cnt": "23",
+    "sl_cnt": "25",
+    "other_cnt": "4"
+  },
+  {
+    "inst_id": "XPD-USDT-SWAP",
+    "cnt": 55,
+    "gross_pnl": "14.2871",
+    "round_trip_notional": "110000",
+    "tp_cnt": "13",
+    "sl_cnt": "35",
+    "other_cnt": "7"
+  },
+  {
+    "inst_id": "XPT-USDT-SWAP",
+    "cnt": 45,
+    "gross_pnl": "65.5199",
+    "round_trip_notional": "90000",
+    "tp_cnt": "15",
+    "sl_cnt": "24",
+    "other_cnt": "6"
+  },
+  {
+    "inst_id": "TRIA-USDT-SWAP",
+    "cnt": 64,
+    "gross_pnl": "536.6105",
+    "round_trip_notional": "128000",
+    "tp_cnt": "31",
+    "sl_cnt": "33",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "ESP-USDT-SWAP",
+    "cnt": 55,
+    "gross_pnl": "48.1171",
+    "round_trip_notional": "110000",
+    "tp_cnt": "19",
+    "sl_cnt": "36",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "OPN-USDT-SWAP",
+    "cnt": 49,
+    "gross_pnl": "298.9817",
+    "round_trip_notional": "98000",
+    "tp_cnt": "24",
+    "sl_cnt": "25",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "TSLA-USDT-SWAP",
+    "cnt": 28,
+    "gross_pnl": "12.0120",
+    "round_trip_notional": "56000",
+    "tp_cnt": "6",
+    "sl_cnt": "16",
+    "other_cnt": "6"
+  },
+  {
+    "inst_id": "INTC-USDT-SWAP",
+    "cnt": 31,
+    "gross_pnl": "40.8687",
+    "round_trip_notional": "62000",
+    "tp_cnt": "10",
+    "sl_cnt": "18",
+    "other_cnt": "3"
+  },
+  {
+    "inst_id": "PLTR-USDT-SWAP",
+    "cnt": 32,
+    "gross_pnl": "56.2785",
+    "round_trip_notional": "64000",
+    "tp_cnt": "11",
+    "sl_cnt": "15",
+    "other_cnt": "6"
+  },
+  {
+    "inst_id": "MSTR-USDT-SWAP",
+    "cnt": 31,
+    "gross_pnl": "30.2160",
+    "round_trip_notional": "62000",
+    "tp_cnt": "10",
+    "sl_cnt": "20",
+    "other_cnt": "1"
+  },
+  {
+    "inst_id": "HOOD-USDT-SWAP",
+    "cnt": 27,
+    "gross_pnl": "62.9562",
+    "round_trip_notional": "54000",
+    "tp_cnt": "9",
+    "sl_cnt": "15",
+    "other_cnt": "3"
+  },
+  {
+    "inst_id": "COIN-USDT-SWAP",
+    "cnt": 35,
+    "gross_pnl": "136.4294",
+    "round_trip_notional": "70000",
+    "tp_cnt": "15",
+    "sl_cnt": "18",
+    "other_cnt": "2"
+  },
+  {
+    "inst_id": "CRCL-USDT-SWAP",
+    "cnt": 46,
+    "gross_pnl": "191.7633",
+    "round_trip_notional": "92000",
+    "tp_cnt": "23",
+    "sl_cnt": "20",
+    "other_cnt": "3"
+  },
+  {
+    "inst_id": "AMZN-USDT-SWAP",
+    "cnt": 29,
+    "gross_pnl": "38.6747",
+    "round_trip_notional": "58000",
+    "tp_cnt": "7",
+    "sl_cnt": "16",
+    "other_cnt": "6"
+  },
+  {
+    "inst_id": "ROBO-USDT-SWAP",
+    "cnt": 46,
+    "gross_pnl": "104.7641",
+    "round_trip_notional": "92000",
+    "tp_cnt": "20",
+    "sl_cnt": "26",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "AAPL-USDT-SWAP",
+    "cnt": 26,
+    "gross_pnl": "5.0933",
+    "round_trip_notional": "52000",
+    "tp_cnt": "7",
+    "sl_cnt": "15",
+    "other_cnt": "4"
+  },
+  {
+    "inst_id": "KAT-USDT-SWAP",
+    "cnt": 48,
+    "gross_pnl": "227.8614",
+    "round_trip_notional": "96000",
+    "tp_cnt": "21",
+    "sl_cnt": "27",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "SNDK-USDT-SWAP",
+    "cnt": 46,
+    "gross_pnl": "184.0708",
+    "round_trip_notional": "92000",
+    "tp_cnt": "24",
+    "sl_cnt": "21",
+    "other_cnt": "1"
+  },
+  {
+    "inst_id": "CL-USDT-SWAP",
+    "cnt": 41,
+    "gross_pnl": "102.4231",
+    "round_trip_notional": "82000",
+    "tp_cnt": "16",
+    "sl_cnt": "25",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "GOOGL-USDT-SWAP",
+    "cnt": 24,
+    "gross_pnl": "74.2572",
+    "round_trip_notional": "48000",
+    "tp_cnt": "9",
+    "sl_cnt": "11",
+    "other_cnt": "4"
+  },
+  {
+    "inst_id": "NVDA-USDT-SWAP",
+    "cnt": 27,
+    "gross_pnl": "63.9944",
+    "round_trip_notional": "54000",
+    "tp_cnt": "9",
+    "sl_cnt": "13",
+    "other_cnt": "5"
+  },
+  {
+    "inst_id": "NFLX-USDT-SWAP",
+    "cnt": 24,
+    "gross_pnl": "7.9205",
+    "round_trip_notional": "48000",
+    "tp_cnt": "6",
+    "sl_cnt": "14",
+    "other_cnt": "4"
+  },
+  {
+    "inst_id": "ORCL-USDT-SWAP",
+    "cnt": 30,
+    "gross_pnl": "94.5189",
+    "round_trip_notional": "60000",
+    "tp_cnt": "15",
+    "sl_cnt": "15",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "TSM-USDT-SWAP",
+    "cnt": 26,
+    "gross_pnl": "51.6608",
+    "round_trip_notional": "52000",
+    "tp_cnt": "9",
+    "sl_cnt": "16",
+    "other_cnt": "1"
+  },
+  {
+    "inst_id": "EWJ-USDT-SWAP",
+    "cnt": 19,
+    "gross_pnl": "32.8628",
+    "round_trip_notional": "38000",
+    "tp_cnt": "7",
+    "sl_cnt": "10",
+    "other_cnt": "2"
+  },
+  {
+    "inst_id": "AMD-USDT-SWAP",
+    "cnt": 36,
+    "gross_pnl": "48.9593",
+    "round_trip_notional": "72000",
+    "tp_cnt": "12",
+    "sl_cnt": "23",
+    "other_cnt": "1"
+  },
+  {
+    "inst_id": "BZ-USDT-SWAP",
+    "cnt": 27,
+    "gross_pnl": "157.9028",
+    "round_trip_notional": "54000",
+    "tp_cnt": "14",
+    "sl_cnt": "12",
+    "other_cnt": "1"
+  },
+  {
+    "inst_id": "BASED-USDT-SWAP",
+    "cnt": 24,
+    "gross_pnl": "349.4494",
+    "round_trip_notional": "48000",
+    "tp_cnt": "15",
+    "sl_cnt": "9",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "EDGE-USDT-SWAP",
+    "cnt": 25,
+    "gross_pnl": "178.4618",
+    "round_trip_notional": "50000",
+    "tp_cnt": "13",
+    "sl_cnt": "12",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "BSB-USDT-SWAP",
+    "cnt": 20,
+    "gross_pnl": "288.0312",
+    "round_trip_notional": "40000",
+    "tp_cnt": "12",
+    "sl_cnt": "8",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "UP-USDT-SWAP",
+    "cnt": 8,
+    "gross_pnl": "39.3116",
+    "round_trip_notional": "16000",
+    "tp_cnt": "4",
+    "sl_cnt": "4",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "OFC-USDT-SWAP",
+    "cnt": 14,
+    "gross_pnl": "38.6751",
+    "round_trip_notional": "28000",
+    "tp_cnt": "5",
+    "sl_cnt": "9",
+    "other_cnt": "0"
+  },
+  {
+    "inst_id": "KITE-USDT-SWAP",
+    "cnt": 6,
+    "gross_pnl": "-21.9952",
+    "round_trip_notional": "12000",
+    "tp_cnt": "0",
+    "sl_cnt": "6",
+    "other_cnt": "0"
+  }
+]

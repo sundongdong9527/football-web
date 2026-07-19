@@ -131,7 +131,7 @@
       回测区间：{{ backtestConfirmRange.start }} 至 {{ backtestConfirmRange.end }}
     </p>
     <p class="backtest-confirm-dialog__hint">
-      关闭的条件不参与回测门禁；关闭进度窗口不会中止服务端任务。
+      将仅删除本回测区间内的订单（开仓或平仓落在区间内）及残留持仓，区外历史单保留并重算资金；关闭的条件不参与门禁。
     </p>
     <p class="backtest-strategy-hint">策略开关为服务端临时配置，重启后端后恢复默认（不落库）。</p>
     <div v-loading="strategySwitchesLoading" class="backtest-strategy-list">
@@ -226,6 +226,7 @@ interface TradeStatRow {
   side?: string;
   status?: string;
   closeReason?: string | null;
+  close_reason?: string | null;
   pnl?: number | string | null;
   notional?: number | string | null;
   feeOpen?: number | string | null;
@@ -484,7 +485,9 @@ function buildDailyPnlSeries() {
 }
 
 function normalizeCloseReason(reason?: string | null): string {
-  const raw = (reason ?? '').trim();
+  const raw = String(reason ?? '')
+    .replace(/\u00a0/g, ' ')
+    .trim();
   if (!raw) return '未知原因';
   const v = raw.toUpperCase();
   const reasonMap: Record<string, string> = {
@@ -499,11 +502,11 @@ function normalizeCloseReason(reason?: string | null): string {
     LIQUIDATION: '强平',
   };
   if (reasonMap[v]) return reasonMap[v];
-  // 回测等中文文案归并：止盈1:2 → 止盈；跟踪止损 → 止损
-  if (raw.includes('止盈')) return '止盈';
-  if (raw.includes('止损')) return '止损';
-  if (raw.includes('强平')) return '强平';
-  if (raw.includes('满') && raw.includes('小时')) return '超时平仓';
+  // 回测文案：止盈1:2、跟踪止损 等
+  if (/止盈/.test(raw) || v.includes('TAKE_PROFIT') || v === 'TP') return '止盈';
+  if (/止损/.test(raw) || v.includes('STOP_LOSS') || v === 'SL') return '止损';
+  if (/强平/.test(raw)) return '强平';
+  if (/满/.test(raw) && /小时/.test(raw)) return '超时平仓';
   return raw;
 }
 
@@ -525,7 +528,7 @@ function buildCloseReasonPie() {
   for (const r of rows.value) {
     if (!hasValidCloseTime(r)) continue;
     if ((r.status ?? '').toUpperCase() !== 'CLOSED') continue;
-    const reason = normalizeCloseReason(r.closeReason);
+    const reason = normalizeCloseReason(r.closeReason ?? r.close_reason);
     map.set(reason, (map.get(reason) ?? 0) + 1);
   }
   return Array.from(map.entries())
@@ -664,10 +667,11 @@ function collectReasonHoldHours(targetReason: '止盈' | '止损'): number[] {
   for (const r of rows.value) {
     if (!hasValidCloseTime(r)) continue;
     if ((r.status ?? '').toUpperCase() !== 'CLOSED') continue;
-    if (normalizeCloseReason(r.closeReason) !== targetReason) continue;
+    const reasonText = String(r.closeReason ?? r.close_reason ?? '');
+    if (normalizeCloseReason(reasonText) !== targetReason) continue;
     if (!r.openTime || !dayjs(r.openTime).isValid()) continue;
-    const durationMinutes = dayjs(r.closeTime!).diff(dayjs(r.openTime), 'minute');
-    if (durationMinutes < 0) continue;
+    const durationMinutes = dayjs(r.closeTime!).diff(dayjs(r.openTime), 'minute', true);
+    if (!Number.isFinite(durationMinutes) || durationMinutes < 0) continue;
     out.push(durationMinutes / 60);
   }
   return out;
@@ -814,43 +818,69 @@ function renderCharts() {
 
   const tpDurationData = buildReasonDurationPie('止盈');
   const tpHasData = tpDurationData.length > 0;
-  takeProfitTimeChart.setOption({
-    tooltip: { trigger: 'item' },
-    legend: { type: 'scroll', bottom: 0, textStyle: { color: '#606266' } },
-    color: ['#16a34a', '#22c55e', '#4ade80', '#65a30d'],
-    series: [
-      {
-        type: 'pie',
-        radius: ['35%', '65%'],
-        center: ['50%', '42%'],
-        data: tpDurationData,
-        label: { formatter: (p: { name: string; percent: number }) => `${p.name}: ${p.percent.toFixed(RATE_DECIMALS)}%` },
-      },
-    ],
-    graphic: tpHasData
-      ? []
-      : [{ type: 'text', left: 'center', top: 'middle', style: { text: '暂无止盈数据', fill: '#909399', fontSize: 14 } }],
-  });
+  takeProfitTimeChart.setOption(
+    {
+      tooltip: { trigger: 'item' },
+      legend: { type: 'scroll', bottom: 0, textStyle: { color: '#606266' } },
+      color: ['#16a34a', '#22c55e', '#4ade80', '#65a30d'],
+      series: [
+        {
+          type: 'pie',
+          radius: ['35%', '65%'],
+          center: ['50%', '42%'],
+          data: tpDurationData,
+          label: {
+            formatter: (p: { name: string; percent: number }) =>
+              `${p.name}: ${p.percent.toFixed(RATE_DECIMALS)}%`,
+          },
+        },
+      ],
+      graphic: tpHasData
+        ? undefined
+        : [
+            {
+              type: 'text',
+              left: 'center',
+              top: 'middle',
+              style: { text: '暂无止盈数据', fill: '#909399', fontSize: 14 },
+            },
+          ],
+    },
+    { replaceMerge: ['series', 'graphic'] },
+  );
 
   const slDurationData = buildReasonDurationPie('止损');
   const slHasData = slDurationData.length > 0;
-  stopLossTimeChart.setOption({
-    tooltip: { trigger: 'item' },
-    legend: { type: 'scroll', bottom: 0, textStyle: { color: '#606266' } },
-    color: ['#dc2626', '#ef4444', '#f97316', '#f59e0b'],
-    series: [
-      {
-        type: 'pie',
-        radius: ['35%', '65%'],
-        center: ['50%', '42%'],
-        data: slDurationData,
-        label: { formatter: (p: { name: string; percent: number }) => `${p.name}: ${p.percent.toFixed(RATE_DECIMALS)}%` },
-      },
-    ],
-    graphic: slHasData
-      ? []
-      : [{ type: 'text', left: 'center', top: 'middle', style: { text: '暂无止损数据', fill: '#909399', fontSize: 14 } }],
-  });
+  stopLossTimeChart.setOption(
+    {
+      tooltip: { trigger: 'item' },
+      legend: { type: 'scroll', bottom: 0, textStyle: { color: '#606266' } },
+      color: ['#dc2626', '#ef4444', '#f97316', '#f59e0b'],
+      series: [
+        {
+          type: 'pie',
+          radius: ['35%', '65%'],
+          center: ['50%', '42%'],
+          data: slDurationData,
+          label: {
+            formatter: (p: { name: string; percent: number }) =>
+              `${p.name}: ${p.percent.toFixed(RATE_DECIMALS)}%`,
+          },
+        },
+      ],
+      graphic: slHasData
+        ? undefined
+        : [
+            {
+              type: 'text',
+              left: 'center',
+              top: 'middle',
+              style: { text: '暂无止损数据', fill: '#909399', fontSize: 14 },
+            },
+          ],
+    },
+    { replaceMerge: ['series', 'graphic'] },
+  );
 }
 
 /** 合约下拉：仅根据当前接口返回行生成，不再额外请求「全量订单」 */
@@ -1166,12 +1196,6 @@ function resizeAllCharts() {
 onMounted(async () => {
   loading.value = true;
   await nextTick();
-  try {
-    await fetchStats(false);
-  } finally {
-    loading.value = false;
-  }
-  await nextTick();
   if (trendRef.value) trendChart = echarts.init(trendRef.value);
   if (closeReasonPieRef.value) closeReasonPieChart = echarts.init(closeReasonPieRef.value);
   if (pnlRatioPieRef.value) pnlRatioPieChart = echarts.init(pnlRatioPieRef.value);
@@ -1181,7 +1205,6 @@ onMounted(async () => {
   }
   if (takeProfitTimeRef.value) takeProfitTimeChart = echarts.init(takeProfitTimeRef.value);
   if (stopLossTimeRef.value) stopLossTimeChart = echarts.init(stopLossTimeRef.value);
-  renderCharts();
   resizeObserver = new ResizeObserver(() => resizeAllCharts());
   [
     trendRef.value,
@@ -1192,6 +1215,14 @@ onMounted(async () => {
     stopLossTimeRef.value,
   ].forEach((el) => el && resizeObserver?.observe(el));
   window.addEventListener('resize', resizeAllCharts);
+  try {
+    await fetchStats(false);
+  } finally {
+    loading.value = false;
+  }
+  await nextTick();
+  renderCharts();
+  resizeAllCharts();
   void syncBacktestProgressIfRunning();
 });
 
@@ -1494,7 +1525,7 @@ onBeforeUnmount(() => {
 .chart {
   flex: 1;
   width: 100%;
-  min-height: 0;
+  min-height: 180px;
   height: auto;
 }
 
