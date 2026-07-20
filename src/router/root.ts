@@ -94,6 +94,14 @@ export default [
         },
         component: () => import('@/views/home/rally-stats/index.vue'),
       },
+      {
+        path: 'okx-account',
+        name: 'okx-account',
+        meta: {
+          title: 'OKX账户',
+        },
+        component: () => import('@/views/home/okx-account/index.vue'),
+      },
     ],
   },
 ];
