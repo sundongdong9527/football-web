@@ -14,7 +14,6 @@
           </span>
         </div>
         <div class="okx-account-toolbar__actions">
-          <el-button :loading="reconciling" @click="reconcileClosed">核对 CLOSED</el-button>
           <el-button type="primary" :loading="loading" @click="refreshAll">刷新</el-button>
         </div>
       </div>
@@ -156,7 +155,11 @@
               <el-table-column prop="lever" label="杠杆" width="72" />
               <el-table-column prop="mgnMode" label="保证金" width="88" />
               <el-table-column prop="notionalUsd" label="名义USD" min-width="110" />
-              <el-table-column prop="liqPx" label="强平价" min-width="110" />
+              <el-table-column label="开仓时间" min-width="160" show-overflow-tooltip>
+                <template #default="{ row }">
+                  {{ formatOkxTs(row.cTime) }}
+                </template>
+              </el-table-column>
               </el-table>
             </div>
             <div class="okx-account-pager">
@@ -281,11 +284,6 @@
                 </span>
               </template>
             </el-table-column>
-            <el-table-column label="名义" width="96">
-              <template #default="{ row }">
-                {{ formatMoney(row.notional) }}
-              </template>
-            </el-table-column>
             <el-table-column prop="closeReason" label="平仓原因" min-width="110" show-overflow-tooltip />
             <el-table-column prop="openTime" label="开仓时间" min-width="160" show-overflow-tooltip />
             <el-table-column prop="closeTime" label="平仓时间" min-width="160" show-overflow-tooltip />
@@ -376,7 +374,6 @@ type LocalOrderRow = {
 };
 
 const loading = ref(false);
-const reconciling = ref(false);
 const activeTab = ref<'positions' | 'localOrders'>('positions');
 const closedOrders = ref<ClosedOrderItem[]>([]);
 
@@ -417,6 +414,14 @@ function formatMoney(v: unknown): string {
   const n = parseOptionalNum(v);
   if (n == null) return '—';
   return n.toFixed(2);
+}
+
+/** OKX 毫秒时间戳 → 本地可读时间 */
+function formatOkxTs(raw: unknown): string {
+  if (raw == null || raw === '') return '—';
+  const ms = Number(raw);
+  if (!Number.isFinite(ms) || ms <= 0) return String(raw);
+  return dayjs(ms).format('YYYY-MM-DD HH:mm:ss');
 }
 
 function formatRatio(v: number): string {
@@ -731,33 +736,6 @@ async function refreshAll() {
     ElMessage.error(e?.message || '账户查询失败');
   } finally {
     loading.value = false;
-  }
-}
-
-/** 全量按 OKX 历史持仓回写 CLOSED 盈亏（App 口径） */
-async function reconcileClosed() {
-  reconciling.value = true;
-  try {
-    const res = await post<{
-      data?: {
-        scanned?: number;
-        fixed?: number;
-        unchanged?: number;
-        miss?: number;
-      };
-    }>({
-      url: '/okx/okxReconcileClosedDemo',
-      data: {},
-    });
-    const d = (res as any)?.data ?? {};
-    ElMessage.success(
-      `CLOSED 核对完成：扫描 ${d.scanned ?? 0}，修正 ${d.fixed ?? 0}，不变 ${d.unchanged ?? 0}，失败 ${d.miss ?? 0}`,
-    );
-    await loadClosedOrders();
-  } catch (e: any) {
-    ElMessage.error(e?.message || 'CLOSED 核对失败');
-  } finally {
-    reconciling.value = false;
   }
 }
 
