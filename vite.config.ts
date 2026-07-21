@@ -39,5 +39,26 @@ export default ({ command, mode }: ConfigEnv): UserConfig => {
       host: '0.0.0.0', // IP配置，支持从IP启动
       proxy,
     },
+
+    build: {
+      target: 'es2020',
+      sourcemap: false,
+      // 跳过 gzip 体积计算，明显缩短 build 尾声耗时
+      reportCompressedSize: false,
+      chunkSizeWarningLimit: 1500,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return;
+            if (id.includes('element-plus') || id.includes('@element-plus')) return 'element-plus';
+            if (id.includes('echarts')) return 'echarts';
+            if (id.includes('naive-ui')) return 'naive-ui';
+            if (id.includes('vue') || id.includes('pinia') || id.includes('vue-router')) {
+              return 'vue-vendor';
+            }
+          },
+        },
+      },
+    },
   };
 };

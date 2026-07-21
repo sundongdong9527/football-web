@@ -4,7 +4,7 @@ setlocal EnableDelayedExpansion
 cls
 
 echo ==============================================
-echo   frontend build - zip - upload - unzip
+echo   frontend build:fast - zip - upload - unzip
 echo   NVM: switch to highest Node if available
 echo ==============================================
 echo.
@@ -71,10 +71,10 @@ if errorlevel 1 (
 )
 
 echo.
-echo 2. npm run build  output=%DIST_DIR%
-call npm run build
+echo 2. npm run build:fast  output=%DIST_DIR%
+call npm run build:fast
 if errorlevel 1 (
-    echo [ERROR] npm run build failed
+    echo [ERROR] npm run build:fast failed
     set "DEPLOY_FAILED=1"
     goto cleanup
 )
