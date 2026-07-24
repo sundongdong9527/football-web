@@ -36,18 +36,6 @@
           </span>
         </div>
         <div class="okx-account-pnl-bar__item">
-          <span class="okx-account-pnl-bar__label">持仓未实现盈亏</span>
-          <span class="okx-account-pnl-bar__value" :class="pnlClass(positionSummary.totalUpl)">
-            {{ formatPnl(positionSummary.totalUpl) }}
-          </span>
-        </div>
-        <div class="okx-account-pnl-bar__item">
-          <span class="okx-account-pnl-bar__label">本地 OPEN 估算</span>
-          <span class="okx-account-pnl-bar__value" :class="pnlClass(localOpenSummary.totalPnl)">
-            {{ formatPnl(localOpenSummary.totalPnl) }}
-          </span>
-        </div>
-        <div class="okx-account-pnl-bar__item">
           <span class="okx-account-pnl-bar__label">本地 CLOSED 已实现</span>
           <span class="okx-account-pnl-bar__value" :class="pnlClass(localClosedSummary.totalPnl)">
             {{ formatPnl(localClosedSummary.totalPnl) }}
@@ -69,9 +57,21 @@
           </span>
         </div>
         <div class="okx-account-pnl-bar__item">
-          <span class="okx-account-pnl-bar__label">本地合计盈亏</span>
-          <span class="okx-account-pnl-bar__value" :class="pnlClass(localCombinedPnl)">
-            {{ formatPnl(localCombinedPnl) }}
+          <span class="okx-account-pnl-bar__label">胜率</span>
+          <span class="okx-account-pnl-bar__value okx-account-pnl-bar__value--plain">
+            {{ localClosedTradeStats.winRateText }}
+          </span>
+        </div>
+        <div class="okx-account-pnl-bar__item">
+          <span class="okx-account-pnl-bar__label">多单数量</span>
+          <span class="okx-account-pnl-bar__value okx-account-pnl-bar__value--plain">
+            {{ localClosedTradeStats.longCount }}
+          </span>
+        </div>
+        <div class="okx-account-pnl-bar__item">
+          <span class="okx-account-pnl-bar__label">空单数量</span>
+          <span class="okx-account-pnl-bar__value okx-account-pnl-bar__value--plain">
+            {{ localClosedTradeStats.shortCount }}
           </span>
         </div>
         <div class="okx-account-pnl-bar__item okx-account-pnl-bar__item--muted">
@@ -85,96 +85,6 @@
 
     <el-card shadow="never" class="okx-account-card okx-account-card--tabs">
       <el-tabs v-model="activeTab" class="okx-account-tabs">
-        <el-tab-pane name="positions">
-          <template #label>
-            <span class="okx-account-tabs__label">
-              交易所持仓
-              <el-badge
-                :value="positionSummary.count"
-                :hidden="!positionSummary.count"
-                type="primary"
-                class="okx-account-tabs__badge"
-              />
-            </span>
-          </template>
-          <div class="okx-account-tab-body">
-            <div class="okx-account-tab-head">
-              <div class="okx-account-tab-head__meta">
-                <el-tag size="small" :type="overview.positionsOk ? 'success' : 'danger'" effect="plain">
-                  {{ overview.positionsOk ? 'OK' : overview.positionsCode || '—' }}
-                </el-tag>
-                <span class="okx-account-card__sub">SWAP 持仓 · 按盈亏绝对值排序</span>
-              </div>
-              <div class="okx-account-tab-head__stats">
-                <span class="stat-chip is-profit">盈 {{ positionSummary.profitCount }}</span>
-                <span class="stat-chip is-loss">亏 {{ positionSummary.lossCount }}</span>
-                <span class="stat-chip" :class="pnlClass(positionSummary.totalUpl)">
-                  合计 {{ formatPnl(positionSummary.totalUpl) }}
-                </span>
-              </div>
-            </div>
-            <div class="okx-account-table-wrap">
-              <el-table
-                :data="pagedPositions"
-                stripe
-                empty-text="交易所无持仓"
-                height="100%"
-                :row-class-name="positionRowClass"
-              >
-              <el-table-column prop="instId" label="合约" min-width="150" show-overflow-tooltip />
-              <el-table-column label="方向" width="96">
-                <template #default="{ row }">
-                  <el-tag
-                    size="small"
-                    effect="plain"
-                    :type="isLongSide(row.posSide, row.pos) ? 'success' : 'danger'"
-                  >
-                    {{ formatSide(row.posSide, row.pos) }}
-                  </el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column prop="pos" label="仓位" width="100" />
-              <el-table-column prop="avgPx" label="均价" min-width="110" />
-              <el-table-column prop="markPx" label="标记价" min-width="110" />
-              <el-table-column label="未实现盈亏" min-width="140" sortable :sort-method="sortByUpl">
-                <template #default="{ row }">
-                  <div class="pnl-block">
-                    <span class="pnl-cell pnl-cell--lg" :class="pnlClass(parseNum(row.upl))">
-                      {{ formatPnl(parseNum(row.upl)) }}
-                    </span>
-                    <span
-                      v-if="row.uplRatio != null && row.uplRatio !== ''"
-                      class="pnl-ratio"
-                      :class="pnlClass(parseNum(row.uplRatio))"
-                    >
-                      {{ formatRatio(parseNum(row.uplRatio)) }}
-                    </span>
-                  </div>
-                </template>
-              </el-table-column>
-              <el-table-column prop="lever" label="杠杆" width="72" />
-              <el-table-column prop="mgnMode" label="保证金" width="88" />
-              <el-table-column prop="notionalUsd" label="名义USD" min-width="110" />
-              <el-table-column label="开仓时间" min-width="160" show-overflow-tooltip>
-                <template #default="{ row }">
-                  {{ formatOkxTs(row.cTime) }}
-                </template>
-              </el-table-column>
-              </el-table>
-            </div>
-            <div class="okx-account-pager">
-              <el-pagination
-                v-model:current-page="posPage.current"
-                v-model:page-size="posPage.size"
-                :total="sortedPositions.length"
-                :page-sizes="[10, 20, 50]"
-                layout="total, sizes, prev, pager, next"
-                background
-              />
-            </div>
-          </div>
-        </el-tab-pane>
-
         <el-tab-pane name="localOrders">
           <template #label>
             <span class="okx-account-tabs__label">
@@ -202,7 +112,7 @@
                   @change="loadClosedOrders"
                 />
                 <span class="okx-account-card__sub">
-                  仅 CLOSED · 模拟盘 DEMO · 不含回测 · 开仓时间倒序
+                  仅 CLOSED · {{ overview.simulated ? 'DEMO' : 'LIVE' }} · 不含回测 · 开仓时间倒序
                 </span>
               </div>
               <div class="okx-account-tab-head__stats">
@@ -301,6 +211,106 @@
             </div>
           </div>
         </el-tab-pane>
+        <el-tab-pane name="positions">
+          <template #label>
+            <span class="okx-account-tabs__label">
+              交易所持仓
+              <el-badge
+                :value="positionSummary.count"
+                :hidden="!positionSummary.count"
+                type="primary"
+                class="okx-account-tabs__badge"
+              />
+            </span>
+          </template>
+          <div class="okx-account-tab-body">
+            <div class="okx-account-tab-head">
+              <div class="okx-account-tab-head__meta">
+                <el-tag size="small" :type="overview.positionsOk ? 'success' : 'danger'" effect="plain">
+                  {{ overview.positionsOk ? 'OK' : overview.positionsCode || '—' }}
+                </el-tag>
+                <span class="okx-account-card__sub">SWAP 持仓 · 按盈亏绝对值排序</span>
+              </div>
+              <div class="okx-account-tab-head__stats">
+                <span class="stat-chip is-profit">盈 {{ positionSummary.profitCount }}</span>
+                <span class="stat-chip is-loss">亏 {{ positionSummary.lossCount }}</span>
+                <span class="stat-chip" :class="pnlClass(positionSummary.totalUpl)">
+                  合计 {{ formatPnl(positionSummary.totalUpl) }}
+                </span>
+              </div>
+            </div>
+            <div class="okx-account-table-wrap">
+              <el-table
+                :data="pagedPositions"
+                stripe
+                empty-text="交易所无持仓"
+                height="100%"
+                :row-class-name="positionRowClass"
+              >
+              <el-table-column prop="instId" label="合约" min-width="150" show-overflow-tooltip />
+              <el-table-column label="方向" width="96">
+                <template #default="{ row }">
+                  <el-tag
+                    size="small"
+                    effect="plain"
+                    :type="isLongSide(row.posSide, row.pos) ? 'success' : 'danger'"
+                  >
+                    {{ formatSide(row.posSide, row.pos) }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="pos" label="仓位" width="100" />
+              <el-table-column prop="avgPx" label="均价" min-width="110" />
+              <el-table-column prop="markPx" label="标记价" min-width="110" />
+              <el-table-column
+                label="涨幅"
+                min-width="100"
+                sortable
+                :sort-method="sortByPxChange"
+              >
+                <template #default="{ row }">
+                  <span
+                    v-if="positionPxChangeRatio(row) != null"
+                    class="pnl-cell"
+                    :class="pnlClass(positionPxChangeRatio(row))"
+                  >
+                    {{ formatRatio(positionPxChangeRatio(row)!) }}
+                  </span>
+                  <span v-else class="pnl-cell pnl-cell--muted">—</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="未实现盈亏" min-width="140" sortable :sort-method="sortByUpl">
+                <template #default="{ row }">
+                  <div class="pnl-block">
+                    <span class="pnl-cell pnl-cell--lg" :class="pnlClass(parseNum(row.upl))">
+                      {{ formatPnl(parseNum(row.upl)) }}
+                    </span>
+                  </div>
+                </template>
+              </el-table-column>
+              <el-table-column prop="lever" label="杠杆" width="72" />
+              <el-table-column prop="mgnMode" label="保证金" width="88" />
+              <el-table-column prop="notionalUsd" label="名义USD" min-width="110" />
+              <el-table-column label="开仓时间" min-width="160" show-overflow-tooltip>
+                <template #default="{ row }">
+                  {{ formatOkxTs(row.cTime) }}
+                </template>
+              </el-table-column>
+              </el-table>
+            </div>
+            <div class="okx-account-pager">
+              <el-pagination
+                v-model:current-page="posPage.current"
+                v-model:page-size="posPage.size"
+                :total="sortedPositions.length"
+                :page-sizes="[10, 20, 50]"
+                layout="total, sizes, prev, pager, next"
+                background
+              />
+            </div>
+          </div>
+        </el-tab-pane>
+
       </el-tabs>
     </el-card>
   </div>
@@ -374,7 +384,7 @@ type LocalOrderRow = {
 };
 
 const loading = ref(false);
-const activeTab = ref<'positions' | 'localOrders'>('positions');
+const activeTab = ref<'positions' | 'localOrders'>('localOrders');
 const closedOrders = ref<ClosedOrderItem[]>([]);
 
 const posPage = reactive({ current: 1, size: 20 });
@@ -429,6 +439,15 @@ function formatRatio(v: number): string {
   return `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
 }
 
+/** 相对开仓均价的价格涨跌幅（多：(标记-均价)/均价；空反向） */
+function positionPxChangeRatio(row: Record<string, unknown>): number | null {
+  const avg = parseOptionalNum(row.avgPx);
+  const mark = parseOptionalNum(row.markPx);
+  if (avg == null || mark == null || avg === 0) return null;
+  const long = isLongSide(row.posSide, row.pos);
+  return long ? (mark - avg) / avg : (avg - mark) / avg;
+}
+
 function pnlClass(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v) || v === 0) return '';
   return v > 0 ? 'is-profit' : 'is-loss';
@@ -475,16 +494,6 @@ const usdtTotalEq = computed(() => {
   return eq != null && String(eq).trim() !== '' ? String(eq) : null;
 });
 
-const markPxByInst = computed(() => {
-  const map = new Map<string, number>();
-  for (const p of overview.exchangePositions || []) {
-    const instId = String(p.instId ?? '').trim();
-    const mark = parseOptionalNum(p.markPx);
-    if (instId && mark != null) map.set(instId, mark);
-  }
-  return map;
-});
-
 const sortedPositions = computed(() => {
   const list = [...(overview.exchangePositions || [])];
   list.sort((a, b) => Math.abs(parseNum(b.upl)) - Math.abs(parseNum(a.upl)));
@@ -502,66 +511,20 @@ const pagedPositions = computed(() => {
   return sortedPositions.value.slice(start, start + posPage.size);
 });
 
-function estimateOpenUpl(row: Record<string, unknown>): {
-  markPx: number | null;
-  displayPnl: number | null;
-  estUplRatio: number | null;
-} {
-  const instId = String(row.instId ?? '').trim();
-  const markPx = instId ? markPxByInst.value.get(instId) ?? null : null;
-  const openPrice = parseOptionalNum(row.openPrice);
-  if (markPx == null || openPrice == null || openPrice === 0) {
-    return { markPx, displayPnl: null, estUplRatio: null };
-  }
-
-  const long = isLongSide(row.side);
-  const ratio = long ? (markPx - openPrice) / openPrice : (openPrice - markPx) / openPrice;
-  const notional = parseOptionalNum(row.notional);
-  const size = parseOptionalNum(row.size);
-
-  let displayPnl: number | null = null;
-  if (notional != null && notional !== 0) displayPnl = notional * ratio;
-  else if (size != null) displayPnl = long ? size * (markPx - openPrice) : size * (openPrice - markPx);
-
-  return { markPx, displayPnl, estUplRatio: ratio };
-}
-
-/** 仅模拟盘：tradeEnv=DEMO；排除 LOCAL 回测与 LOCAL_HISTORY_BACKTEST */
-function isDemoPaperOrder(row: { tradeEnv?: unknown; type?: unknown }): boolean {
+/** 与当前 API 模式一致：simulated→DEMO，实盘→LIVE；排除回测 */
+function isCurrentEnvPaperOrder(row: { tradeEnv?: unknown; type?: unknown }): boolean {
   const env = String(row.tradeEnv ?? '').trim().toUpperCase();
   const type = String(row.type ?? '').trim().toUpperCase();
   if (type === 'LOCAL_HISTORY_BACKTEST') return false;
   if (env === 'LOCAL') return false;
-  return env === 'DEMO';
+  const want = overview.simulated ? 'DEMO' : 'LIVE';
+  return env === want;
 }
 
 function openTimeMs(row: { openTime?: unknown }): number {
   const t = dayjs(String(row.openTime ?? ''));
   return t.isValid() ? t.valueOf() : 0;
 }
-
-const localOpenRows = computed<LocalOrderRow[]>(() => {
-  return (overview.localOpenOrders || [])
-    .filter((row) => isDemoPaperOrder(row))
-    .map((row) => {
-      const est = estimateOpenUpl(row);
-      return {
-        status: 'OPEN' as const,
-        tradeEnv: row.tradeEnv,
-        type: row.type,
-        instId: row.instId,
-        side: row.side,
-        openPrice: row.openPrice,
-        size: row.size,
-        notional: row.notional,
-        openTime: row.openTime,
-        exchangeOrdId: row.exchangeOrdId,
-        markPx: est.markPx,
-        estUplRatio: est.estUplRatio,
-        displayPnl: est.displayPnl,
-      };
-    });
-});
 
 const localClosedRows = computed<LocalOrderRow[]>(() => {
   const fromApi = closedOrders.value;
@@ -591,7 +554,7 @@ const localClosedRows = computed<LocalOrderRow[]>(() => {
         displayPnl: parseOptionalNum(row.pnl),
       };
     })
-    .filter((r) => r.status === 'CLOSED' && isDemoPaperOrder(r));
+    .filter((r) => r.status === 'CLOSED' && isCurrentEnvPaperOrder(r));
 });
 
 /** 仅 CLOSED，按开仓时间倒序 */
@@ -604,11 +567,6 @@ const sortedLocalClosedOrders = computed(() => {
 const pagedLocalOrders = computed(() => {
   const start = (localPage.current - 1) * localPage.size;
   return sortedLocalClosedOrders.value.slice(start, start + localPage.size);
-});
-
-const localOpenSummary = computed(() => {
-  const s = summarizePnl(localOpenRows.value.map((r) => r.displayPnl));
-  return { count: localOpenRows.value.length, ...s };
 });
 
 const localClosedSummary = computed(() => {
@@ -627,9 +585,22 @@ const localClosedFeeSummary = computed(() => {
   return { fee, funding, total: fee + funding };
 });
 
-const localCombinedPnl = computed(
-  () => localOpenSummary.value.totalPnl + localClosedSummary.value.totalPnl,
-);
+/** CLOSED 胜率 / 多空数量（当前筛选范围内，与顶部环境一致） */
+const localClosedTradeStats = computed(() => {
+  const rows = localClosedRows.value;
+  let longCount = 0;
+  let shortCount = 0;
+  let wins = 0;
+  for (const r of rows) {
+    const s = String(r.side ?? '').toUpperCase();
+    if (s === 'SHORT' || s === 'SELL') shortCount++;
+    else longCount++;
+    if ((r.displayPnl ?? 0) > 0) wins++;
+  }
+  const total = rows.length;
+  const winRateText = total === 0 ? '—' : `${((wins / total) * 100).toFixed(1)}%`;
+  return { longCount, shortCount, wins, total, winRateText };
+});
 
 watch(
   () => sortedPositions.value.length,
@@ -656,6 +627,10 @@ watch(closedDateRange, () => {
 
 function sortByUpl(a: Record<string, string>, b: Record<string, string>) {
   return parseNum(a.upl) - parseNum(b.upl);
+}
+
+function sortByPxChange(a: Record<string, string>, b: Record<string, string>) {
+  return (positionPxChangeRatio(a) ?? 0) - (positionPxChangeRatio(b) ?? 0);
 }
 
 function sortByDisplayPnl(a: LocalOrderRow, b: LocalOrderRow) {
