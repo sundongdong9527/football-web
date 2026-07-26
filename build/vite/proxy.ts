@@ -3,22 +3,29 @@ import { ProxyOptions } from 'vite';
 
 type ProxyTargetList = Record<string, ProxyOptions>;
 
+const common: Pick<ProxyOptions, 'target' | 'changeOrigin'> = {
+  target: API_TARGET_URL,
+  changeOrigin: true,
+};
+
 const init: ProxyTargetList = {
-  // test
+  // CLOSED 全量对账：逐单请求 OKX，需数分钟
+  [`${API_BASE_URL}/okx/okxReconcileClosed`]: {
+    ...common,
+    timeout: 600_000,
+    proxyTimeout: 600_000,
+  },
+  [`${API_BASE_URL}/okx/okxReconcileClosedDemo`]: {
+    ...common,
+    timeout: 600_000,
+    proxyTimeout: 600_000,
+  },
+  // 其余接口：后端未启动时尽快失败
   [API_BASE_URL]: {
-    target: API_TARGET_URL,
-    changeOrigin: true,
-    /** 后端未启动时尽快失败，避免前端长时间 loading */
+    ...common,
     timeout: 15_000,
     proxyTimeout: 15_000,
-    //rewrite: (path) => path.replace(new RegExp(`^${API_BASE_URL}`), ''),
   },
-  // mock
-  // [MOCK_API_BASE_URL]: {
-  //   target: MOCK_API_TARGET_URL,
-  //   changeOrigin: true,
-  //   rewrite: (path) => path.replace(new RegExp(`^${MOCK_API_BASE_URL}`), '/hngz/api'),
-  // },
 };
 
 export default init;
