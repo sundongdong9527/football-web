@@ -22,6 +22,7 @@
             class="hist-sync-toolbar__range"
           />
           <el-checkbox-group v-model="barTypes" :disabled="running" class="hist-sync-toolbar__bars">
+            <el-checkbox value="1m">1m</el-checkbox>
             <el-checkbox value="5m">5m</el-checkbox>
             <el-checkbox value="15m">15m</el-checkbox>
             <el-checkbox value="1H">1H</el-checkbox>
@@ -135,6 +136,10 @@
             <span>{{ status.insertedRows }}</span>
           </div>
           <div class="hist-sync-stats__item">
+            <span class="hist-sync-stats__label">已跳过序列</span>
+            <span>{{ status.skippedSeries }}</span>
+          </div>
+          <div class="hist-sync-stats__item">
             <span class="hist-sync-stats__label">当前</span>
             <span>{{ status.currentInstId || '—' }} {{ status.currentBar || '' }}</span>
           </div>
@@ -194,6 +199,7 @@ type SyncStatus = {
   currentInstId?: string;
   currentBar?: string;
   insertedRows?: number;
+  skippedSeries?: number;
   startedAt?: string;
   finishedAt?: string;
   percent?: number;
@@ -229,6 +235,7 @@ const status = reactive<SyncStatus>({
   okInst: 0,
   failInst: 0,
   insertedRows: 0,
+  skippedSeries: 0,
   failedInstIds: [],
   recentLogs: [],
 });
@@ -305,6 +312,7 @@ function applyStatus(data?: SyncStatus) {
     currentInstId: data.currentInstId ?? '',
     currentBar: data.currentBar ?? '',
     insertedRows: Number(data.insertedRows ?? 0) || 0,
+    skippedSeries: Number(data.skippedSeries ?? 0) || 0,
     startedAt: data.startedAt ?? '',
     finishedAt: data.finishedAt ?? '',
     percent: Number(data.percent ?? 0) || 0,
