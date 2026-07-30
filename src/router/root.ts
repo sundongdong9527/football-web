@@ -102,6 +102,14 @@ export default [
         },
         component: () => import('@/views/home/okx-account/index.vue'),
       },
+      {
+        path: 'okx-history-sync',
+        name: 'okx-history-sync',
+        meta: {
+          title: 'K线拉取',
+        },
+        component: () => import('@/views/home/okx-history-sync/index.vue'),
+      },
     ],
   },
 ];

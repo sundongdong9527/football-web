@@ -6,8 +6,30 @@
           <h2 class="kline-panel__title">{{ chartTitle }}</h2>
           <p v-if="focusHint" class="kline-panel__hint">{{ focusHint }}</p>
         </div>
-        <div v-if="showAnalysisButton" class="kline-panel__head-actions">
-          <el-button type="primary" plain size="small" @click="emit('analyze')">分析</el-button>
+        <div
+          v-if="showBarTypeSwitcher || showAnalysisButton"
+          class="kline-panel__head-actions"
+        >
+          <el-radio-group
+            v-if="showBarTypeSwitcher"
+            :model-value="barType"
+            size="small"
+            class="kline-panel__bar-switch"
+            @update:model-value="onBarTypeChange"
+          >
+            <el-radio-button value="1h">1h</el-radio-button>
+            <el-radio-button value="15m">15m</el-radio-button>
+            <el-radio-button value="5m">5m</el-radio-button>
+          </el-radio-group>
+          <el-button
+            v-if="showAnalysisButton"
+            type="primary"
+            plain
+            size="small"
+            @click="emit('analyze')"
+          >
+            分析
+          </el-button>
         </div>
       </div>
       <div class="kline-panel__legend">
@@ -46,8 +68,10 @@ const OKX_RISE = '#0ECB81';
 const OKX_FALL = '#F5465C';
 /** 量价比 = |成交量 / ((高−低)/低)| / 该除数 */
 const VOLUME_PRICE_RATIO_DIVISOR = 1000;
-/** 与回测/订单详情峰检测一致：klineData 前段为信号窗口（201 根 15m） */
-const SIGNAL_WINDOW_BARS = 201;
+/** 默认信号窗口长度（15m 详情）；实际以详情 signalBarCount 为准 */
+const DEFAULT_SIGNAL_WINDOW_BARS = 201;
+
+type ChartBarType = '1h' | '15m' | '5m';
 /** 三格布局：K 线 60% / 成交量 20% / 量价比 20%（仅 showVolumePriceRatioChart 时） */
 const CHART_GRID_LEFT = 56;
 const CHART_GRID_RIGHT = 28;
@@ -93,6 +117,9 @@ interface TradeDetail {
   closeTime?: string | null;
   openPrice?: number | string | null;
   closePrice?: number | string | null;
+  barType?: string | null;
+  /** 开仓前信号窗口 K 根数（klineData 前段） */
+  signalBarCount?: number | string | null;
   klineData?: DetailKlineItem[];
   allPeaks?: DetailPeakItem[];
   allValleys?: DetailPeakItem[];
@@ -128,6 +155,10 @@ const props = withDefaults(
     showLargePeakLine?: boolean;
     /** 起止点标注文案：trade=开/平，rally=起/终 */
     markerLabelMode?: 'trade' | 'rally';
+    /** 交易记录：展示 1h/15m/5m 切换 */
+    showBarTypeSwitcher?: boolean;
+    /** 当前 K 线周期 */
+    barType?: ChartBarType;
   }>(),
   {
     chartTitle: '行情走势',
@@ -137,6 +168,8 @@ const props = withDefaults(
     showVolumePriceRatioChart: true,
     showLargePeakLine: false,
     markerLabelMode: 'trade',
+    showBarTypeSwitcher: false,
+    barType: '15m',
   },
 );
 
@@ -145,7 +178,22 @@ const markerCloseLegend = computed(() => (props.markerLabelMode === 'rally' ? '�
 
 const emit = defineEmits<{
   analyze: [];
+  'update:barType': [value: ChartBarType];
 }>();
+
+function onBarTypeChange(v: string | number | boolean | undefined) {
+  const next = String(v ?? '');
+  if (next === '1h' || next === '15m' || next === '5m') {
+    emit('update:barType', next);
+  }
+}
+
+const signalWindowBars = computed(() => {
+  const raw = props.detail?.signalBarCount;
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  if (Number.isFinite(n) && n > 0) return Math.floor(n);
+  return DEFAULT_SIGNAL_WINDOW_BARS;
+});
 
 const chartRef = ref<HTMLElement | null>(null);
 const chart = shallowRef<ECharts | null>(null);
@@ -244,7 +292,7 @@ function buildKlineTooltipHtml(
 
   if (vprMean != null && Number.isFinite(vprMean)) {
     parts.push(
-      `<p class="kline-tip__row"><span class="kline-tip__label">量价比均值</span><span class="kline-tip__vpr">${formatVolumePriceRatio(vprMean)}</span><span class="kline-tip__hint">（前 ${SIGNAL_WINDOW_BARS} 根信号 K，不含开仓后 K）</span></p>`,
+      `<p class="kline-tip__row"><span class="kline-tip__label">量价比均值</span><span class="kline-tip__vpr">${formatVolumePriceRatio(vprMean)}</span><span class="kline-tip__hint">（前 ${signalWindowBars.value} 根信号 K，不含开仓后 K）</span></p>`,
     );
   }
 
@@ -558,9 +606,9 @@ function extractVprValue(item: { value: number } | null | undefined): number | n
   return Number.isFinite(v) ? v : null;
 }
 
-/** 信号窗口（klineData 前 {@link SIGNAL_WINDOW_BARS} 根）内有效量价比算术平均，不含开仓后追加 K */
+/** 信号窗口（klineData 前 signalBarCount 根）内有效量价比算术平均，不含开仓后追加 K */
 function computeVprMeanFromSignalWindow(bars: KlineBarRow[]): number | null {
-  const head = bars.slice(0, Math.min(SIGNAL_WINDOW_BARS, bars.length));
+  const head = bars.slice(0, Math.min(signalWindowBars.value, bars.length));
   return computeVprMean(buildVolumePriceRatioBarData(head));
 }
 
@@ -1147,6 +1195,10 @@ watch(
   align-items: center;
   gap: 8px;
   margin-left: auto;
+}
+
+.kline-panel__bar-switch {
+  flex-shrink: 0;
 }
 
 .kline-panel__analysis-slot {

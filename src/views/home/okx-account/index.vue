@@ -25,9 +25,22 @@
             class="okx-account-date-range"
             @change="onClosedDateRangeChange"
           />
-          <el-button :loading="reconciling" @click="reconcileClosedDemo">
-            CLOSED 对账
-          </el-button>
+          <el-select
+            v-model="filterInstId"
+            clearable
+            filterable
+            placeholder="全部代币"
+            size="default"
+            class="okx-account-inst-select"
+          >
+            <el-option label="全部代币" value="" />
+            <el-option
+              v-for="id in closedInstOptions"
+              :key="id"
+              :label="id"
+              :value="id"
+            />
+          </el-select>
           <el-button type="primary" :loading="loading" @click="refreshAll">查询</el-button>
         </div>
       </div>
@@ -140,9 +153,18 @@
                 <div ref="pnlRatioChartRef" class="okx-stats-chart"></div>
               </div>
               <div class="okx-stats-card">
-                <div class="okx-stats-card__title">多空占比</div>
-                <div class="okx-stats-card__hint">按笔数统计做多 / 做空</div>
-                <div ref="sideRatioChartRef" class="okx-stats-chart"></div>
+                <div class="okx-stats-card__title">多空胜率</div>
+                <div class="okx-stats-card__hint">多单 / 空单各自胜负笔数占比</div>
+                <div class="okx-stats-dual-pie">
+                  <div class="okx-stats-dual-pie__item">
+                    <div class="okx-stats-dual-pie__label">多单胜率</div>
+                    <div ref="longWinChartRef" class="okx-stats-chart okx-stats-chart--half"></div>
+                  </div>
+                  <div class="okx-stats-dual-pie__item">
+                    <div class="okx-stats-dual-pie__label">空单胜率</div>
+                    <div ref="shortWinChartRef" class="okx-stats-chart okx-stats-chart--half"></div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -189,7 +211,18 @@
                 :row-class-name="localOrderRowClass"
               >
             <el-table-column prop="tradeEnv" label="环境" width="88" />
-            <el-table-column prop="instId" label="合约" min-width="140" show-overflow-tooltip />
+            <el-table-column prop="instId" label="合约" min-width="140" show-overflow-tooltip>
+              <template #default="{ row }">
+                <button
+                  type="button"
+                  class="okx-inst-link"
+                  :disabled="!String(row.instId ?? '').trim()"
+                  @click="openTradeRecord(row)"
+                >
+                  {{ row.instId || '—' }}
+                </button>
+              </template>
+            </el-table-column>
             <el-table-column label="方向" width="96">
               <template #default="{ row }">
                 <el-tag
@@ -201,10 +234,14 @@
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="openPrice" label="开仓价" min-width="100" />
+            <el-table-column label="开仓价" min-width="100">
+              <template #default="{ row }">
+                {{ formatDecimal4(row.openPrice) }}
+              </template>
+            </el-table-column>
             <el-table-column label="平仓价" min-width="110">
               <template #default="{ row }">
-                {{ row.closePrice != null && row.closePrice !== '' ? row.closePrice : '—' }}
+                {{ formatDecimal4(row.closePrice) }}
               </template>
             </el-table-column>
             <el-table-column label="平仓收益" min-width="110" sortable :sort-method="sortByClosingPnl">
@@ -298,7 +335,18 @@
                 height="100%"
                 :row-class-name="positionRowClass"
               >
-              <el-table-column prop="instId" label="合约" min-width="150" show-overflow-tooltip />
+              <el-table-column prop="instId" label="合约" min-width="150" show-overflow-tooltip>
+                <template #default="{ row }">
+                  <button
+                    type="button"
+                    class="okx-inst-link"
+                    :disabled="!String(row.instId ?? '').trim()"
+                    @click="openPositionTradeRecord(row)"
+                  >
+                    {{ row.instId || '—' }}
+                  </button>
+                </template>
+              </el-table-column>
               <el-table-column label="方向" width="96">
                 <template #default="{ row }">
                   <el-tag
@@ -330,6 +378,28 @@
                   <span v-else class="pnl-cell pnl-cell--muted">—</span>
                 </template>
               </el-table-column>
+              <el-table-column label="止盈涨幅" min-width="100">
+                <template #default="{ row }">
+                  <span
+                    v-if="positionTpRatio(row) != null"
+                    class="pnl-cell is-profit"
+                  >
+                    {{ formatRatio(positionTpRatio(row)!) }}
+                  </span>
+                  <span v-else class="pnl-cell pnl-cell--muted">—</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="预计盈利" min-width="110">
+                <template #default="{ row }">
+                  <span
+                    v-if="positionExpectedProfit(row) != null"
+                    class="pnl-cell is-profit"
+                  >
+                    {{ formatPnl(positionExpectedProfit(row)) }}
+                  </span>
+                  <span v-else class="pnl-cell pnl-cell--muted">—</span>
+                </template>
+              </el-table-column>
               <el-table-column label="未实现盈亏" min-width="140" sortable :sort-method="sortByUpl">
                 <template #default="{ row }">
                   <div class="pnl-block">
@@ -340,8 +410,11 @@
                 </template>
               </el-table-column>
               <el-table-column prop="lever" label="杠杆" width="72" />
-              <el-table-column prop="mgnMode" label="保证金" width="88" />
-              <el-table-column prop="notionalUsd" label="名义USD" min-width="110" />
+              <el-table-column label="名义USD" min-width="110">
+                <template #default="{ row }">
+                  {{ formatNotional1(row.notionalUsd) }}
+                </template>
+              </el-table-column>
               <el-table-column label="开仓时间" min-width="160" show-overflow-tooltip>
                 <template #default="{ row }">
                   {{ formatOkxTs(row.cTime) }}
@@ -395,6 +468,8 @@ import { post } from '@/utils/http/axios';type AccountOverview = {
 };
 
 type ClosedOrderItem = {
+  id?: string | number;
+  idStr?: string;
   instId?: string;
   side?: string;
   status?: string;
@@ -419,6 +494,7 @@ type ClosedOrderItem = {
 
 type LocalOrderRow = {
   status: 'OPEN' | 'CLOSED';
+  id?: string;
   tradeEnv?: unknown;
   type?: unknown;
   instId?: unknown;
@@ -444,9 +520,10 @@ type LocalOrderRow = {
 };
 
 const loading = ref(false);
-const reconciling = ref(false);
 const activeTab = ref<'positions' | 'localOrders' | 'stats'>('stats');
 const closedOrders = ref<ClosedOrderItem[]>([]);
+/** 空字符串=全部代币；筛选影响顶部汇总 / 统计图 / 本地订单 */
+const filterInstId = ref('');
 const router = useRouter();
 const posPage = reactive({ current: 1, size: 20 });
 const localPage = reactive({ current: 1, size: 20 });
@@ -454,12 +531,14 @@ const localPage = reactive({ current: 1, size: 20 });
 const equityChartRef = ref<HTMLElement | null>(null);
 const dailyCountChartRef = ref<HTMLElement | null>(null);
 const pnlRatioChartRef = ref<HTMLElement | null>(null);
-const sideRatioChartRef = ref<HTMLElement | null>(null);
+const longWinChartRef = ref<HTMLElement | null>(null);
+const shortWinChartRef = ref<HTMLElement | null>(null);
 
 let equityChart: ECharts | null = null;
 let dailyCountChart: ECharts | null = null;
 let pnlRatioChart: ECharts | null = null;
-let sideRatioChart: ECharts | null = null;
+let longWinChart: ECharts | null = null;
+let shortWinChart: ECharts | null = null;
 function defaultClosedRange(): [string, string] {
   const end = dayjs().format('YYYY-MM-DD');
   const start = dayjs().startOf('month').format('YYYY-MM-DD');
@@ -505,10 +584,17 @@ function formatFee2(v: number | null | undefined): string {
   return `${t >= 0 ? '+' : ''}${t.toFixed(2)}`;
 }
 
-/** 表格行：手续费 / 资金费仍尽量保留原精度 */
+/** 表格：最多 4 位小数（去尾零） */
+function formatDecimal4(v: unknown): string {
+  const n = parseOptionalNum(v);
+  if (n == null || !Number.isFinite(n)) return '—';
+  return n.toFixed(4).replace(/\.?0+$/, '') || '0';
+}
+
+/** 表格行：手续费 / 资金费最多 4 位小数 */
 function formatFee(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return '—';
-  const fixed = v.toFixed(8).replace(/\.?0+$/, '');
+  const fixed = v.toFixed(4).replace(/\.?0+$/, '') || '0';
   const n = Number(fixed);
   return `${n >= 0 ? '+' : ''}${fixed}`;
 }
@@ -532,6 +618,12 @@ function formatRatio(v: number): string {
   return `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
 }
 
+function formatNotional1(v: unknown): string {
+  const n = parseOptionalNum(v);
+  if (n == null) return '—';
+  return n.toFixed(1);
+}
+
 /** 相对开仓均价的价格涨跌幅（多：(标记-均价)/均价；空反向） */
 function positionPxChangeRatio(row: Record<string, unknown>): number | null {
   const avg = parseOptionalNum(row.avgPx);
@@ -539,6 +631,21 @@ function positionPxChangeRatio(row: Record<string, unknown>): number | null {
   if (avg == null || mark == null || avg === 0) return null;
   const long = isLongSide(row.posSide, row.pos);
   return long ? (mark - avg) / avg : (avg - mark) / avg;
+}
+
+/** 本地 OPEN 单的止盈涨幅（up 字段，小数） */
+function positionTpRatio(row: Record<string, unknown>): number | null {
+  const instId = String(row.instId ?? '').trim();
+  if (!instId) return null;
+  return tpRatioByInst.value.get(instId) ?? null;
+}
+
+/** 预计盈利 ≈ 名义USD × 止盈涨幅 */
+function positionExpectedProfit(row: Record<string, unknown>): number | null {
+  const tp = positionTpRatio(row);
+  const notional = parseOptionalNum(row.notionalUsd);
+  if (tp == null || notional == null) return null;
+  return notional * tp;
 }
 
 function pnlClass(v: number | null | undefined): string {
@@ -632,7 +739,7 @@ function openTimeMs(row: { openTime?: unknown }): number {
   return t.isValid() ? t.valueOf() : 0;
 }
 
-const localClosedRows = computed<LocalOrderRow[]>(() => {
+const localClosedRowsAll = computed<LocalOrderRow[]>(() => {
   const fromApi = closedOrders.value;
   const fromOverview = overview.localClosedOrders || [];
   const source = fromApi.length ? fromApi : fromOverview;
@@ -642,6 +749,7 @@ const localClosedRows = computed<LocalOrderRow[]>(() => {
       const status = String(row.status ?? 'CLOSED').toUpperCase() === 'OPEN' ? 'OPEN' : 'CLOSED';
       return {
         status: status as 'OPEN' | 'CLOSED',
+        id: String((row as ClosedOrderItem).idStr ?? (row as ClosedOrderItem).id ?? '').trim() || undefined,
         tradeEnv: (row as ClosedOrderItem).tradeEnv,
         type: (row as ClosedOrderItem).type,
         instId: row.instId,
@@ -662,6 +770,37 @@ const localClosedRows = computed<LocalOrderRow[]>(() => {
       };
     })
     .filter((r) => r.status === 'CLOSED' && isCurrentEnvPaperOrder(r));
+});
+
+/** 代币下拉选项（未选代币前的全量 CLOSED） */
+const closedInstOptions = computed(() => {
+  const set = new Set<string>();
+  for (const r of localClosedRowsAll.value) {
+    const id = String(r.instId ?? '').trim();
+    if (id) set.add(id);
+  }
+  return [...set].sort((a, b) => a.localeCompare(b));
+});
+
+const localClosedRows = computed<LocalOrderRow[]>(() => {
+  const want = String(filterInstId.value ?? '').trim();
+  if (!want) return localClosedRowsAll.value;
+  return localClosedRowsAll.value.filter((r) => String(r.instId ?? '').trim() === want);
+});
+
+/** 交易所持仓 ← 本地 OPEN 的止盈幅度 up */
+const tpRatioByInst = computed(() => {
+  const map = new Map<string, number>();
+  for (const row of overview.localOpenOrders || []) {
+    if (!isCurrentEnvPaperOrder(row)) continue;
+    const status = String((row as { status?: unknown }).status ?? 'OPEN').toUpperCase();
+    if (status !== 'OPEN') continue;
+    const instId = String((row as { instId?: unknown }).instId ?? '').trim();
+    const up = parseOptionalNum((row as { up?: unknown }).up);
+    if (!instId || up == null || !(up > 0)) continue;
+    map.set(instId, up);
+  }
+  return map;
 });
 
 /** 仅 CLOSED，按开仓时间倒序 */
@@ -838,37 +977,6 @@ async function refreshAll() {
   }
 }
 
-/** 用 OKX positions-history 回填 MultiTf CLOSED：平仓收益/盈亏/手续费/资金费 */
-async function reconcileClosedDemo() {
-  reconciling.value = true;
-  try {
-    // 全量对账逐单打 OKX，约百笔需数分钟；勿用默认 15s
-    const res = await post<{
-      data?: {
-        scanned?: number;
-        fixed?: number;
-        unchanged?: number;
-        miss?: number;
-      };
-    }>({
-      url: '/okx/okxReconcileClosed',
-      data: {},
-      timeout: 600_000,
-    });
-    const d = (res as any)?.data ?? {};
-    ElMessage.success(
-      `对账完成：扫描 ${d.scanned ?? 0} · 更正 ${d.fixed ?? 0} · 未变 ${d.unchanged ?? 0} · 失败 ${d.miss ?? 0}`,
-    );
-    await loadClosedOrders();
-    await nextTick();
-    renderStatsCharts();
-  } catch (e: any) {
-    ElMessage.error(e?.message || 'CLOSED 对账失败');
-  } finally {
-    reconciling.value = false;
-  }
-}
-
 function closeTimeMs(row: LocalOrderRow): number {
   const t = dayjs(String(row.closeTime ?? ''));
   return t.isValid() ? t.valueOf() : 0;
@@ -945,6 +1053,42 @@ function onDailyCountBarClick(params: unknown) {
   window.open(resolved.href, '_blank', 'noopener,noreferrer');
 }
 
+/** 本地 CLOSED 订单：点合约名 → 交易记录（按平仓日 + 订单 id / 合约） */
+function openTradeRecord(row: LocalOrderRow) {
+  const instId = String(row.instId ?? '').trim();
+  if (!instId) return;
+  const close = dayjs(String(row.closeTime ?? ''));
+  const open = dayjs(String(row.openTime ?? ''));
+  const date = close.isValid()
+    ? close.format('YYYY-MM-DD')
+    : open.isValid()
+      ? open.format('YYYY-MM-DD')
+      : dayjs().format('YYYY-MM-DD');
+  const orderId = String(row.id ?? '').trim();
+  const query: Record<string, string> = { date, instId };
+  if (orderId) query.orderId = orderId;
+  const resolved = router.resolve({ name: 'trade-record', query });
+  window.open(resolved.href, '_blank', 'noopener,noreferrer');
+}
+
+/** 交易所持仓：点合约名 → 交易记录（优先匹配本地 OPEN，按开仓日 + 订单 id） */
+function openPositionTradeRecord(row: Record<string, unknown>) {
+  const instId = String(row.instId ?? '').trim();
+  if (!instId) return;
+  const local = (overview.localOpenOrders || []).find((o) => {
+    const id = String((o as { instId?: unknown }).instId ?? '').trim();
+    const status = String((o as { status?: unknown }).status ?? 'OPEN').toUpperCase();
+    return id === instId && status === 'OPEN';
+  }) as Record<string, unknown> | undefined;
+  const open = dayjs(String(local?.openTime ?? ''));
+  const date = open.isValid() ? open.format('YYYY-MM-DD') : dayjs().format('YYYY-MM-DD');
+  const orderId = String(local?.id ?? '').trim();
+  const query: Record<string, string> = { date, instId };
+  if (orderId) query.orderId = orderId;
+  const resolved = router.resolve({ name: 'trade-record', query });
+  window.open(resolved.href, '_blank', 'noopener,noreferrer');
+}
+
 const monthlyPnlMonthLabel = computed(() => dayjs().format('YYYY-MM'));
 
 /** 当月每日已实现盈亏（按平仓日汇总；无成交日为 0） */
@@ -972,17 +1116,33 @@ function buildMonthlyDailyPnlCurve() {
   return { labels, values, monthLabel: monthStart.format('YYYY-MM') };
 }
 
-function buildSideRatioPie() {
-  let longCount = 0;
-  let shortCount = 0;
+function buildSideWinPies() {
+  let longWin = 0;
+  let longLoss = 0;
+  let shortWin = 0;
+  let shortLoss = 0;
   for (const r of localClosedRows.value) {
-    if (isLongSide(r.side)) longCount++;
-    else shortCount++;
+    const win = (r.displayPnl ?? 0) > 0;
+    if (isLongSide(r.side)) {
+      if (win) longWin++;
+      else longLoss++;
+    } else if (win) shortWin++;
+    else shortLoss++;
   }
-  return [
-    { name: '做多', value: longCount },
-    { name: '做空', value: shortCount },
-  ].filter((x) => x.value > 0);
+  return {
+    long: [
+      { name: '盈利', value: longWin },
+      { name: '亏损', value: longLoss },
+    ].filter((x) => x.value > 0),
+    short: [
+      { name: '盈利', value: shortWin },
+      { name: '亏损', value: shortLoss },
+    ].filter((x) => x.value > 0),
+    longTotal: longWin + longLoss,
+    shortTotal: shortWin + shortLoss,
+    longWin,
+    shortWin,
+  };
 }
 
 function emptyGraphic(text = '暂无数据') {
@@ -996,6 +1156,38 @@ function emptyGraphic(text = '暂无数据') {
   ];
 }
 
+function pieWinRateOption(
+  data: Array<{ name: string; value: number }>,
+  total: number,
+  wins: number,
+  emptyText: string,
+) {
+  const rate = total === 0 ? '—' : `${((wins / total) * 100).toFixed(1)}%`;
+  return {
+    tooltip: { trigger: 'item' as const },
+    color: ['#0ecb81', '#f5465c'],
+    title: {
+      text: rate,
+      left: 'center',
+      top: '40%',
+      textStyle: { fontSize: 16, fontWeight: 600, color: '#303133' },
+      subtext: total ? `${wins}/${total}` : '',
+      subtextStyle: { fontSize: 11, color: '#909399' },
+    },
+    series: [
+      {
+        type: 'pie' as const,
+        radius: ['46%', '72%'],
+        center: ['50%', '48%'],
+        data,
+        label: { show: false },
+        emphasis: { label: { show: true, formatter: '{b}: {c}' } },
+      },
+    ],
+    graphic: data.length ? [] : emptyGraphic(emptyText),
+  };
+}
+
 function ensureStatsCharts() {
   if (equityChartRef.value && !equityChart) equityChart = echarts.init(equityChartRef.value);
   if (dailyCountChartRef.value && !dailyCountChart) {
@@ -1005,8 +1197,11 @@ function ensureStatsCharts() {
   if (pnlRatioChartRef.value && !pnlRatioChart) {
     pnlRatioChart = echarts.init(pnlRatioChartRef.value);
   }
-  if (sideRatioChartRef.value && !sideRatioChart) {
-    sideRatioChart = echarts.init(sideRatioChartRef.value);
+  if (longWinChartRef.value && !longWinChart) {
+    longWinChart = echarts.init(longWinChartRef.value);
+  }
+  if (shortWinChartRef.value && !shortWinChart) {
+    shortWinChart = echarts.init(shortWinChartRef.value);
   }
 }
 
@@ -1150,26 +1345,13 @@ function renderStatsCharts() {
     { notMerge: true },
   );
 
-  const sidePie = buildSideRatioPie();
-  sideRatioChart?.setOption(
-    {
-      tooltip: { trigger: 'item' },
-      legend: { bottom: 0, textStyle: { color: '#606266' } },
-      color: ['#0ecb81', '#f5465c'],
-      series: [
-        {
-          type: 'pie',
-          radius: ['38%', '68%'],
-          center: ['50%', '44%'],
-          data: sidePie,
-          label: {
-            formatter: (p: { name: string; value: number; percent: number }) =>
-              `${p.name}: ${p.value} (${p.percent.toFixed(1)}%)`,
-          },
-        },
-      ],
-      graphic: sidePie.length ? [] : emptyGraphic(),
-    },
+  const sideWins = buildSideWinPies();
+  longWinChart?.setOption(
+    pieWinRateOption(sideWins.long, sideWins.longTotal, sideWins.longWin, '暂无多单'),
+    { notMerge: true },
+  );
+  shortWinChart?.setOption(
+    pieWinRateOption(sideWins.short, sideWins.shortTotal, sideWins.shortWin, '暂无空单'),
     { notMerge: true },
   );
 
@@ -1177,7 +1359,8 @@ function renderStatsCharts() {
     equityChart?.resize();
     dailyCountChart?.resize();
     pnlRatioChart?.resize();
-    sideRatioChart?.resize();
+    longWinChart?.resize();
+    shortWinChart?.resize();
   });
 }
 
@@ -1186,11 +1369,13 @@ function disposeStatsCharts() {
   equityChart?.dispose();
   dailyCountChart?.dispose();
   pnlRatioChart?.dispose();
-  sideRatioChart?.dispose();
+  longWinChart?.dispose();
+  shortWinChart?.dispose();
   equityChart = null;
   dailyCountChart = null;
   pnlRatioChart = null;
-  sideRatioChart = null;
+  longWinChart = null;
+  shortWinChart = null;
 }
 
 function onStatsResize() {
@@ -1198,7 +1383,8 @@ function onStatsResize() {
   equityChart?.resize();
   dailyCountChart?.resize();
   pnlRatioChart?.resize();
-  sideRatioChart?.resize();
+  longWinChart?.resize();
+  shortWinChart?.resize();
 }
 
 watch(activeTab, async (tab) => {
@@ -1213,6 +1399,16 @@ watch(
     if (activeTab.value === 'stats') renderStatsCharts();
   },
 );
+
+watch(filterInstId, () => {
+  localPage.current = 1;
+});
+
+watch(closedInstOptions, (opts) => {
+  if (filterInstId.value && !opts.includes(filterInstId.value)) {
+    filterInstId.value = '';
+  }
+});
 
 onMounted(() => {
   refreshAll();
@@ -1328,6 +1524,10 @@ onBeforeUnmount(() => {
   width: 260px;
 }
 
+.okx-account-inst-select {
+  width: 200px;
+}
+
 .okx-account-card--tabs {
   flex: 1;
   min-height: 0;
@@ -1420,6 +1620,33 @@ onBeforeUnmount(() => {
 .okx-stats-chart {
   flex: 1;
   min-height: 160px;
+  width: 100%;
+}
+
+.okx-stats-dual-pie {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.okx-stats-dual-pie__item {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.okx-stats-dual-pie__label {
+  text-align: center;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  flex-shrink: 0;
+}
+
+.okx-stats-chart--half {
+  flex: 1;
+  min-height: 140px;
   width: 100%;
 }
 
@@ -1534,6 +1761,29 @@ onBeforeUnmount(() => {
 .pnl-cell--muted {
   color: var(--el-text-color-placeholder);
   font-weight: 400;
+}
+
+.okx-inst-link {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: none;
+  color: var(--el-color-primary);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.okx-inst-link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.okx-inst-link:disabled {
+  color: inherit;
+  cursor: default;
 }
 
 .pnl-ratio {
