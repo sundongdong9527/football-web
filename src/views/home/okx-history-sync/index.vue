@@ -26,6 +26,7 @@
             <el-checkbox value="5m">5m</el-checkbox>
             <el-checkbox value="15m">15m</el-checkbox>
             <el-checkbox value="1H">1H</el-checkbox>
+            <el-checkbox value="1D">1D</el-checkbox>
           </el-checkbox-group>
           <div class="hist-sync-toolbar__vol">
             <span class="hist-sync-toolbar__muted">门槛</span>

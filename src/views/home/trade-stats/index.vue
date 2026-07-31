@@ -47,7 +47,7 @@
         <div class="stats-card__value">{{ summary.closedTrades }}</div>
       </el-card>
       <el-card shadow="hover" class="stats-card">
-        <div class="stats-card__label">总盈亏</div>
+        <div class="stats-card__label">价差盈亏合计</div>
         <div class="stats-card__value" :class="summary.totalPnl >= 0 ? 'rise' : 'fall'">
           {{ formatMoney(summary.totalPnl) }}
         </div>
@@ -57,11 +57,11 @@
         <div class="stats-card__value fall">{{ formatCost(summary.totalFee) }}</div>
       </el-card>
       <el-card shadow="hover" class="stats-card">
-        <div class="stats-card__label">滑点费用</div>
-        <div class="stats-card__value fall">{{ formatCost(summary.totalSlip) }}</div>
+        <div class="stats-card__label">平仓滑点</div>
+        <div class="stats-card__value fall">{{ formatCost(summary.totalSlipClose) }}</div>
       </el-card>
       <el-card shadow="hover" class="stats-card">
-        <div class="stats-card__label">净利润</div>
+        <div class="stats-card__label">扣费后合计</div>
         <div class="stats-card__value" :class="summary.netProfit >= 0 ? 'rise' : 'fall'">
           {{ formatMoney(summary.netProfit) }}
         </div>
@@ -86,30 +86,15 @@
         <div ref="trendRef" class="chart"></div>
       </el-card>
       <el-card shadow="never" class="chart-card chart-card--daily-count">
-        <template #header>
-          <div class="chart-card__header-row">
-            <span>每日交易次数</span>
-            <span class="chart-card__hint">堆叠：蓝=盈利笔数，黄=亏损笔数，灰=持平；点击柱子在新标签页打开该日交易记录</span>
-          </div>
-        </template>
+        <template #header>每日交易次数</template>
         <div ref="dailyCountRef" class="chart chart--bar-clickable"></div>
       </el-card>
       <el-card shadow="never" class="chart-card">
-        <template #header>
-          <div class="chart-card__header-row">
-            <span>止盈时间分析</span>
-            <span class="chart-card__hint">{{ takeProfitTimeHint }}</span>
-          </div>
-        </template>
+        <template #header>止盈时间分析</template>
         <div ref="takeProfitTimeRef" class="chart"></div>
       </el-card>
       <el-card shadow="never" class="chart-card">
-        <template #header>
-          <div class="chart-card__header-row">
-            <span>止损时间分析</span>
-            <span class="chart-card__hint">{{ stopLossTimeHint }}</span>
-          </div>
-        </template>
+        <template #header>止损时间分析</template>
         <div ref="stopLossTimeRef" class="chart"></div>
       </el-card>
     </section>
@@ -131,7 +116,7 @@
       回测区间：{{ backtestConfirmRange.start }} 至 {{ backtestConfirmRange.end }}
     </p>
     <p class="backtest-confirm-dialog__hint">
-      将仅删除本回测区间内的订单（开仓或平仓落在区间内）及残留持仓，区外历史单保留并重算资金；关闭的条件不参与门禁。
+      将清空全部本地回测订单，并把回测资金重置为初始本金 1000；仅按所选区间重新跑仓。
     </p>
     <p class="backtest-strategy-hint">策略开关为服务端临时配置，重启后端后恢复默认（不落库）。</p>
     <div v-loading="strategySwitchesLoading" class="backtest-strategy-list">
@@ -411,8 +396,6 @@ const pnlRatioPieRef = ref<HTMLElement | null>(null);
 const dailyCountRef = ref<HTMLElement | null>(null);
 const takeProfitTimeRef = ref<HTMLElement | null>(null);
 const stopLossTimeRef = ref<HTMLElement | null>(null);
-const takeProfitTimeHint = ref('统计止盈订单持仓时长（按订单自动划分 4 段）');
-const stopLossTimeHint = ref('统计止损订单持仓时长（按订单自动划分 4 段）');
 
 const router = useRouter();
 
@@ -458,17 +441,18 @@ const summary = computed(() => {
   let totalPnl = 0;
   let closedWin = 0;
   let totalFee = 0;
-  let totalSlip = 0;
+  let totalSlipClose = 0;
   for (const r of list) {
     const pnl = parseNum(r.pnl);
     totalPnl += pnl;
     totalFee += parseNum(r.feeOpen) + parseNum(r.feeClose);
-    totalSlip += parseNum(r.slipOpen) + parseNum(r.slipClose);
+    // 开仓滑点已打进成交价→价差盈亏，这里只扣平仓滑点，避免双计
+    totalSlipClose += parseNum(r.slipClose);
     if (pnl > 0) closedWin += 1;
   }
   const winRate = closedTrades ? (closedWin * 100) / closedTrades : 0;
-  const netProfit = totalPnl - totalFee - totalSlip;
-  return { totalPnl, closedTrades, winRate, totalFee, totalSlip, netProfit };
+  const netProfit = totalPnl - totalFee - totalSlipClose;
+  return { totalPnl, closedTrades, winRate, totalFee, totalSlipClose, netProfit };
 });
 
 function buildDailyPnlSeries() {
@@ -595,14 +579,12 @@ function buildDailyTradeStackCounts() {
 function buildFourAutoRanges(durationsHours: number[]): {
   labels: string[];
   bucketIndex: (hours: number) => number;
-  rangeText: string;
 } {
   const maxH = Math.max(0, ...durationsHours);
   if (!(maxH > 0)) {
     return {
       labels: ['0小时'],
       bucketIndex: () => 0,
-      rangeText: '0小时',
     };
   }
 
@@ -640,7 +622,6 @@ function buildFourAutoRanges(durationsHours: number[]): {
         if (mins <= m3) return 2;
         return 3;
       },
-      rangeText: labels.join(' / '),
     };
   }
 
@@ -658,7 +639,6 @@ function buildFourAutoRanges(durationsHours: number[]): {
       if (hours <= e3) return 2;
       return 3;
     },
-    rangeText: labels.join(' / '),
   };
 }
 
@@ -680,19 +660,9 @@ function collectReasonHoldHours(targetReason: '止盈' | '止损'): number[] {
 function buildReasonDurationPie(targetReason: '止盈' | '止损') {
   const durations = collectReasonHoldHours(targetReason);
   if (durations.length === 0) {
-    if (targetReason === '止盈') {
-      takeProfitTimeHint.value = '统计止盈订单持仓时长（暂无数据）';
-    } else {
-      stopLossTimeHint.value = '统计止损订单持仓时长（暂无数据）';
-    }
     return [];
   }
   const ranges = buildFourAutoRanges(durations);
-  if (targetReason === '止盈') {
-    takeProfitTimeHint.value = `统计止盈订单持仓时长（${ranges.rangeText}）`;
-  } else {
-    stopLossTimeHint.value = `统计止损订单持仓时长（${ranges.rangeText}）`;
-  }
   const buckets = new Array<number>(ranges.labels.length).fill(0);
   for (const h of durations) {
     buckets[ranges.bucketIndex(h)] += 1;
@@ -1507,19 +1477,6 @@ onBeforeUnmount(() => {
     display: flex;
     flex-direction: column;
   }
-}
-
-.chart-card__header-row {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-}
-
-.chart-card__hint {
-  font-size: 11px;
-  font-weight: 500;
-  color: #909399;
 }
 
 .chart {

@@ -87,7 +87,7 @@ interface OkxOrderDetailResponse {
   data?: OkxOrderDetail;
 }
 
-type ChartBarType = '1h' | '15m' | '5m';
+type ChartBarType = '1d' | '1h' | '15m' | '5m';
 
 function resolveQueryDate(q: unknown): string {
   const raw = typeof q === 'string' ? q : Array.isArray(q) ? String(q[0] ?? '') : '';

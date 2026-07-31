@@ -17,6 +17,7 @@
             class="kline-panel__bar-switch"
             @update:model-value="onBarTypeChange"
           >
+            <el-radio-button value="1d">1D</el-radio-button>
             <el-radio-button value="1h">1h</el-radio-button>
             <el-radio-button value="15m">15m</el-radio-button>
             <el-radio-button value="5m">5m</el-radio-button>
@@ -71,7 +72,7 @@ const VOLUME_PRICE_RATIO_DIVISOR = 1000;
 /** 默认信号窗口长度（15m 详情）；实际以详情 signalBarCount 为准 */
 const DEFAULT_SIGNAL_WINDOW_BARS = 201;
 
-type ChartBarType = '1h' | '15m' | '5m';
+type ChartBarType = '1d' | '1h' | '15m' | '5m';
 /** 三格布局：K 线 60% / 成交量 20% / 量价比 20%（仅 showVolumePriceRatioChart 时） */
 const CHART_GRID_LEFT = 56;
 const CHART_GRID_RIGHT = 28;
@@ -155,7 +156,7 @@ const props = withDefaults(
     showLargePeakLine?: boolean;
     /** 起止点标注文案：trade=开/平，rally=起/终 */
     markerLabelMode?: 'trade' | 'rally';
-    /** 交易记录：展示 1h/15m/5m 切换 */
+    /** 交易记录：展示 1d/1h/15m/5m 切换 */
     showBarTypeSwitcher?: boolean;
     /** 当前 K 线周期 */
     barType?: ChartBarType;
@@ -183,7 +184,7 @@ const emit = defineEmits<{
 
 function onBarTypeChange(v: string | number | boolean | undefined) {
   const next = String(v ?? '');
-  if (next === '1h' || next === '15m' || next === '5m') {
+  if (next === '1d' || next === '1h' || next === '15m' || next === '5m') {
     emit('update:barType', next);
   }
 }
