@@ -15,7 +15,7 @@
           <el-select
             v-model="selectedSlot"
             clearable
-            placeholder="不选：全日各断面汇总"
+            :placeholder="defaultSlotHint"
             filterable
             style="width: 100%; max-width: 320px"
           >
@@ -160,6 +160,8 @@ const props = defineProps<{
   modelValue: boolean;
   instId: string;
   queryDate: string;
+  /** 打开弹窗时默认选中的 15m 断面（如开仓时间）；空则全日汇总 */
+  defaultSignalDateTime?: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -182,6 +184,30 @@ const aggregateViewReady = ref(false);
 const responseMode = ref<'aggregate' | 'detail' | ''>('');
 const responseSignalAt = ref('');
 const selectedSlot = ref('');
+
+const defaultSlotHint = computed(() =>
+  (props.defaultSignalDateTime ?? '').trim()
+    ? '默认：开仓时间断面'
+    : '不选：全日各断面汇总',
+);
+
+/** 将时刻对齐到 15m 开盘断面（向下取整） */
+function snapSignalTo15m(raw?: string | null): string {
+  const t = dayjs(String(raw ?? '').trim());
+  if (!t.isValid()) return '';
+  const floored = t
+    .second(0)
+    .millisecond(0)
+    .minute(Math.floor(t.minute() / 15) * 15);
+  return floored.format('YYYY-MM-DD HH:mm:ss');
+}
+
+function resolveDefaultSlot(): string {
+  const snapped = snapSignalTo15m(props.defaultSignalDateTime);
+  if (!snapped) return '';
+  const hit = slotOptions.value.find((o) => o.value === snapped);
+  return hit ? hit.value : snapped;
+}
 
 /** 与后端 LocalHistoryBacktestTest#LONG_ENTRY_CHECK_KEY_ORDER 一致：数据验证在前 */
 const LONG_ENTRY_CHECK_KEY_ORDER = [
@@ -415,8 +441,8 @@ watch(
   () => props.modelValue,
   (open) => {
     if (open) {
-      /** 打开弹窗默认全日汇总（不传 signalDateTime） */
-      selectedSlot.value = '';
+      /** 交易记录等传入开仓时间则默认该断面；否则全日汇总 */
+      selectedSlot.value = resolveDefaultSlot();
     }
   },
 );

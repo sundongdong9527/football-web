@@ -94,8 +94,8 @@
         <div ref="takeProfitTimeRef" class="chart"></div>
       </el-card>
       <el-card shadow="never" class="chart-card">
-        <template #header>止损时间分析</template>
-        <div ref="stopLossTimeRef" class="chart"></div>
+        <template #header>多空胜率</template>
+        <div ref="sideWinRateRef" class="chart"></div>
       </el-card>
     </section>
   </div>
@@ -118,15 +118,15 @@
     <p class="backtest-confirm-dialog__hint">
       将清空全部本地回测订单，并把回测资金重置为初始本金 1000；仅按所选区间重新跑仓。
     </p>
-    <p class="backtest-strategy-hint">策略开关为服务端临时配置，重启后端后恢复默认（不落库）。</p>
-    <div v-loading="strategySwitchesLoading" class="backtest-strategy-list">
-      <div v-for="item in strategySwitches" :key="item.checkKey" class="backtest-strategy-row">
-        <span class="backtest-strategy-row__label">{{ item.checkLabel }}</span>
-        <el-switch v-model="item.enabled" />
-      </div>
-      <p v-if="!strategySwitchesLoading && strategySwitches.length === 0" class="backtest-strategy-empty">
-        暂无策略条件（请确认后端已启动）
-      </p>
+    <div class="backtest-strategy-summary">
+      <p><b>策略：1h 峰谷结构做多（暂不做空）</b></p>
+      <ul>
+        <li>时钟 15m；近 24h 成交额 ≥2000 万；最多 10 仓</li>
+        <li>结构：72根1h峰谷；首末涨幅≥3%且日化≥1%/天；末峰≥窗口最高峰×92%；HH+HL对数须≥LH+LL</li>
+        <li>最近 2 个峰谷须 HH+HL；最近峰至今不得跌破近 3 峰所在 K 的最低价</li>
+        <li>买入用 5m：先 20% 价判止损；收盘须高于末个 1h 峰谷高低区间 50% 位；下一根 15m 开盘入场</li>
+        <li>止损：近 3 峰 K 最低价；止盈：2R；单笔 100U×10x；最长 72h；同币当日冷却</li>
+      </ul>
     </div>
     <template #footer>
       <el-button @click="backtestConfirmVisible = false">取消</el-button>
@@ -395,7 +395,7 @@ const closeReasonPieRef = ref<HTMLElement | null>(null);
 const pnlRatioPieRef = ref<HTMLElement | null>(null);
 const dailyCountRef = ref<HTMLElement | null>(null);
 const takeProfitTimeRef = ref<HTMLElement | null>(null);
-const stopLossTimeRef = ref<HTMLElement | null>(null);
+const sideWinRateRef = ref<HTMLElement | null>(null);
 
 const router = useRouter();
 
@@ -404,7 +404,7 @@ let closeReasonPieChart: ECharts | null = null;
 let pnlRatioPieChart: ECharts | null = null;
 let dailyCountChart: ECharts | null = null;
 let takeProfitTimeChart: ECharts | null = null;
-let stopLossTimeChart: ECharts | null = null;
+let sideWinRateChart: ECharts | null = null;
 let resizeObserver: ResizeObserver | null = null;
 
 function onDailyCountBarClick(params: unknown) {
@@ -486,11 +486,11 @@ function normalizeCloseReason(reason?: string | null): string {
     LIQUIDATION: '强平',
   };
   if (reasonMap[v]) return reasonMap[v];
-  // 回测文案：止盈1:2、跟踪止损 等
-  if (/止盈/.test(raw) || v.includes('TAKE_PROFIT') || v === 'TP') return '止盈';
-  if (/止损/.test(raw) || v.includes('STOP_LOSS') || v === 'SL') return '止损';
-  if (/强平/.test(raw)) return '强平';
-  if (/满/.test(raw) && /小时/.test(raw)) return '超时平仓';
+  // 回测文案 + 兼容历史编码损坏
+  if (/止盈/.test(raw) || /姝㈢泩/.test(raw) || v.includes('TAKE_PROFIT') || v === 'TP') return '止盈';
+  if (/止损/.test(raw) || /姝㈡崯/.test(raw) || v.includes('STOP_LOSS') || v === 'SL') return '止损';
+  if (/强平/.test(raw) || /寮哄钩/.test(raw)) return '强平';
+  if ((/满/.test(raw) && /小时/.test(raw)) || /鎸佷粨/.test(raw) || /72/.test(raw)) return '超时平仓';
   return raw;
 }
 
@@ -672,6 +672,34 @@ function buildReasonDurationPie(targetReason: '止盈' | '止损') {
     .filter((item) => item.value > 0);
 }
 
+/** 已平仓多/空胜率（pnl > 0 计胜） */
+function buildSideWinRate() {
+  const buckets = {
+    LONG: { wins: 0, total: 0 },
+    SHORT: { wins: 0, total: 0 },
+  };
+  for (const r of rows.value) {
+    if ((r.status ?? '').toUpperCase() !== 'CLOSED') continue;
+    const side = (r.side ?? '').toUpperCase();
+    const key =
+      side === 'LONG' || side === 'BUY' ? 'LONG' : side === 'SHORT' || side === 'SELL' ? 'SHORT' : null;
+    if (!key) continue;
+    buckets[key].total += 1;
+    if (parseNum(r.pnl) > 0) buckets[key].wins += 1;
+  }
+  return (
+    [
+      { key: 'LONG' as const, name: '多单', ...buckets.LONG },
+      { key: 'SHORT' as const, name: '空单', ...buckets.SHORT },
+    ]
+      .filter((x) => x.total > 0)
+      .map((x) => ({
+        ...x,
+        rate: (x.wins / x.total) * 100,
+      }))
+  );
+}
+
 function renderCharts() {
   if (
     !trendChart ||
@@ -679,7 +707,7 @@ function renderCharts() {
     !pnlRatioPieChart ||
     !dailyCountChart ||
     !takeProfitTimeChart ||
-    !stopLossTimeChart
+    !sideWinRateChart
   ) {
     return;
   }
@@ -819,37 +847,65 @@ function renderCharts() {
     { replaceMerge: ['series', 'graphic'] },
   );
 
-  const slDurationData = buildReasonDurationPie('止损');
-  const slHasData = slDurationData.length > 0;
-  stopLossTimeChart.setOption(
+  const sideWinRate = buildSideWinRate();
+  const sideWinHasData = sideWinRate.length > 0;
+  sideWinRateChart.setOption(
     {
-      tooltip: { trigger: 'item' },
-      legend: { type: 'scroll', bottom: 0, textStyle: { color: '#606266' } },
-      color: ['#dc2626', '#ef4444', '#f97316', '#f59e0b'],
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
+        formatter: (params: unknown) => {
+          const list = Array.isArray(params) ? params : [params];
+          const p = list[0] as { name?: string; dataIndex?: number; value?: number };
+          const row = sideWinRate[p.dataIndex ?? -1];
+          if (!row) return '';
+          return `${row.name}<br/>胜率 ${row.rate.toFixed(RATE_DECIMALS)}%<br/>胜 ${row.wins} / 共 ${row.total}`;
+        },
+      },
+      grid: { left: 48, right: 20, top: 28, bottom: 36 },
+      xAxis: {
+        type: 'category',
+        data: sideWinRate.map((x) => x.name),
+        axisLabel: { color: '#606266' },
+      },
+      yAxis: {
+        type: 'value',
+        min: 0,
+        max: 100,
+        axisLabel: { formatter: '{value}%', color: '#606266' },
+        splitLine: { lineStyle: { type: 'dashed', color: '#ebeef5' } },
+      },
       series: [
         {
-          type: 'pie',
-          radius: ['35%', '65%'],
-          center: ['50%', '42%'],
-          data: slDurationData,
+          type: 'bar',
+          barMaxWidth: 56,
+          data: sideWinRate.map((x) => ({
+            value: Number(x.rate.toFixed(RATE_DECIMALS)),
+            itemStyle: {
+              color: x.key === 'LONG' ? '#0ecb81' : '#f5465c',
+              borderRadius: [4, 4, 0, 0],
+            },
+          })),
           label: {
-            formatter: (p: { name: string; percent: number }) =>
-              `${p.name}: ${p.percent.toFixed(RATE_DECIMALS)}%`,
+            show: true,
+            position: 'top',
+            color: '#303133',
+            formatter: (p: { value?: number }) => `${Number(p.value ?? 0).toFixed(RATE_DECIMALS)}%`,
           },
         },
       ],
-      graphic: slHasData
+      graphic: sideWinHasData
         ? undefined
         : [
             {
               type: 'text',
               left: 'center',
               top: 'middle',
-              style: { text: '暂无止损数据', fill: '#909399', fontSize: 14 },
+              style: { text: '暂无已平仓数据', fill: '#909399', fontSize: 14 },
             },
           ],
     },
-    { replaceMerge: ['series', 'graphic'] },
+    { replaceMerge: ['series', 'graphic', 'xAxis', 'yAxis'] },
   );
 }
 
@@ -1094,7 +1150,6 @@ async function openBacktestFlow() {
   backtestConfirmRange.start = startTime;
   backtestConfirmRange.end = endTime;
   backtestConfirmVisible.value = true;
-  await loadStrategySwitches();
 }
 
 async function confirmBacktestAndRun() {
@@ -1102,21 +1157,7 @@ async function confirmBacktestAndRun() {
   const endTime = backtestConfirmRange.end;
   if (!startTime || !endTime) return;
 
-  const enabledCount = strategySwitches.value.filter((r) => r.enabled).length;
-  if (strategySwitches.value.length > 0 && enabledCount === 0) {
-    ElMessage.warning('请至少启用一项策略条件');
-    return;
-  }
-
   backtestStarting.value = true;
-  try {
-    await saveStrategySwitches();
-  } catch {
-    ElMessage.error('保存策略开关失败');
-    backtestStarting.value = false;
-    return;
-  }
-
   backtestConfirmVisible.value = false;
   resetBacktestProgressUi(startTime, endTime);
   backtestProgressVisible.value = true;
@@ -1160,7 +1201,7 @@ function resizeAllCharts() {
   pnlRatioPieChart?.resize();
   dailyCountChart?.resize();
   takeProfitTimeChart?.resize();
-  stopLossTimeChart?.resize();
+  sideWinRateChart?.resize();
 }
 
 onMounted(async () => {
@@ -1174,7 +1215,7 @@ onMounted(async () => {
     dailyCountChart.on('click', onDailyCountBarClick);
   }
   if (takeProfitTimeRef.value) takeProfitTimeChart = echarts.init(takeProfitTimeRef.value);
-  if (stopLossTimeRef.value) stopLossTimeChart = echarts.init(stopLossTimeRef.value);
+  if (sideWinRateRef.value) sideWinRateChart = echarts.init(sideWinRateRef.value);
   resizeObserver = new ResizeObserver(() => resizeAllCharts());
   [
     trendRef.value,
@@ -1182,7 +1223,7 @@ onMounted(async () => {
     pnlRatioPieRef.value,
     dailyCountRef.value,
     takeProfitTimeRef.value,
-    stopLossTimeRef.value,
+    sideWinRateRef.value,
   ].forEach((el) => el && resizeObserver?.observe(el));
   window.addEventListener('resize', resizeAllCharts);
   try {
@@ -1214,7 +1255,7 @@ onBeforeUnmount(() => {
   pnlRatioPieChart?.dispose();
   dailyCountChart?.dispose();
   takeProfitTimeChart?.dispose();
-  stopLossTimeChart?.dispose();
+  sideWinRateChart?.dispose();
 });
 </script>
 
@@ -1318,6 +1359,29 @@ onBeforeUnmount(() => {
   font-size: 12px;
   line-height: 1.5;
   color: #909399;
+}
+
+.backtest-strategy-summary {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #f5f7fa;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #303133;
+}
+
+.backtest-strategy-summary p {
+  margin: 0 0 8px;
+}
+
+.backtest-strategy-summary ul {
+  margin: 0;
+  padding-left: 1.2em;
+}
+
+.backtest-strategy-summary li {
+  margin: 4px 0;
 }
 
 .backtest-strategy-list {

@@ -31,6 +31,7 @@
       v-model="analysisVisible"
       :inst-id="selectedInstIdForAnalysis"
       :query-date="analysisQueryDate"
+      :default-signal-date-time="analysisSignalDateTime"
     />
   </div>
 </template>

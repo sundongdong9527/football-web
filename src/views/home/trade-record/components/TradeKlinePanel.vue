@@ -34,17 +34,17 @@
         </div>
       </div>
       <div class="kline-panel__legend">
-        <span class="dot kline">K线</span>
-        <span class="dot path">峰谷折线</span>
-        <span v-if="showLargePeakLine" class="dot large-peak">大峰连线</span>
-        <span class="dot vol-up">量涨</span>
-        <span class="dot vol-down">量跌</span>
-        <span class="dot rise-up">涨</span>
-        <span class="dot rise-down">跌</span>
-        <span v-if="showVolumePriceRatioChart" class="dot vpr">量价比</span>
-        <span v-if="showVolumePriceRatioChart" class="dot vpr-mean">量价比均值</span>
-        <span v-if="!hideOpenCloseMarkers" class="dot open">{{ markerOpenLegend }}</span>
-        <span v-if="!hideOpenCloseMarkers" class="dot close">{{ markerCloseLegend }}</span>
+        <button
+          v-for="item in legendItems"
+          :key="item.key"
+          type="button"
+          class="dot"
+          :class="[item.cssClass, { 'is-off': isLegendOff(item.key) }]"
+          :title="isLegendOff(item.key) ? `显示${item.label}` : `隐藏${item.label}`"
+          @click="toggleLegend(item.key)"
+        >
+          {{ item.label }}
+        </button>
       </div>
     </header>
     <div class="kline-panel__body">
@@ -80,10 +80,36 @@ const CHART_HEAD_TOP = 44;
 const CHART_SLIDER_BOTTOM = 32;
 const VPR_BAR_COLOR = '#7c5cfc';
 const OPEN_CLOSE_LINK = '#fcaf17';
-const PEAK_VALLEY_COLOR = '#009ad6';
+const PEAK_HIGH_LINE_COLOR = '#f6465d';
+const PEAK_LOW_LINE_COLOR = '#0ecb81';
 const HIGH_SPREAD_PEAK_COLOR = '#e6a23c';
+/** 前端峰谷折线摆动窗口（左右各 N 根） */
+const PEAK_ZIGZAG_SWING = 3;
+/** 峰/谷点价差聚类：|Δprice| / ATR ≤ 该值视为同簇（越小越敏感、带越细） */
+const SR_PIVOT_CLUSTER_ATR = 0.22;
+/** 并入后簇内最高-最低跨度不得超过 ATR × 该值，防止并成一大块 */
+const SR_PIVOT_CLUSTER_MAX_SPAN_ATR = 0.35;
+/** 同簇至少几个点才画支撑/阻力 */
+const SR_PIVOT_CLUSTER_MIN = 3;
+/** 画图时：簇内按时间排序，相邻两点间隔 ≥ 该值则拆段绘制（聚类仍按价差） */
+const SR_PIVOT_DRAW_MAX_BAR_GAP = 96;
+const EMA_COLORS = {
+  5: '#8b5cf6',
+  10: '#e65c8a',
+  20: '#3aa0ff',
+  50: '#ffaa00',
+} as const;
+const EMA_PERIODS = [5, 10, 20, 50] as const;
 /** 默认展示更宽区间，避免进入页面时K线过于放大 */
 const DEFAULT_VISIBLE_RATIO = 1;
+
+type LegendItem = {
+  key: string;
+  label: string;
+  cssClass: string;
+  /** 对应 ECharts series.name，任一隐藏则整组隐藏 */
+  seriesNames: string[];
+};
 
 interface DetailKlineItem {
   dtime: string;
@@ -176,6 +202,163 @@ const props = withDefaults(
 
 const markerOpenLegend = computed(() => (props.markerLabelMode === 'rally' ? '起点' : '开仓'));
 const markerCloseLegend = computed(() => (props.markerLabelMode === 'rally' ? '终点' : '平仓'));
+
+const legendItems = computed<LegendItem[]>(() => {
+  const openName = props.markerLabelMode === 'rally' ? '起点' : '开仓';
+  const closeName = props.markerLabelMode === 'rally' ? '终点' : '平仓';
+  const linkName = props.markerLabelMode === 'rally' ? '起止连线' : '开平仓连线';
+  const items: LegendItem[] = [
+    { key: 'kline', label: 'K线', cssClass: 'kline', seriesNames: ['K线'] },
+    { key: 'ema5', label: 'EMA5', cssClass: 'ema5', seriesNames: ['EMA5'] },
+    { key: 'ema10', label: 'EMA10', cssClass: 'ema10', seriesNames: ['EMA10'] },
+    { key: 'ema20', label: 'EMA20', cssClass: 'ema20', seriesNames: ['EMA20'] },
+    { key: 'ema50', label: 'EMA50', cssClass: 'ema50', seriesNames: ['EMA50'] },
+    {
+      key: 'peak-high',
+      label: '高峰谷线',
+      cssClass: 'peak-high',
+      seriesNames: ['高峰谷线'],
+    },
+    {
+      key: 'peak-low',
+      label: '低峰谷线',
+      cssClass: 'peak-low',
+      seriesNames: ['低峰谷线'],
+    },
+    {
+      key: 'support',
+      label: '支撑',
+      cssClass: 'sr-support',
+      seriesNames: ['支撑'],
+    },
+    {
+      key: 'resistance',
+      label: '阻力',
+      cssClass: 'sr-resistance',
+      seriesNames: ['阻力'],
+    },
+  ];
+  if (props.showLargePeakLine) {
+    items.push({
+      key: 'large-peak',
+      label: '大峰连线',
+      cssClass: 'large-peak',
+      seriesNames: ['大峰连线'],
+    });
+  }
+  items.push(
+    { key: 'vol-up', label: '量涨', cssClass: 'vol-up', seriesNames: ['成交量'] },
+    { key: 'vol-down', label: '量跌', cssClass: 'vol-down', seriesNames: ['成交量'] },
+    { key: 'rise-up', label: '涨', cssClass: 'rise-up', seriesNames: ['K线'] },
+    { key: 'rise-down', label: '跌', cssClass: 'rise-down', seriesNames: ['K线'] },
+  );
+  if (props.showVolumePriceRatioChart) {
+    items.push(
+      { key: 'vpr', label: '量价比', cssClass: 'vpr', seriesNames: ['量价比'] },
+      { key: 'vpr-mean', label: '量价比均值', cssClass: 'vpr-mean', seriesNames: ['量价比均值'] },
+    );
+  }
+  if (!props.hideOpenCloseMarkers) {
+    items.push(
+      {
+        key: 'open',
+        label: markerOpenLegend.value,
+        cssClass: 'open',
+        seriesNames: [openName, linkName],
+      },
+      {
+        key: 'close',
+        label: markerCloseLegend.value,
+        cssClass: 'close',
+        seriesNames: [closeName, linkName],
+      },
+    );
+  }
+  return items;
+});
+
+/** 图例 key → 隐藏（默认：全部 EMA、高峰谷/低峰谷、大峰连线、阻力关闭；支撑开启） */
+const legendHidden = ref<Record<string, boolean>>({
+  ema5: true,
+  ema10: true,
+  ema20: true,
+  ema50: true,
+  'peak-high': true,
+  'peak-low': true,
+  'large-peak': true,
+  resistance: true,
+});
+
+function isLegendOff(key: string): boolean {
+  return Boolean(legendHidden.value[key]);
+}
+
+function isSeriesHidden(seriesName: string): boolean {
+  for (const item of legendItems.value) {
+    if (!item.seriesNames.includes(seriesName)) continue;
+    // 同一 series 被多个图例控制时：任一相关图例开启则显示（量涨/量跌、涨/跌）
+    const related = legendItems.value.filter((x) => x.seriesNames.includes(seriesName));
+    if (related.some((x) => !legendHidden.value[x.key])) return false;
+    return true;
+  }
+  return false;
+}
+
+function toggleLegend(key: string) {
+  const item = legendItems.value.find((x) => x.key === key);
+  if (!item) return;
+  const nextHidden = !legendHidden.value[key];
+  const next = { ...legendHidden.value };
+  const sig = [...item.seriesNames].sort().join('\0');
+  // 同一 series 组（如 量涨/量跌、K线/涨/跌）一并切换，避免点一个却看不见变化
+  for (const related of legendItems.value) {
+    const relatedSig = [...related.seriesNames].sort().join('\0');
+    if (related.key === key || relatedSig === sig) {
+      next[related.key] = nextHidden;
+    }
+  }
+  legendHidden.value = next;
+  scheduleRender();
+}
+
+function buildLegendSelected(): Record<string, boolean> {
+  const selected: Record<string, boolean> = {};
+  for (const item of legendItems.value) {
+    for (const name of item.seriesNames) {
+      selected[name] = !isSeriesHidden(name);
+    }
+  }
+  for (const p of EMA_PERIODS) {
+    const name = `EMA${p}`;
+    if (selected[name] == null) selected[name] = !isSeriesHidden(name);
+  }
+  return selected;
+}
+
+/** 标准 EMA：首值 SMA(period)，其后递推 */
+function calcEma(closes: number[], period: number): Array<number | null> {
+  const out: Array<number | null> = new Array(closes.length).fill(null);
+  if (period <= 0 || closes.length < period) return out;
+  let sum = 0;
+  for (let i = 0; i < period; i++) {
+    const v = closes[i];
+    if (!Number.isFinite(v)) return out;
+    sum += v;
+  }
+  let ema = sum / period;
+  out[period - 1] = ema;
+  const k = 2 / (period + 1);
+  for (let i = period; i < closes.length; i++) {
+    const v = closes[i];
+    if (!Number.isFinite(v)) {
+      out[i] = null;
+      continue;
+    }
+    ema = v * k + ema * (1 - k);
+    out[i] = ema;
+  }
+  return out;
+}
 
 const emit = defineEmits<{
   analyze: [];
@@ -385,20 +568,6 @@ function snapToNearestAxisTime(targetTime: string, axis: AxisTimeIndex): string 
   return dates[best];
 }
 
-function resolvePeakValleySource(detail: TradeDetail | null): DetailPeakItem[] {
-  if (!detail) return [];
-  const candidates = [
-    detail.allPeakValleys,
-    detail.peaksAndValleys,
-    detail.peakValleys,
-    detail.lastThreePeaks,
-  ];
-  for (const arr of candidates) {
-    if (Array.isArray(arr) && arr.length) return arr;
-  }
-  return [];
-}
-
 interface PeakLinePoint {
   time: string;
   value: number;
@@ -409,60 +578,12 @@ interface PeakLinePoint {
   avgPeakSpread?: number | null;
 }
 
-function buildPeakValleyLineData(detail: TradeDetail | null, axis: AxisTimeIndex): PeakLinePoint[] {
-  const source = resolvePeakValleySource(detail);
-  const points: PeakLinePoint[] = [];
-
-  for (const row of source) {
-    const peakTime = snapToNearestAxisTime(toAxisTime(row.peakTime ?? ''), axis);
-    const peakValue = normalizeNumber(row.peakValue);
-    if (peakTime && peakValue !== null) {
-      points.push({ time: peakTime, value: peakValue, name: row.name });
-    }
-
-    const valleyTime = snapToNearestAxisTime(toAxisTime(row.valleyTime ?? ''), axis);
-    const valleyValue = normalizeNumber(row.valleyValue);
-    if (valleyTime && valleyValue !== null) {
-      points.push({ time: valleyTime, value: valleyValue, name: row.name });
-    }
-  }
-
-  // allPeaks：新格式 { name, value, dtime, ratio? } 或旧格式 { peakTime, peakValue }；合并为一点时保留 ratio
-  for (const row of detail?.allPeaks ?? []) {
-    const ratio = normalizeNumber(row.ratio);
-    const t = snapToNearestAxisTime(toAxisTime(row.dtime ?? row.peakTime ?? ''), axis);
-    const v = normalizeNumber(row.value ?? row.peakValue);
-    if (t && v !== null) points.push({ time: t, value: v, name: row.name, ratio });
-  }
-
-  for (const row of detail?.allValleys ?? []) {
-    const t = snapToNearestAxisTime(toAxisTime(row.valleyTime ?? ''), axis);
-    const v = normalizeNumber(row.valleyValue);
-    if (t && v !== null) points.push({ time: t, value: v, name: row.name });
-  }
-
-  points.sort((a, b) => dayjs(a.time).valueOf() - dayjs(b.time).valueOf());
-
-  const byKey = new Map<string, PeakLinePoint>();
-  for (const p of points) {
-    const key = `${p.time}_${p.value}`;
-    const prev = byKey.get(key);
-    if (!prev) {
-      byKey.set(key, p);
-      continue;
-    }
-    if ((prev.ratio == null || !Number.isFinite(prev.ratio)) && p.ratio != null && Number.isFinite(p.ratio)) {
-      byKey.set(key, { ...prev, ratio: p.ratio });
-    }
-  }
-  return Array.from(byKey.values()).sort((a, b) => dayjs(a.time).valueOf() - dayjs(b.time).valueOf());
-}
-
 const AVG_PEAK_SPREAD_POOL = 10;
 
 interface ParsedPeakValleyPair {
   marker: string;
   peakTime: string;
+  valleyTime: string;
   peakValue: number;
   valleyValue: number;
   spread: number;
@@ -470,7 +591,10 @@ interface ParsedPeakValleyPair {
 
 /** 从 allPeaks（A峰/A谷…）解析峰谷对，用于接口未返回 largePeaks 时的前端兜底。 */
 function parsePeakValleyPairsFromAllPeaks(allPeaks: DetailPeakItem[]): ParsedPeakValleyPair[] {
-  const map = new Map<string, { marker: string; peakTime?: string; peakValue?: number; valleyValue?: number }>();
+  const map = new Map<
+    string,
+    { marker: string; peakTime?: string; valleyTime?: string; peakValue?: number; valleyValue?: number }
+  >();
   for (const row of allPeaks) {
     const name = String(row.name ?? '').trim();
     const m = name.match(/^(.+)(峰|谷)$/);
@@ -485,15 +609,18 @@ function parsePeakValleyPairsFromAllPeaks(allPeaks: DetailPeakItem[]): ParsedPea
       entry.peakTime = toAxisTime(row.dtime ?? row.peakTime ?? '');
     } else {
       entry.valleyValue = val;
+      entry.valleyTime = toAxisTime(row.dtime ?? row.valleyTime ?? '');
     }
     map.set(marker, entry);
   }
   const pairs: ParsedPeakValleyPair[] = [];
   for (const entry of map.values()) {
     if (entry.peakValue == null || entry.valleyValue == null || !entry.peakTime) continue;
+    const valleyTime = entry.valleyTime || entry.peakTime;
     pairs.push({
       marker: entry.marker,
       peakTime: entry.peakTime,
+      valleyTime,
       peakValue: entry.peakValue,
       valleyValue: entry.valleyValue,
       spread: entry.peakValue - entry.valleyValue,
@@ -501,6 +628,229 @@ function parsePeakValleyPairsFromAllPeaks(allPeaks: DetailPeakItem[]): ParsedPea
   }
   pairs.sort((a, b) => dayjs(a.peakTime).valueOf() - dayjs(b.peakTime).valueOf());
   return pairs;
+}
+
+interface SrZone {
+  kind: 'support' | 'resistance';
+  label: string;
+  t0: string;
+  t1: string;
+  y0: number;
+  y1: number;
+  score: number;
+  touchCount: number;
+}
+
+type SrBar = {
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+};
+
+const SR_ATR_PERIOD = 14;
+/** 影线长度为 0 时的最小兜底半宽 = ATR × 该值 */
+const SR_ZONE_WIDTH_ATR = 0.08;
+
+/** Wilder ATR */
+function calcAtr(bars: SrBar[], period = SR_ATR_PERIOD): number[] {
+  const n = bars.length;
+  const tr = new Array<number>(n).fill(0);
+  for (let i = 0; i < n; i++) {
+    const h = bars[i].high;
+    const l = bars[i].low;
+    if (i === 0) {
+      tr[i] = Math.max(0, h - l);
+      continue;
+    }
+    const prev = bars[i - 1].close;
+    tr[i] = Math.max(h - l, Math.abs(h - prev), Math.abs(l - prev));
+  }
+  const atr = new Array<number>(n).fill(0);
+  if (n === 0) return atr;
+  let sum = 0;
+  const warm = Math.min(period, n);
+  for (let i = 0; i < warm; i++) sum += tr[i];
+  atr[warm - 1] = sum / warm;
+  for (let i = 0; i < warm - 1; i++) atr[i] = atr[warm - 1];
+  for (let i = warm; i < n; i++) {
+    atr[i] = (atr[i - 1] * (period - 1) + tr[i]) / period;
+  }
+  return atr;
+}
+
+type ZigZagPivot = PeakLinePoint & { idx: number; kind: 'peak' | 'valley' };
+
+/**
+ * 在给定价格序列上算峰谷折线（局部高低点交替连接）。
+ * 高峰谷线传入 high[]，低峰谷线传入 low[]。
+ */
+function buildZigZagPeakValley(
+  dates: string[],
+  prices: number[],
+  swing = PEAK_ZIGZAG_SWING,
+): ZigZagPivot[] {
+  const n = prices.length;
+  if (n < swing * 2 + 1 || dates.length !== n) return [];
+
+  type Pivot = { idx: number; value: number; kind: 'peak' | 'valley' };
+  const raw: Pivot[] = [];
+  for (let i = swing; i < n - swing; i++) {
+    const v = prices[i];
+    if (!Number.isFinite(v)) continue;
+    let isPeak = true;
+    let isValley = true;
+    for (let k = 1; k <= swing; k++) {
+      if (!(v > prices[i - k] && v >= prices[i + k])) isPeak = false;
+      if (!(v < prices[i - k] && v <= prices[i + k])) isValley = false;
+      if (!isPeak && !isValley) break;
+    }
+    if (isPeak) raw.push({ idx: i, value: v, kind: 'peak' });
+    else if (isValley) raw.push({ idx: i, value: v, kind: 'valley' });
+  }
+
+  const alt: Pivot[] = [];
+  for (const p of raw) {
+    if (!alt.length) {
+      alt.push(p);
+      continue;
+    }
+    const last = alt[alt.length - 1];
+    if (last.kind === p.kind) {
+      if (p.kind === 'peak' && p.value >= last.value) alt[alt.length - 1] = p;
+      else if (p.kind === 'valley' && p.value <= last.value) alt[alt.length - 1] = p;
+    } else {
+      alt.push(p);
+    }
+  }
+
+  return alt.map((p) => ({
+    time: dates[p.idx],
+    value: p.value,
+    idx: p.idx,
+    kind: p.kind,
+    name: p.kind === 'peak' ? '峰' : '谷',
+  }));
+}
+
+/** 簇内按时间拆段：相邻点间隔 ≥96 根则断开 */
+function splitPivotClusterByBarGap(members: ZigZagPivot[]): ZigZagPivot[][] {
+  const byTime = [...members].sort((a, b) => a.idx - b.idx);
+  if (!byTime.length) return [];
+  const segments: ZigZagPivot[][] = [[byTime[0]]];
+  for (let i = 1; i < byTime.length; i++) {
+    const prev = byTime[i - 1];
+    const cur = byTime[i];
+    if (cur.idx - prev.idx >= SR_PIVOT_DRAW_MAX_BAR_GAP) segments.push([cur]);
+    else segments[segments.length - 1].push(cur);
+  }
+  return segments;
+}
+
+/**
+ * 峰/谷点价差聚类画支撑或阻力：
+ * 1) 按价差聚类  2) 画图时按时间拆段（≥96 根断开）  3) 每段≥3 点，高度=段内最低~最高
+ */
+function buildZonesFromZigZagClusters(
+  bars: SrBar[],
+  priceOf: (b: SrBar) => number,
+  pivotKind: 'peak' | 'valley',
+  zoneKind: 'support' | 'resistance',
+  labelPrefix: string,
+): SrZone[] {
+  const n = bars.length;
+  if (n < PEAK_ZIGZAG_SWING * 2 + 3) return [];
+
+  const dates = bars.map((b) => b.date);
+  const atr = calcAtr(bars, SR_ATR_PERIOD);
+  const atrSorted = atr.filter((v) => v > 0).sort((a, b) => a - b);
+  const refAtr = atrSorted.length ? atrSorted[Math.floor(atrSorted.length / 2)] : 0;
+  if (!(refAtr > 0)) return [];
+  const atrAt = (i: number) => (atr[i] > 0 ? atr[i] : refAtr);
+
+  const pivots = buildZigZagPeakValley(
+    dates,
+    bars.map(priceOf),
+  ).filter((p) => p.kind === pivotKind && p.idx >= 0 && p.idx < n);
+
+  if (pivots.length < SR_PIVOT_CLUSTER_MIN) return [];
+
+  const sorted = [...pivots].sort((a, b) => a.value - b.value);
+  type Cluster = { members: ZigZagPivot[] };
+  const clusters: Cluster[] = [];
+
+  for (const v of sorted) {
+    const a = atrAt(v.idx);
+    let hit: Cluster | null = null;
+    for (const c of clusters) {
+      const center = c.members.reduce((s, m) => s + m.value, 0) / c.members.length;
+      const nearCenter = Math.abs(v.value - center) / a <= SR_PIVOT_CLUSTER_ATR;
+      const nearAny = c.members.some(
+        (m) => Math.abs(v.value - m.value) / Math.max(atrAt(m.idx), a) <= SR_PIVOT_CLUSTER_ATR,
+      );
+      if (!nearCenter && !nearAny) continue;
+      // 并入后整簇价差跨度不能过大，避免并成一整块「满屏支撑」
+      let lo = v.value;
+      let hi = v.value;
+      for (const m of c.members) {
+        if (m.value < lo) lo = m.value;
+        if (m.value > hi) hi = m.value;
+      }
+      const spanAtr = Math.max(a, ...c.members.map((m) => atrAt(m.idx)));
+      if ((hi - lo) / spanAtr > SR_PIVOT_CLUSTER_MAX_SPAN_ATR) continue;
+      hit = c;
+      break;
+    }
+    if (hit) hit.members.push(v);
+    else clusters.push({ members: [v] });
+  }
+
+  const out: SrZone[] = [];
+  let seq = 1;
+  for (const c of clusters) {
+    if (c.members.length < SR_PIVOT_CLUSTER_MIN) continue;
+    for (const seg of splitPivotClusterByBarGap(c.members)) {
+      if (seg.length < SR_PIVOT_CLUSTER_MIN) continue;
+      let y0 = Infinity;
+      let y1 = -Infinity;
+      for (const m of seg) {
+        if (m.value < y0) y0 = m.value;
+        if (m.value > y1) y1 = m.value;
+      }
+      if (!(y1 > y0)) {
+        const a = atrAt(seg[0].idx);
+        const pad = Math.max(a * SR_ZONE_WIDTH_ATR, 1e-12);
+        y0 = seg[0].value - pad;
+        y1 = seg[0].value + pad;
+      }
+      out.push({
+        kind: zoneKind,
+        label: labelPrefix + seq,
+        t0: bars[seg[0].idx].date,
+        t1: bars[seg[seg.length - 1].idx].date,
+        y0,
+        y1,
+        score: Math.min(100, 40 + seg.length * 15),
+        touchCount: seg.length,
+      });
+      seq += 1;
+    }
+  }
+
+  out.sort((a, b) => dayjs(a.t0).valueOf() - dayjs(b.t0).valueOf());
+  return out.filter((z) => z.t0 && z.t1 && z.y1 > z.y0);
+}
+
+/** 低峰谷线谷点 → 支撑 */
+function buildSupportZonesFromLowValleyClusters(bars: SrBar[]): SrZone[] {
+  return buildZonesFromZigZagClusters(bars, (b) => b.low, 'valley', 'support', '支撑');
+}
+
+/** 高峰谷线峰点 → 阻力 */
+function buildResistanceZonesFromHighPeakClusters(bars: SrBar[]): SrZone[] {
+  return buildZonesFromZigZagClusters(bars, (b) => b.high, 'peak', 'resistance', '阻力');
 }
 
 function computeLargePeakRowsFromAllPeaks(allPeaks: DetailPeakItem[]): DetailPeakItem[] {
@@ -639,8 +989,12 @@ function buildOption(detail: TradeDetail | null) {
   }));
 
   const dates = bars.map((b) => b.date);
+  const closes = bars.map((b) => b.close);
   const axis = buildAxisTimeIndex(dates);
   const ohlc = bars.map((b) => [b.open, b.close, b.low, b.high]);
+  const emaSeriesByPeriod = Object.fromEntries(
+    EMA_PERIODS.map((p) => [p, calcEma(closes, p)]),
+  ) as Record<(typeof EMA_PERIODS)[number], Array<number | null>>;
   const volumeBarData = bars.map((b) => {
     const up = b.close >= b.open;
     return {
@@ -654,17 +1008,69 @@ function buildOption(detail: TradeDetail | null) {
   const vprBarData = showVpr ? buildVolumePriceRatioBarData(bars) : [];
   const vprMean = showVpr ? computeVprMeanFromSignalWindow(bars) : null;
 
-  const peakLine = buildPeakValleyLineData(detail, axis);
-  const peakLineSeriesData = peakLine.map((item) => ({
-    value: [item.time, item.value],
+  // 高峰谷线：用最高价算峰谷；低峰谷线：用最低价算峰谷
+  const peakHighPoints = buildZigZagPeakValley(
+    dates,
+    bars.map((b) => b.high),
+  );
+  const peakLowPoints = buildZigZagPeakValley(
+    dates,
+    bars.map((b) => b.low),
+  );
+  const peakHighSeriesData = peakHighPoints.map((item) => ({
+    value: [item.time, item.value] as [string, number],
     label: {
       show: Boolean(item.name),
-      position: 'top',
-      color: PEAK_VALLEY_COLOR,
+      position: 'top' as const,
+      color: PEAK_HIGH_LINE_COLOR,
       fontSize: 10,
       formatter: item.name ?? '',
     },
   }));
+  const peakLowSeriesData = peakLowPoints.map((item) => ({
+    value: [item.time, item.value] as [string, number],
+    label: {
+      show: Boolean(item.name),
+      position: 'bottom' as const,
+      color: PEAK_LOW_LINE_COLOR,
+      fontSize: 10,
+      formatter: item.name ?? '',
+    },
+  }));
+  const srZones = [
+    ...buildSupportZonesFromLowValleyClusters(bars),
+    ...buildResistanceZonesFromHighPeakClusters(bars),
+  ];
+  const toSrMarkArea = (zones: SrZone[]) =>
+    zones.map((z) => {
+      const isSup = z.kind === 'support';
+      // Score 50~100 → 透明度约 0.16~0.30
+      const alpha = 0.16 + Math.min(1, Math.max(0, (z.score - 50) / 50)) * 0.14;
+      const borderW = z.score >= 70 ? 1.5 : 1;
+      return [
+        {
+          name: z.label,
+          xAxis: z.t0,
+          yAxis: z.y0,
+          itemStyle: {
+            color: isSup ? `rgba(14, 203, 129, ${alpha})` : `rgba(246, 70, 93, ${alpha})`,
+            borderColor: isSup ? '#0ecb81' : '#f6465d',
+            borderWidth: borderW,
+          },
+          label: {
+            show: true,
+            position: 'insideTopLeft',
+            color: isSup ? '#0a8f5c' : '#c23445',
+            fontSize: 10,
+            fontWeight: z.score >= 70 ? 700 : 500,
+            formatter: z.label,
+          },
+        },
+        { xAxis: z.t1, yAxis: z.y1 },
+      ];
+    });
+  const supportMarkAreaData = toSrMarkArea(srZones.filter((z) => z.kind === 'support'));
+  const resistanceMarkAreaData = toSrMarkArea(srZones.filter((z) => z.kind === 'resistance'));
 
   const showLargePeak = props.showLargePeakLine;
   const largePeakLine = showLargePeak ? buildLargePeakLineData(detail, axis) : [];
@@ -821,52 +1227,81 @@ function buildOption(detail: TradeDetail | null) {
         borderColor0: OKX_FALL,
       },
     },
+    ...EMA_PERIODS.map((p) => ({
+      name: `EMA${p}`,
+      type: 'line' as const,
+      xAxisIndex: 0,
+      yAxisIndex: 0,
+      data: emaSeriesByPeriod[p],
+      showSymbol: false,
+      connectNulls: false,
+      smooth: false,
+      lineStyle: { width: 1.25, color: EMA_COLORS[p] },
+      itemStyle: { color: EMA_COLORS[p] },
+      z: 4,
+      tooltip: { show: false },
+    })),
     {
-      name: '峰谷折线',
+      name: '支撑',
       type: 'line',
       xAxisIndex: 0,
       yAxisIndex: 0,
-      data: peakLineSeriesData,
-      connectNulls: false,
+      data: [],
+      symbol: 'none',
+      silent: true,
+      lineStyle: { opacity: 0, width: 0 },
+      z: 1,
+      tooltip: { show: false },
+      markArea: {
+        silent: true,
+        data: supportMarkAreaData,
+      },
+    },
+    {
+      name: '阻力',
+      type: 'line',
+      xAxisIndex: 0,
+      yAxisIndex: 0,
+      data: [],
+      symbol: 'none',
+      silent: true,
+      lineStyle: { opacity: 0, width: 0 },
+      z: 1,
+      tooltip: { show: false },
+      markArea: {
+        silent: true,
+        data: resistanceMarkAreaData,
+      },
+    },
+    {
+      name: '高峰谷线',
+      type: 'line',
+      xAxisIndex: 0,
+      yAxisIndex: 0,
+      data: peakHighSeriesData,
+      connectNulls: true,
       showSymbol: true,
       symbol: 'circle',
       symbolSize: 7,
-      lineStyle: { width: 2, color: PEAK_VALLEY_COLOR, type: 'solid' },
-      itemStyle: { color: PEAK_VALLEY_COLOR },
+      lineStyle: { width: 1.75, color: PEAK_HIGH_LINE_COLOR, type: 'solid' },
+      itemStyle: { color: PEAK_HIGH_LINE_COLOR },
       z: 5,
-      tooltip: {
-        show: true,
-        trigger: 'item',
-        backgroundColor: 'rgba(255, 255, 255, 0.96)',
-        borderColor: '#ebedf0',
-        textStyle: { color: '#121214', fontSize: 12 },
-        extraCssText: 'box-shadow:0 4px 16px rgba(18,18,20,0.08);',
-        formatter(params: { dataIndex?: number; value?: unknown }) {
-          let idx =
-            typeof params.dataIndex === 'number' && params.dataIndex >= 0 && params.dataIndex < peakLine.length
-              ? params.dataIndex
-              : -1;
-          if (idx < 0 && Array.isArray(params.value) && params.value.length >= 2) {
-            const t = String(params.value[0]);
-            const y = Number(params.value[1]);
-            idx = peakLine.findIndex((p) => p.time === t && p.value === y);
-          }
-          if (idx < 0 || idx >= peakLine.length) return '';
-          const pt = peakLine[idx];
-          const axisTime = pt.time;
-          const y = pt.value;
-          const nm = pt.name ?? '';
-          const ratio = pt.ratio != null && Number.isFinite(pt.ratio) ? pt.ratio : null;
-          const ratioLine =
-            ratio != null
-              ? `<br/><span style="color:#707a8a">峰谷比</span> <span style="font-weight:600">${ratio.toFixed(
-                  4,
-                )}</span><span style="color:#707a8a;font-size:11px">（峰/参考谷）</span>`
-              : '';
-          const title = nm ? `<div style="font-weight:600;margin-bottom:4px">${nm}</div>` : '';
-          return `${title}<div style="margin-bottom:2px">${axisTime}</div>价 ${formatPrice(y)}${ratioLine}`;
-        },
-      },
+      tooltip: { show: true, trigger: 'item' },
+    },
+    {
+      name: '低峰谷线',
+      type: 'line',
+      xAxisIndex: 0,
+      yAxisIndex: 0,
+      data: peakLowSeriesData,
+      connectNulls: true,
+      showSymbol: true,
+      symbol: 'circle',
+      symbolSize: 7,
+      lineStyle: { width: 1.75, color: PEAK_LOW_LINE_COLOR, type: 'solid' },
+      itemStyle: { color: PEAK_LOW_LINE_COLOR },
+      z: 5,
+      tooltip: { show: true, trigger: 'item' },
     },
     ...(showLargePeak && largePeakLine.length > 0
       ? [
@@ -1049,7 +1484,10 @@ function buildOption(detail: TradeDetail | null) {
         return buildKlineTooltipHtml(bars, dataIndex, vprMean);
       },
     },
-    legend: { show: false },
+    legend: {
+      show: false,
+      selected: buildLegendSelected(),
+    },
     grid: chartGrids,
     dataZoom: [
       {
@@ -1074,7 +1512,7 @@ function buildOption(detail: TradeDetail | null) {
     ],
     xAxis: chartXAxis,
     yAxis: chartYAxis,
-    series: chartSeries,
+    series: chartSeries.filter((s) => !isSeriesHidden(String((s as { name?: string }).name ?? ''))),
   };
 }
 
@@ -1235,6 +1673,14 @@ watch(
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  user-select: none;
 
   &::before {
     content: '';
@@ -1243,8 +1689,37 @@ watch(
     border-radius: 2px;
   }
 
+  &.is-off {
+    opacity: 0.35;
+    text-decoration: line-through;
+  }
+
   &.kline::before {
     background: #9aa1ae;
+  }
+
+  &.ema5::before {
+    background: #8b5cf6;
+    height: 3px;
+    border-radius: 1px;
+  }
+
+  &.ema10::before {
+    background: #e65c8a;
+    height: 3px;
+    border-radius: 1px;
+  }
+
+  &.ema20::before {
+    background: #3aa0ff;
+    height: 3px;
+    border-radius: 1px;
+  }
+
+  &.ema50::before {
+    background: #ffaa00;
+    height: 3px;
+    border-radius: 1px;
   }
 
   &.open::before {
@@ -1257,8 +1732,28 @@ watch(
     clip-path: polygon(0% 0%, 100% 0%, 50% 100%);
   }
 
-  &.path::before {
-    background: var(--okx-path);
+  &.sr-support::before {
+    background: rgba(14, 203, 129, 0.55);
+    width: 12px;
+    height: 8px;
+    border-radius: 2px;
+  }
+
+  &.sr-resistance::before {
+    background: rgba(246, 70, 93, 0.55);
+    width: 12px;
+    height: 8px;
+    border-radius: 2px;
+  }
+
+  &.peak-high::before {
+    background: #f6465d;
+    height: 3px;
+    border-radius: 1px;
+  }
+
+  &.peak-low::before {
+    background: #0ecb81;
     height: 3px;
     border-radius: 1px;
   }

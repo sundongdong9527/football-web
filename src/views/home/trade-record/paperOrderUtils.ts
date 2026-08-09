@@ -40,10 +40,13 @@ export function resolveCloseReasonText(item: OkxPaperOrderItem): string {
     LIQUIDATION: '强平',
   };
   if (reasonMap[reason]) return reasonMap[reason];
-  if (raw.includes('止盈')) return '止盈';
-  if (raw.includes('止损')) return '止损';
-  if (raw.includes('强平')) return '强平';
-  if (raw.includes('满') && raw.includes('小时')) return '超时平仓';
+  // 兼容历史编码损坏的平仓原因
+  if (raw.includes('止盈') || raw.includes('姝㈢泩')) return '止盈';
+  if (raw.includes('止损') || raw.includes('姝㈡崯')) return '止损';
+  if (raw.includes('强平') || raw.includes('寮哄钩')) return '强平';
+  if ((raw.includes('满') && raw.includes('小时')) || raw.includes('鎸佷粨') || raw.includes('72')) {
+    return '超时平仓';
+  }
   return raw;
 }
 
