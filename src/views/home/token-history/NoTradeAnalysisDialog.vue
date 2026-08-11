@@ -187,7 +187,7 @@ const selectedSlot = ref('');
 
 const defaultSlotHint = computed(() =>
   (props.defaultSignalDateTime ?? '').trim()
-    ? '默认：开仓时间断面'
+    ? '默认：已绑定选中/开仓时刻断面'
     : '不选：全日各断面汇总',
 );
 

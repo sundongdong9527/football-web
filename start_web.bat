@@ -27,6 +27,8 @@ set "DIST_PATH=%LOCAL_PROJECT%\%DIST_DIR%"
 set "ORIGINAL_NODE="
 set "BEST_NODE="
 set "DEPLOY_FAILED=0"
+set "SSH_RETRY_MAX=3"
+set "SSH_RETRY_WAIT=5"
 
 if not defined LOCAL_PROJECT (
     echo ❌ 未找到 package.json
@@ -133,11 +135,12 @@ if not exist "%USERPROFILE%\.ssh\id_ed25519" (
     goto cleanup
 )
 
-echo 正在检测 SSH 连接 %SERVER_USER%@%SERVER_IP% ...
-ssh %SSH_OPTS% %SERVER_USER%@%SERVER_IP% "echo ok"
+echo 正在检测 SSH 连接 %SERVER_USER%@%SERVER_IP% ... (最多重试 %SSH_RETRY_MAX% 次)
+set _SSH_RETRY_CMD=ssh %SSH_OPTS% %SERVER_USER%@%SERVER_IP% "echo ok"
+call :ssh_retry
 if errorlevel 1 (
     echo.
-    echo ❌ SSH 连接/鉴权失败（仅公钥，不会提示密码）
+    echo ❌ SSH 连接/鉴权失败（已重试 %SSH_RETRY_MAX% 次，仅公钥，不会提示密码）
     echo    可手动试: ssh %SSH_OPTS% %SERVER_USER%@%SERVER_IP%
     echo    或: ssh-add %USERPROFILE%\.ssh\id_ed25519
     set "DEPLOY_FAILED=1"
@@ -145,19 +148,21 @@ if errorlevel 1 (
 )
 echo ✅ SSH 连接正常
 
-ssh %SSH_OPTS% %SERVER_USER%@%SERVER_IP% "mkdir -p %SERVER_PATH%"
+set _SSH_RETRY_CMD=ssh %SSH_OPTS% %SERVER_USER%@%SERVER_IP% "mkdir -p %SERVER_PATH%"
+call :ssh_retry
 if errorlevel 1 (
     echo.
-    echo ❌ 远端创建目录失败
+    echo ❌ 远端创建目录失败（已重试 %SSH_RETRY_MAX% 次）
     set "DEPLOY_FAILED=1"
     goto cleanup
 )
 
-echo 正在上传 dist.zip ...
-scp %SSH_OPTS% dist.zip %SERVER_USER%@%SERVER_IP%:%SERVER_PATH%/
+echo 正在上传 dist.zip ... (最多重试 %SSH_RETRY_MAX% 次)
+set _SSH_RETRY_CMD=scp %SSH_OPTS% dist.zip %SERVER_USER%@%SERVER_IP%:%SERVER_PATH%/
+call :ssh_retry
 if errorlevel 1 (
     echo.
-    echo ❌ 上传失败
+    echo ❌ 上传失败（已重试 %SSH_RETRY_MAX% 次）
     set "DEPLOY_FAILED=1"
     goto cleanup
 )
@@ -166,10 +171,11 @@ echo ✅ 文件上传完成！开始远端解压...
 echo.
 echo ---------- 5. 远端解压 ----------
 rem unzip 退出码1=仅警告（如反斜杠路径），仍视为成功；需存在 index.html
-ssh %SSH_OPTS% %SERVER_USER%@%SERVER_IP% "cd %SERVER_PATH% && rm -rf assets/ index.html favicon.ico && unzip -o dist.zip; ec=$?; rm -f dist.zip; if [ $ec -gt 1 ]; then exit $ec; fi; test -f index.html"
+set _SSH_RETRY_CMD=ssh %SSH_OPTS% %SERVER_USER%@%SERVER_IP% "cd %SERVER_PATH% && rm -rf assets/ index.html favicon.ico && unzip -o dist.zip; ec=$?; rm -f dist.zip; if [ $ec -gt 1 ]; then exit $ec; fi; test -f index.html"
+call :ssh_retry
 if errorlevel 1 (
     echo.
-    echo ❌ 远端解压失败
+    echo ❌ 远端解压失败（已重试 %SSH_RETRY_MAX% 次）
     set "DEPLOY_FAILED=1"
     goto cleanup
 )
@@ -204,4 +210,21 @@ exit /b 0
 set "DIST_DIR=dist"
 set "DIST_PATH=%LOCAL_PROJECT%\dist"
 if exist "%DIST_PATH%\index.html" exit /b 0
+exit /b 1
+
+rem Retry helper: set _SSH_RETRY_CMD then call :ssh_retry
+rem Execute via expansion (not CALL args) to keep commas in KexAlgorithms intact
+:ssh_retry
+set "SSH_TRY=1"
+:ssh_retry_loop
+echo    [尝试 !SSH_TRY!/%SSH_RETRY_MAX%]
+!_SSH_RETRY_CMD!
+if not errorlevel 1 exit /b 0
+if !SSH_TRY! geq %SSH_RETRY_MAX% goto ssh_retry_fail
+echo    失败，%SSH_RETRY_WAIT% 秒后重试...
+timeout /t %SSH_RETRY_WAIT% /nobreak >nul
+set /a SSH_TRY+=1
+goto ssh_retry_loop
+:ssh_retry_fail
+echo    已达最大重试次数 %SSH_RETRY_MAX%，放弃
 exit /b 1

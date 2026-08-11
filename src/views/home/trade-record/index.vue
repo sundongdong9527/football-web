@@ -17,6 +17,7 @@
     >
       <TradeKlinePanel
         v-model:bar-type="barType"
+        v-model:selected-chart-time="chartSelectedTime"
         :orders="orders"
         :selected-order-id="selectedId"
         :detail="selectedDetail"
@@ -107,6 +108,7 @@ const orders = ref<TradeOrder[]>([]);
 const selectedId = ref<string | null>(null);
 const selectedDetail = ref<OkxOrderDetail | null>(null);
 const barType = ref<ChartBarType>('15m');
+const chartSelectedTime = ref<string | null>(null);
 const queryDate = ref(resolveQueryDate(route.query.date));
 const listLoading = ref(false);
 const detailLoading = ref(false);
@@ -138,6 +140,8 @@ const selectedInstIdForAnalysis = computed(() => {
 });
 
 const analysisSignalDateTime = computed(() => {
+  const fromChart = formatSignalDateTime(chartSelectedTime.value);
+  if (fromChart) return fromChart;
   const fromDetail = formatSignalDateTime(selectedDetail.value?.openTime);
   if (fromDetail) return fromDetail;
   const row = orders.value.find((o) => o.id === selectedId.value);
@@ -269,6 +273,7 @@ watch(
 watch(
   [() => selectedId.value, () => barType.value],
   ([id]) => {
+    chartSelectedTime.value = null;
     if (!id) {
       selectedDetail.value = null;
       return;
