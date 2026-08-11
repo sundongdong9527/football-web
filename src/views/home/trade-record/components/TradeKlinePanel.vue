@@ -21,7 +21,7 @@
         </div>
       </div>
       <div
-        v-if="showBarTypeSwitcher || showAnalysisButton"
+        v-if="showBarTypeSwitcher || showAnalysisButton || enableGestures"
         class="kline-panel__head-actions"
       >
         <el-radio-group
@@ -36,6 +36,33 @@
           <el-radio-button value="15m">15m</el-radio-button>
           <el-radio-button value="5m">5m</el-radio-button>
         </el-radio-group>
+        <template v-if="enableGestures">
+          <el-button
+            size="small"
+            :type="drawSrMode === 'support' ? 'success' : 'default'"
+            plain
+            @click="setDrawSrMode(drawSrMode === 'support' ? 'off' : 'support')"
+          >
+            画支撑
+          </el-button>
+          <el-button
+            size="small"
+            :type="drawSrMode === 'resistance' ? 'danger' : 'default'"
+            plain
+            @click="setDrawSrMode(drawSrMode === 'resistance' ? 'off' : 'resistance')"
+          >
+            画阻力
+          </el-button>
+          <el-button
+            size="small"
+            plain
+            :disabled="manualSrZones.length === 0"
+            @click="clearManualSrZones"
+          >
+            清空手动画
+          </el-button>
+          <span class="kline-panel__gesture-tip">{{ gestureTip }}</span>
+        </template>
         <el-button
           v-if="showAnalysisButton"
           type="primary"
@@ -48,11 +75,28 @@
       </div>
     </header>
     <div class="kline-panel__body">
-      <div
-        ref="chartRef"
-        class="kline-panel__chart"
-        :class="{ 'kline-panel__chart--with-vpr': showVolumePriceRatioChart }"
-      />
+      <div class="kline-panel__chart-wrap">
+        <div
+          ref="chartRef"
+          class="kline-panel__chart"
+          :class="{
+            'kline-panel__chart--with-vpr': showVolumePriceRatioChart,
+            'kline-panel__chart--gestures': enableGestures,
+            'kline-panel__chart--drawing': enableGestures && drawSrMode !== 'off',
+          }"
+        />
+        <div
+          v-if="draftSrRect"
+          class="kline-panel__draft-sr"
+          :class="draftSrRect.kind === 'support' ? 'is-support' : 'is-resistance'"
+          :style="{
+            left: `${draftSrRect.x}px`,
+            top: `${draftSrRect.y}px`,
+            width: `${draftSrRect.width}px`,
+            height: `${draftSrRect.height}px`,
+          }"
+        />
+      </div>
     </div>
   </section>
 </template>
@@ -63,7 +107,6 @@ import dayjs from 'dayjs';
 import echarts from '@/common/echarts';
 import type { ECharts } from 'echarts/core';
 import type { TradeOrder } from '../mockData';
-import { detectDynamicSrZones, type DynamicSrZone } from './dynamicSrZones';
 
 /** OKX 默认 K 线语义：绿涨 / 红跌（与 Web/App 常见默认一致） */
 const OKX_RISE = '#0ECB81';
@@ -176,6 +219,13 @@ const props = withDefaults(
     barType?: ChartBarType;
     /** 图上点选的 K 线时间（用于分析默认断面） */
     selectedChartTime?: string | null;
+    /**
+     * 历史曲线手势：空白拖拽平移（越界发 extend-nulls）；
+     * 以及「画支撑/画阻力」拖选区域。
+     */
+    enableGestures?: boolean;
+    /** 全量重载时递增，用于复位手势/手动画 */
+    gestureSession?: number;
   }>(),
   {
     chartTitle: '',
@@ -188,6 +238,8 @@ const props = withDefaults(
     showBarTypeSwitcher: false,
     barType: '15m',
     selectedChartTime: null,
+    enableGestures: false,
+    gestureSession: 0,
   },
 );
 
@@ -325,13 +377,374 @@ const emit = defineEmits<{
   analyze: [];
   'update:barType': [value: ChartBarType];
   'update:selectedChartTime': [value: string | null];
+  /** 空白拖拽越界：左侧/右侧需要补 null 占位 */
+  'extend-nulls': [payload: { side: 'left' | 'right'; count: number }];
 }>();
+
+type DrawSrMode = 'off' | 'support' | 'resistance';
+interface ManualSrZone {
+  id: string;
+  kind: 'support' | 'resistance';
+  t0: string;
+  t1: string;
+  y0: number;
+  y1: number;
+}
+
+const drawSrMode = ref<DrawSrMode>('off');
+const manualSrZones = ref<ManualSrZone[]>([]);
+/** 拖选过程中的 DOM 预览框（避免依赖未注册的 GraphicComponent） */
+const draftSrRect = ref<{
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  kind: 'support' | 'resistance';
+} | null>(null);
+/** 用户拖拽/缩放后，避免每次 render 强制 0~100% */
+const preserveDataZoom = ref(false);
+let pendingDataZoom: { start: number; end: number } | null = null;
+
+const gestureTip = computed(() => {
+  if (!props.enableGestures) return '';
+  if (drawSrMode.value === 'support') return '拖选区域画支撑；Ctrl+Z 撤销';
+  if (drawSrMode.value === 'resistance') return '拖选区域画阻力；Ctrl+Z 撤销';
+  return '拖拽平移图表；越界自动补空位；Ctrl+Z 撤销手动画';
+});
 
 function onBarTypeChange(v: string | number | boolean | undefined) {
   const next = String(v ?? '');
   if (next === '1d' || next === '1h' || next === '15m' || next === '5m') {
     emit('update:barType', next);
   }
+}
+
+function setDrawSrMode(mode: DrawSrMode) {
+  drawSrMode.value = mode;
+  clearDraftGraphic();
+  // 画区时关掉 inside 拖移，改用手势；平移模式交给 blank pan
+  scheduleRender();
+}
+
+function clearManualSrZones() {
+  manualSrZones.value = [];
+  clearDraftGraphic();
+  scheduleRender();
+}
+
+function undoLastManualSrZone() {
+  if (!manualSrZones.value.length) return;
+  manualSrZones.value = manualSrZones.value.slice(0, -1);
+  scheduleRender();
+}
+
+function clearDraftGraphic() {
+  draftSrRect.value = null;
+}
+
+function onGestureKeyDown(e: KeyboardEvent) {
+  if (!props.enableGestures) return;
+  const isUndo = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z';
+  if (!isUndo) return;
+  const el = e.target as HTMLElement | null;
+  const tag = el?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
+  e.preventDefault();
+  undoLastManualSrZone();
+}
+
+function ensureSrLegendVisible(kind: 'support' | 'resistance') {
+  if (!legendHidden.value[kind]) return;
+  legendHidden.value = { ...legendHidden.value, [kind]: false };
+}
+
+function resolveCategoryIndex(x: unknown): number {
+  const dates = axisDatesRef.value;
+  if (!dates.length) return -1;
+  if (typeof x === 'number' && Number.isFinite(x)) {
+    return Math.max(0, Math.min(dates.length - 1, Math.round(x)));
+  }
+  const key = toAxisTime(String(x));
+  let idx = dates.findIndex((d) => d === key || d === String(x));
+  if (idx < 0) {
+    const snapped = snapToNearestAxisTime(key || String(x), buildAxisTimeIndex(dates));
+    if (snapped) idx = dates.indexOf(snapped);
+  }
+  return idx;
+}
+
+function readGridPoint(offsetX: number, offsetY: number): { idx: number; price: number } | null {
+  const c = chart.value;
+  if (!c) return null;
+  const point: [number, number] = [offsetX, offsetY];
+  try {
+    if (!c.containPixel({ gridIndex: 0 }, point)) return null;
+  } catch {
+    return null;
+  }
+  let raw: unknown;
+  try {
+    raw = c.convertFromPixel({ gridIndex: 0 }, point);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(raw) || raw.length < 2) return null;
+  const idx = resolveCategoryIndex(raw[0]);
+  const price = Number(raw[1]);
+  if (idx < 0 || !Number.isFinite(price)) return null;
+  return { idx, price };
+}
+
+function getInsideZoomPercent(): { start: number; end: number } {
+  const c = chart.value;
+  if (!c) return { start: 0, end: 100 };
+  try {
+    const opt = c.getOption() as {
+      dataZoom?: Array<{ start?: number; end?: number; type?: string }>;
+    };
+    const list = opt.dataZoom ?? [];
+    const dz = list.find((z) => z.type === 'inside') ?? list[0];
+    return {
+      start: Number(dz?.start ?? 0),
+      end: Number(dz?.end ?? 100),
+    };
+  } catch {
+    return { start: 0, end: 100 };
+  }
+}
+
+function getGridWidthPx(): number {
+  const c = chart.value;
+  if (!c) return 600;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const rect = (c as any).getModel?.().getComponent?.('grid', 0)?.coordinateSystem?.getRect?.();
+    if (rect?.width) return Number(rect.width);
+  } catch {
+    /* ignore */
+  }
+  return chartRef.value?.clientWidth ? Math.max(200, chartRef.value.clientWidth - 80) : 600;
+}
+
+type GestureDrag =
+  | {
+      kind: 'draw';
+      startX: number;
+      startY: number;
+      idx0: number;
+      price0: number;
+    }
+  | {
+      kind: 'pan';
+      lastX: number;
+    };
+
+let gestureDrag: GestureDrag | null = null;
+let docDrawListening = false;
+
+function getOffsetInChart(clientX: number, clientY: number): { offsetX: number; offsetY: number } | null {
+  const el = chartRef.value;
+  if (!el) return null;
+  const rect = el.getBoundingClientRect();
+  return {
+    offsetX: clientX - rect.left,
+    offsetY: clientY - rect.top,
+  };
+}
+
+function updateDraftFromOffsets(offsetX: number, offsetY: number) {
+  if (!gestureDrag || gestureDrag.kind !== 'draw') return;
+  const x = Math.min(gestureDrag.startX, offsetX);
+  const y = Math.min(gestureDrag.startY, offsetY);
+  const width = Math.abs(offsetX - gestureDrag.startX);
+  const height = Math.abs(offsetY - gestureDrag.startY);
+  const kind = drawSrMode.value === 'support' ? 'support' : 'resistance';
+  draftSrRect.value = { x, y, width: Math.max(width, 1), height: Math.max(height, 1), kind };
+}
+
+function finishDrawAt(offsetX: number, offsetY: number) {
+  const drag = gestureDrag;
+  gestureDrag = null;
+  detachDocDrawListeners();
+  if (!drag || drag.kind !== 'draw' || drawSrMode.value === 'off') {
+    clearDraftGraphic();
+    return;
+  }
+
+  const g = readGridPoint(offsetX, offsetY);
+  clearDraftGraphic();
+  if (!g) return;
+
+  const dates = axisDatesRef.value;
+  const i0 = Math.min(drag.idx0, g.idx);
+  const i1 = Math.max(drag.idx0, g.idx);
+  if (i0 < 0 || i1 < 0 || i0 >= dates.length || i1 >= dates.length) return;
+  if (Math.abs(offsetX - drag.startX) < 4 && Math.abs(offsetY - drag.startY) < 4) return;
+
+  const y0 = Math.min(drag.price0, g.price);
+  const y1 = Math.max(drag.price0, g.price);
+  if (!(y1 > y0)) return;
+
+  const kind = drawSrMode.value === 'support' ? 'support' : 'resistance';
+  manualSrZones.value = [
+    ...manualSrZones.value,
+    {
+      id: `m-${Date.now()}-${manualSrZones.value.length}`,
+      kind,
+      t0: dates[i0],
+      t1: dates[i1],
+      y0,
+      y1,
+    },
+  ];
+  ensureSrLegendVisible(kind);
+  scheduleRender();
+}
+
+function onDocDrawPointerMove(e: PointerEvent) {
+  if (!gestureDrag || gestureDrag.kind !== 'draw') return;
+  const p = getOffsetInChart(e.clientX, e.clientY);
+  if (!p) return;
+  updateDraftFromOffsets(p.offsetX, p.offsetY);
+}
+
+function onDocDrawPointerUp(e: PointerEvent) {
+  if (!gestureDrag || gestureDrag.kind !== 'draw') return;
+  const p = getOffsetInChart(e.clientX, e.clientY);
+  finishDrawAt(p?.offsetX ?? gestureDrag.startX, p?.offsetY ?? gestureDrag.startY);
+}
+
+function attachDocDrawListeners() {
+  if (docDrawListening) return;
+  docDrawListening = true;
+  document.addEventListener('pointermove', onDocDrawPointerMove, true);
+  document.addEventListener('pointerup', onDocDrawPointerUp, true);
+  document.addEventListener('pointercancel', onDocDrawPointerUp, true);
+}
+
+function detachDocDrawListeners() {
+  if (!docDrawListening) return;
+  docDrawListening = false;
+  document.removeEventListener('pointermove', onDocDrawPointerMove, true);
+  document.removeEventListener('pointerup', onDocDrawPointerUp, true);
+  document.removeEventListener('pointercancel', onDocDrawPointerUp, true);
+}
+
+function onZrGestureMouseDown(e: {
+  offsetX: number;
+  offsetY: number;
+  target?: unknown;
+  cancelBubble?: boolean;
+}) {
+  if (!props.enableGestures) return;
+  const c = chart.value;
+  if (!c) return;
+  const inGrid = (() => {
+    try {
+      return c.containPixel({ gridIndex: 0 }, [e.offsetX, e.offsetY]);
+    } catch {
+      return false;
+    }
+  })();
+  if (!inGrid) return;
+
+  if (drawSrMode.value !== 'off') {
+    const g = readGridPoint(e.offsetX, e.offsetY);
+    if (!g) return;
+    gestureDrag = {
+      kind: 'draw',
+      startX: e.offsetX,
+      startY: e.offsetY,
+      idx0: g.idx,
+      price0: g.price,
+    };
+    updateDraftFromOffsets(e.offsetX, e.offsetY);
+    attachDocDrawListeners();
+    e.cancelBubble = true;
+    return;
+  }
+
+  // 拖拽平移整图（手势开启时关闭 inside 拖移，避免打架）
+  gestureDrag = { kind: 'pan', lastX: e.offsetX };
+  preserveDataZoom.value = true;
+  e.cancelBubble = true;
+}
+
+function onZrGestureMouseMove(e: { offsetX: number; offsetY: number; cancelBubble?: boolean }) {
+  if (!gestureDrag || !props.enableGestures) return;
+  const c = chart.value;
+  if (!c) return;
+
+  // 画区由 document pointermove 负责预览，避免被 DOM 遮罩抢走事件
+  if (gestureDrag.kind === 'draw') {
+    e.cancelBubble = true;
+    return;
+  }
+
+  const dx = e.offsetX - gestureDrag.lastX;
+  gestureDrag.lastX = e.offsetX;
+  if (Math.abs(dx) < 1) return;
+  panChartByPixelDelta(dx);
+  e.cancelBubble = true;
+}
+
+function panChartByPixelDelta(dx: number) {
+  const c = chart.value;
+  const dates = axisDatesRef.value;
+  if (!c || dates.length < 2) return;
+
+  const { start, end } = getInsideZoomPercent();
+  const span = Math.max(1, end - start);
+  const gridW = getGridWidthPx();
+  const dPercent = (-dx * span) / gridW;
+  let newStart = start + dPercent;
+  let newEnd = end + dPercent;
+
+  if (newStart < 0) {
+    const need = Math.max(1, Math.ceil((-newStart / 100) * dates.length));
+    const count = Math.min(48, need);
+    const oldLen = dates.length;
+    // 预计算扩展后仍对准当前窗口
+    const oldStartIdx = (start / 100) * oldLen;
+    const oldEndIdx = (end / 100) * oldLen;
+    emit('extend-nulls', { side: 'left', count });
+    const newLen = oldLen + count;
+    pendingDataZoom = {
+      start: ((oldStartIdx + count) / newLen) * 100,
+      end: ((oldEndIdx + count) / newLen) * 100,
+    };
+    preserveDataZoom.value = true;
+    return;
+  }
+
+  if (newEnd > 100) {
+    const need = Math.max(1, Math.ceil(((newEnd - 100) / 100) * dates.length));
+    const count = Math.min(48, need);
+    const oldLen = dates.length;
+    const spanIdx = (span / 100) * oldLen;
+    const newLen = oldLen + count;
+    emit('extend-nulls', { side: 'right', count });
+    pendingDataZoom = {
+      start: Math.max(0, ((newLen - spanIdx) / newLen) * 100),
+      end: 100,
+    };
+    preserveDataZoom.value = true;
+    return;
+  }
+
+  preserveDataZoom.value = true;
+  pendingDataZoom = { start: newStart, end: newEnd };
+  c.dispatchAction({ type: 'dataZoom', start: newStart, end: newEnd });
+}
+
+function onZrGestureMouseUp(e: { offsetX: number; offsetY: number }) {
+  if (!gestureDrag) return;
+  if (gestureDrag.kind === 'draw') {
+    // 画区结束由 document pointerup 处理，避免重复提交
+    return;
+  }
+  gestureDrag = null;
+  clearDraftGraphic();
 }
 
 const signalWindowBars = computed(() => {
@@ -409,6 +822,7 @@ function bindChartSelectHandlers() {
   }
   zrClickHandler = onChartZrClick;
   zr.on('click', zrClickHandler);
+  bindChartGestureHandlers();
 }
 
 function unbindChartSelectHandlers() {
@@ -420,6 +834,40 @@ function unbindChartSelectHandlers() {
     c.getZr().off('click', zrClickHandler);
   }
   zrClickHandler = null;
+  unbindChartGestureHandlers();
+}
+
+function bindChartGestureHandlers() {
+  const c = chart.value;
+  if (!c || !props.enableGestures) return;
+  const zr = c.getZr();
+  unbindChartGestureHandlers();
+  zr.on('mousedown', onZrGestureMouseDown);
+  zr.on('mousemove', onZrGestureMouseMove);
+  zr.on('mouseup', onZrGestureMouseUp);
+  zr.on('globalout', onZrGestureMouseUp);
+}
+
+function unbindChartGestureHandlers() {
+  const c = chart.value;
+  if (!c) return;
+  const zr = c.getZr();
+  zr.off('mousedown', onZrGestureMouseDown);
+  zr.off('mousemove', onZrGestureMouseMove);
+  zr.off('mouseup', onZrGestureMouseUp);
+  zr.off('globalout', onZrGestureMouseUp);
+  detachDocDrawListeners();
+  clearDraftGraphic();
+  gestureDrag = null;
+}
+
+function captureDataZoom(): { start: number; end: number } | null {
+  const opt = chart.value?.getOption() as any;
+  const dz = opt?.dataZoom?.[0];
+  if (dz && typeof dz.start === 'number' && typeof dz.end === 'number') {
+    return { start: dz.start, end: dz.end };
+  }
+  return null;
 }
 
 function normalizeNumber(value: number | string | null | undefined): number | null {
@@ -687,26 +1135,6 @@ function parsePeakValleyPairsFromAllPeaks(allPeaks: DetailPeakItem[]): ParsedPea
   return pairs;
 }
 
-interface SrZone {
-  kind: 'support' | 'resistance';
-  label: string;
-  t0: string;
-  t1: string;
-  y0: number;
-  y1: number;
-  score: number;
-  touchCount: number;
-}
-
-type SrBar = {
-  date: string;
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-  volume: number;
-};
-
 type ZigZagPivot = PeakLinePoint & { idx: number; kind: 'peak' | 'valley' };
 
 /**
@@ -810,21 +1238,6 @@ function buildZigZagHighPeakLowValley(
     idx: p.idx,
     kind: p.kind,
     name: p.kind === 'peak' ? '峰' : '谷',
-  }));
-}
-
-/** 动态撑压区域（价格聚类密集区 + ATR + 突破角色转换） */
-function buildDynamicSrZones(bars: SrBar[]): SrZone[] {
-  const zones: DynamicSrZone[] = detectDynamicSrZones(bars);
-  return zones.map((z) => ({
-    kind: z.kind,
-    label: z.label,
-    t0: z.t0,
-    t1: z.t1,
-    y0: z.y0,
-    y1: z.y1,
-    score: z.score,
-    touchCount: z.touchCount,
   }));
 }
 
@@ -974,6 +1387,13 @@ function buildOption(detail: TradeDetail | null) {
   });
   const realBars = bars.filter((b) => !b.empty);
 
+  const zoomFromPending = pendingDataZoom;
+  const dataZoomRange: { start: number; end: number } | null = zoomFromPending
+    ? { start: zoomFromPending.start, end: zoomFromPending.end }
+    : props.hideOpenCloseMarkers
+      ? { start: 0, end: 100 }
+      : null;
+
   const dates = bars.map((b) => b.date);
   axisDatesRef.value = dates;
   const axis = buildAxisTimeIndex(dates);
@@ -1035,37 +1455,37 @@ function buildOption(detail: TradeDetail | null) {
   const peakHighSeriesData = toDensePeakSeries(peakHighPoints, PEAK_HIGH_LINE_COLOR, 'top');
   const peakLowSeriesData = toDensePeakSeries(peakLowPoints, PEAK_LOW_LINE_COLOR, 'bottom');
   const peakMixSeriesData = toDensePeakSeries(peakMixPoints, PEAK_MIX_LINE_COLOR, 'auto');
-  const srZones = buildDynamicSrZones(realBars);
-  const toSrMarkArea = (zones: SrZone[]) =>
+  const toManualMarkArea = (zones: ManualSrZone[]) =>
     zones.map((z) => {
       const isSup = z.kind === 'support';
-      // Score 50~100 → 透明度约 0.16~0.30
-      const alpha = 0.16 + Math.min(1, Math.max(0, (z.score - 50) / 50)) * 0.14;
-      const borderW = z.score >= 70 ? 1.5 : 1;
       return [
         {
-          name: z.label,
+          name: isSup ? '手动画支撑' : '手动画阻力',
           xAxis: z.t0,
           yAxis: z.y0,
           itemStyle: {
-            color: isSup ? `rgba(14, 203, 129, ${alpha})` : `rgba(246, 70, 93, ${alpha})`,
+            color: isSup ? 'rgba(14, 203, 129, 0.22)' : 'rgba(246, 70, 93, 0.22)',
             borderColor: isSup ? '#0ecb81' : '#f6465d',
-            borderWidth: borderW,
+            borderWidth: 1,
           },
           label: {
             show: true,
             position: 'insideTopLeft',
             color: isSup ? '#0a8f5c' : '#c23445',
             fontSize: 10,
-            fontWeight: z.score >= 70 ? 700 : 500,
-            formatter: z.label,
+            fontWeight: 600,
+            formatter: isSup ? '手动画支撑' : '手动画阻力',
           },
         },
         { xAxis: z.t1, yAxis: z.y1 },
       ];
     });
-  const supportMarkAreaData = toSrMarkArea(srZones.filter((z) => z.kind === 'support'));
-  const resistanceMarkAreaData = toSrMarkArea(srZones.filter((z) => z.kind === 'resistance'));
+  const supportMarkAreaData = toManualMarkArea(
+    manualSrZones.value.filter((z) => z.kind === 'support'),
+  );
+  const resistanceMarkAreaData = toManualMarkArea(
+    manualSrZones.value.filter((z) => z.kind === 'resistance'),
+  );
 
   const showLargePeak = props.showLargePeakLine;
   const largePeakLine = showLargePeak ? buildLargePeakLineData(detail, axis) : [];
@@ -1514,10 +1934,12 @@ function buildOption(detail: TradeDetail | null) {
         xAxisIndex: xZoomIndices,
         filterMode: 'filter',
         zoomOnMouseWheel: true,
-        moveOnMouseMove: true,
+        // 手势模式自己管平移；画区时也关掉，避免拖选被抢走
+        moveOnMouseMove: !props.enableGestures,
         moveOnMouseWheel: false,
-        start: props.hideOpenCloseMarkers ? 0 : undefined,
-        end: props.hideOpenCloseMarkers ? 100 : undefined,
+        ...(dataZoomRange
+          ? { start: dataZoomRange.start, end: dataZoomRange.end }
+          : {}),
       },
       {
         type: 'slider',
@@ -1529,8 +1951,9 @@ function buildOption(detail: TradeDetail | null) {
         fillerColor: 'rgba(14, 203, 129, 0.22)',
         handleStyle: { color: '#fff', borderColor: '#c9cdd4' },
         textStyle: { color: '#707a8a' },
-        start: props.hideOpenCloseMarkers ? 0 : undefined,
-        end: props.hideOpenCloseMarkers ? 100 : undefined,
+        ...(dataZoomRange
+          ? { start: dataZoomRange.start, end: dataZoomRange.end }
+          : {}),
       },
     ],
     xAxis: chartXAxis,
@@ -1543,8 +1966,9 @@ function focusBarByTime(targetTime?: string | null) {
   const c = chart.value;
   if (!c) return;
 
-  // 历史曲线：默认全量显示（缩放 100%）
+  // 历史曲线：默认全量显示；用户拖拽/平移后不再强制复位
   if (props.hideOpenCloseMarkers) {
+    if (preserveDataZoom.value || pendingDataZoom) return;
     c.dispatchAction({ type: 'dataZoom', start: 0, end: 100 });
     return;
   }
@@ -1572,11 +1996,15 @@ let renderRaf = 0;
 function render() {
   const c = chart.value;
   if (!c) return;
+  if (!pendingDataZoom && preserveDataZoom.value) {
+    pendingDataZoom = captureDataZoom();
+  }
   c.setOption(buildOption(props.detail), {
     notMerge: true,
     lazyUpdate: true,
     silent: true,
   });
+  pendingDataZoom = null;
 }
 
 function scheduleRender() {
@@ -1584,7 +2012,9 @@ function scheduleRender() {
   renderRaf = requestAnimationFrame(() => {
     renderRaf = 0;
     render();
-    focusBarByTime(focusAnchorTime.value ?? undefined);
+    if (!preserveDataZoom.value) {
+      focusBarByTime(focusAnchorTime.value ?? undefined);
+    }
   });
 }
 
@@ -1592,6 +2022,7 @@ onMounted(() => {
   if (!chartRef.value) return;
   chart.value = echarts.init(chartRef.value, undefined, { renderer: 'canvas' });
   bindChartSelectHandlers();
+  window.addEventListener('keydown', onGestureKeyDown);
   render();
   ro = new ResizeObserver(() => {
     chart.value?.resize();
@@ -1605,6 +2036,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (renderRaf) cancelAnimationFrame(renderRaf);
   renderRaf = 0;
+  window.removeEventListener('keydown', onGestureKeyDown);
+  detachDocDrawListeners();
   unbindChartSelectHandlers();
   ro?.disconnect();
   ro = null;
@@ -1620,9 +2053,39 @@ watch(
 );
 
 watch(
+  () => props.detail?.instId,
+  () => {
+    manualSrZones.value = [];
+    drawSrMode.value = 'off';
+    preserveDataZoom.value = false;
+    pendingDataZoom = null;
+  },
+);
+
+watch(
+  () => props.gestureSession,
+  () => {
+    manualSrZones.value = [];
+    drawSrMode.value = 'off';
+    preserveDataZoom.value = false;
+    pendingDataZoom = null;
+  },
+);
+
+watch(
+  () => props.enableGestures,
+  (on) => {
+    if (on) bindChartGestureHandlers();
+    else unbindChartGestureHandlers();
+    scheduleRender();
+  },
+);
+
+watch(
   () => props.selectedOrderId,
   () => {
     if (!chart.value) return;
+    if (preserveDataZoom.value) return;
     focusBarByTime(focusAnchorTime.value ?? undefined);
   },
 );
@@ -1638,6 +2101,8 @@ watch(
   () => props.barType,
   () => {
     emit('update:selectedChartTime', null);
+    preserveDataZoom.value = false;
+    pendingDataZoom = null;
   },
 );
 </script>
@@ -1687,6 +2152,13 @@ watch(
 
 .kline-panel__bar-switch {
   flex-shrink: 0;
+}
+
+.kline-panel__gesture-tip {
+  font-size: 12px;
+  color: #8a919f;
+  line-height: 1.4;
+  white-space: nowrap;
 }
 
 .kline-panel__title {
@@ -1843,6 +2315,14 @@ watch(
   padding: 0 0 10px;
 }
 
+.kline-panel__chart-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .kline-panel__chart {
   flex: 1;
   min-height: 380px;
@@ -1850,6 +2330,33 @@ watch(
 
   &--with-vpr {
     min-height: 440px;
+  }
+
+  &--gestures {
+    cursor: grab;
+  }
+
+  &--drawing {
+    cursor: crosshair;
+  }
+}
+
+.kline-panel__draft-sr {
+  position: absolute;
+  z-index: 5;
+  box-sizing: border-box;
+  pointer-events: none;
+  border: 1.5px solid;
+  border-radius: 2px;
+
+  &.is-support {
+    background: rgba(14, 203, 129, 0.18);
+    border-color: #0ecb81;
+  }
+
+  &.is-resistance {
+    background: rgba(246, 70, 93, 0.18);
+    border-color: #f6465d;
   }
 }
 </style>

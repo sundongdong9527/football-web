@@ -86,9 +86,12 @@
           :hide-open-close-markers="!rallyHighlightMode"
           :marker-label-mode="rallyHighlightMode ? 'rally' : 'trade'"
           show-volume-price-ratio-chart
+          enable-gestures
+          :gesture-session="chartSession"
           :orders="orders"
           :selected-order-id="selectedId"
           :detail="selectedDetail"
+          @extend-nulls="onExtendNulls"
         />
       </div>
     </div>
@@ -154,6 +157,8 @@ const APPEND_COUNTS = [1, 5, 10, 20] as const;
 const MAX_BARS = 96 * 4;
 /** 初始真实 K 最多占一半，右侧用 null 占位 */
 const INIT_REAL_CAP = Math.floor(MAX_BARS / 2);
+/** 追加预加载缓存根数：点追加时先吃本地，用完再请求后端 */
+const PRELOAD_SIZE = 200;
 
 function makeHistoryRowId(instId: string): string {
   return `hist|${instId}`;
@@ -240,6 +245,29 @@ function buildPlaceholders(afterDtime: string, count: number, bt: BarType): OkxK
   return out;
 }
 
+function buildPlaceholdersBefore(beforeDtime: string, count: number, bt: BarType): OkxKlineItem[] {
+  if (count <= 0) return [];
+  const step = barStepMs(bt);
+  let t = dayjs(beforeDtime).valueOf();
+  if (!Number.isFinite(t)) t = Date.now();
+  const out: OkxKlineItem[] = [];
+  for (let i = 0; i < count; i++) {
+    t -= step;
+    out.unshift(makePlaceholder(dayjs(t).format('YYYY-MM-DD HH:mm:ss')));
+  }
+  return out;
+}
+
+function firstRealKlineDtime(rows: OkxKlineItem[] | undefined): string {
+  if (!rows?.length) return '';
+  for (let i = 0; i < rows.length; i++) {
+    if (!isPlaceholderBar(rows[i])) {
+      return formatStartTime(rows[i].dtime);
+    }
+  }
+  return '';
+}
+
 function lastRealKlineDtime(rows: OkxKlineItem[] | undefined): string {
   if (!rows?.length) return '';
   for (let i = rows.length - 1; i >= 0; i--) {
@@ -284,8 +312,15 @@ const selectedId = ref<string | null>(null);
 const selectedDetail = ref<OkxOrderDetail | null>(null);
 /** 真实 K（不含右侧占位） */
 const realKlines = ref<OkxKlineItem[]>([]);
+/** 左侧 null 占位（拖拽越界向前） */
+const leftPadCount = ref(0);
 /** 右侧待追加的空位数量 */
 const padCount = ref(0);
+/** 全量重载时递增，重置图表手势状态 */
+const chartSession = ref(0);
+/** 追加预加载队列（尚未画上图的后续真 K） */
+const preloadBuffer = ref<OkxKlineItem[]>([]);
+let preloadInFlight: Promise<void> | null = null;
 /** OrderListPanel 仍要求 queryDate；本页不展示日期选择 */
 const queryDate = ref(dayjs().format('YYYY-MM-DD'));
 const dateRange = ref<[string, string]>(defaultDateRange());
@@ -428,26 +463,171 @@ async function refreshCatalog() {
   }
 }
 
+function clearPreload() {
+  preloadBuffer.value = [];
+  preloadInFlight = null;
+}
+
+function mergeUniqueByDtime(base: OkxKlineItem[], extra: OkxKlineItem[]): OkxKlineItem[] {
+  if (!extra.length) return base;
+  const seen = new Set(base.map((b) => formatStartTime(b.dtime)));
+  const out = [...base];
+  for (const row of extra) {
+    const key = formatStartTime(row.dtime);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(row);
+  }
+  return out;
+}
+
+async function fetchAppendFromServer(instId: string, afterDtime: string, count: number): Promise<OkxKlineItem[]> {
+  if (!instId || !afterDtime || count <= 0) return [];
+  const res = await post<ApiEnvelope<OkxOrderDetail>>({
+    url: '/okx/okxHistoryCurveAppend',
+    data: {
+      instId,
+      barType: barType.value,
+      afterDtime,
+      count,
+    },
+  });
+  if (res?.result === false) return [];
+  return Array.isArray(res?.data?.klineData) ? res.data!.klineData! : [];
+}
+
+/** 在最后一根已展示真 K（或缓存末尾）之后，补满预加载队列到 PRELOAD_SIZE */
+async function ensurePreloadBuffer(force = false) {
+  const instId = selectedInstId.value;
+  if (!instId || rallyHighlightMode.value) return;
+  if (!force && preloadBuffer.value.length >= PRELOAD_SIZE) return;
+  if (preloadInFlight) {
+    await preloadInFlight;
+    if (!force && preloadBuffer.value.length >= PRELOAD_SIZE) return;
+  }
+
+  const run = (async () => {
+    const need = PRELOAD_SIZE - preloadBuffer.value.length;
+    if (need <= 0 && !force) return;
+    const after =
+      lastRealKlineDtime(preloadBuffer.value) ||
+      lastRealKlineDtime(realKlines.value);
+    if (!after) return;
+    try {
+      const rows = await fetchAppendFromServer(instId, after, force ? PRELOAD_SIZE : need);
+      if (!rows.length) return;
+      // 若期间合约/周期已变，丢弃
+      if (selectedInstId.value !== instId) return;
+      preloadBuffer.value = force
+        ? rows.slice(0, PRELOAD_SIZE)
+        : mergeUniqueByDtime(preloadBuffer.value, rows).slice(0, PRELOAD_SIZE);
+    } catch {
+      // 预加载失败不打扰主流程
+    }
+  })();
+
+  preloadInFlight = run.finally(() => {
+    if (preloadInFlight === run) preloadInFlight = null;
+  });
+  await preloadInFlight;
+}
+
+function applyExtraToChart(extra: OkxKlineItem[]) {
+  if (!extra.length) return;
+  let next = [...realKlines.value, ...extra];
+  if (padCount.value > 0) {
+    padCount.value = Math.max(0, padCount.value - extra.length);
+  }
+  const total = leftPadCount.value + next.length + padCount.value;
+  if (total > MAX_BARS) {
+    const drop = total - MAX_BARS;
+    // 追加向右：优先丢掉左侧占位，再丢最早真 K
+    let remain = drop;
+    const dropLeft = Math.min(leftPadCount.value, remain);
+    leftPadCount.value -= dropLeft;
+    remain -= dropLeft;
+    if (remain > 0) {
+      next = next.slice(remain);
+    }
+  } else if (padCount.value === 0 && leftPadCount.value === 0 && next.length > MAX_BARS) {
+    next = next.slice(next.length - MAX_BARS);
+  }
+  realKlines.value = next;
+  syncDisplayDetail();
+}
+
 function syncDisplayDetail(base?: OkxOrderDetail | null) {
   const real = realKlines.value;
+  const anchorStart =
+    firstRealKlineDtime(real) || formatStartTime(dateRange.value?.[0]);
+  const leftPads = buildPlaceholdersBefore(anchorStart, leftPadCount.value, barType.value);
   const pads = buildPlaceholders(
-    lastRealKlineDtime(real) || formatStartTime(dateRange.value?.[0]),
+    lastRealKlineDtime(real) || anchorStart,
     padCount.value,
     barType.value,
   );
   const prev = base ?? selectedDetail.value;
   selectedDetail.value = {
     ...(prev ?? {}),
-    klineData: [...real, ...pads],
+    klineData: [...leftPads, ...real, ...pads],
   };
+}
+
+function trimToMaxBars(preferDrop: 'left' | 'right') {
+  let total = leftPadCount.value + realKlines.value.length + padCount.value;
+  if (total <= MAX_BARS) return;
+  let overflow = total - MAX_BARS;
+  if (preferDrop === 'left') {
+    const dropLeft = Math.min(leftPadCount.value, overflow);
+    leftPadCount.value -= dropLeft;
+    overflow -= dropLeft;
+    if (overflow > 0) {
+      const dropReal = Math.min(realKlines.value.length, overflow);
+      realKlines.value = realKlines.value.slice(dropReal);
+      overflow -= dropReal;
+    }
+    if (overflow > 0) {
+      padCount.value = Math.max(0, padCount.value - overflow);
+    }
+  } else {
+    const dropRight = Math.min(padCount.value, overflow);
+    padCount.value -= dropRight;
+    overflow -= dropRight;
+    if (overflow > 0) {
+      const dropReal = Math.min(realKlines.value.length, overflow);
+      realKlines.value = realKlines.value.slice(0, realKlines.value.length - dropReal);
+      overflow -= dropReal;
+    }
+    if (overflow > 0) {
+      leftPadCount.value = Math.max(0, leftPadCount.value - overflow);
+    }
+  }
+}
+
+function onExtendNulls(payload: { side: 'left' | 'right'; count: number }) {
+  const n = Math.max(0, Math.min(48, Math.floor(Number(payload.count) || 0)));
+  if (!n) return;
+  if (payload.side === 'left') {
+    leftPadCount.value += n;
+    trimToMaxBars('right');
+  } else {
+    padCount.value += n;
+    trimToMaxBars('left');
+  }
+  syncDisplayDetail();
 }
 
 function applyLoadedKlines(detail: OkxOrderDetail | null) {
   const raw = Array.isArray(detail?.klineData) ? detail!.klineData! : [];
   const capped = raw.slice(0, INIT_REAL_CAP);
   realKlines.value = capped;
+  leftPadCount.value = 0;
   padCount.value = Math.min(capped.length, MAX_BARS - capped.length);
+  chartSession.value += 1;
+  clearPreload();
   syncDisplayDetail(detail);
+  // 后台预拉后续 200 根，供追加按钮即时消费
+  void ensurePreloadBuffer(true);
 }
 
 function applyStartTimeFromSelected(triggerReload: boolean) {
@@ -471,7 +651,9 @@ async function reloadCurve() {
   if (!instId) {
     selectedDetail.value = null;
     realKlines.value = [];
+    leftPadCount.value = 0;
     padCount.value = 0;
+    clearPreload();
     return;
   }
   detailLoading.value = true;
@@ -487,7 +669,10 @@ async function reloadCurve() {
       });
       const detail = res?.result === false ? null : (res?.data ?? null);
       realKlines.value = Array.isArray(detail?.klineData) ? [...detail!.klineData!] : [];
+      leftPadCount.value = 0;
       padCount.value = 0;
+      chartSession.value += 1;
+      clearPreload();
       selectedDetail.value = detail;
     } else {
       const [startDay, endDay] = dateRange.value ?? defaultDateRange();
@@ -506,7 +691,9 @@ async function reloadCurve() {
   } catch {
     selectedDetail.value = null;
     realKlines.value = [];
+    leftPadCount.value = 0;
     padCount.value = 0;
+    clearPreload();
   } finally {
     detailLoading.value = false;
     chartHydrated.value = true;
@@ -516,36 +703,31 @@ async function reloadCurve() {
 async function appendBars(count: number) {
   const instId = selectedInstId.value;
   const after = lastRealKlineDtime(realKlines.value);
-  if (!instId || !after || rallyHighlightMode.value) return;
+  if (!instId || !after || rallyHighlightMode.value || count <= 0) return;
   appendLoading.value = count;
   try {
-    const res = await post<ApiEnvelope<OkxOrderDetail>>({
-      url: '/okx/okxHistoryCurveAppend',
-      data: {
-        instId,
-        barType: barType.value,
-        afterDtime: after,
-        count,
-      },
-    });
-    const extra = res?.result === false ? [] : (res?.data?.klineData ?? []);
-    if (!extra.length) return;
-
-    let next = [...realKlines.value, ...extra];
-    if (padCount.value > 0) {
-      // 填右侧空位：总槽位大致不变
-      padCount.value = Math.max(0, padCount.value - extra.length);
+    // 1) 先吃预加载
+    let taken: OkxKlineItem[] = [];
+    if (preloadBuffer.value.length > 0) {
+      taken = preloadBuffer.value.slice(0, count);
+      preloadBuffer.value = preloadBuffer.value.slice(taken.length);
     }
-    // 超上限：前面去掉
-    const total = next.length + padCount.value;
-    if (total > MAX_BARS) {
-      const drop = total - MAX_BARS;
-      next = next.slice(drop);
-    } else if (padCount.value === 0 && next.length > MAX_BARS) {
-      next = next.slice(next.length - MAX_BARS);
+    // 2) 不够再请求后端补齐本次缺口
+    const shortage = count - taken.length;
+    if (shortage > 0) {
+      const afterNeed =
+        lastRealKlineDtime(taken) ||
+        lastRealKlineDtime(realKlines.value) ||
+        after;
+      const rows = await fetchAppendFromServer(instId, afterNeed, shortage);
+      if (rows.length) {
+        taken = mergeUniqueByDtime(taken, rows);
+      }
     }
-    realKlines.value = next;
-    syncDisplayDetail();
+    if (!taken.length) return;
+    applyExtraToChart(taken.slice(0, count));
+    // 3) 异步把预加载补回 200
+    void ensurePreloadBuffer();
   } finally {
     appendLoading.value = 0;
   }
@@ -602,7 +784,9 @@ watch(
     if (!id) {
       selectedDetail.value = null;
       realKlines.value = [];
+      leftPadCount.value = 0;
       padCount.value = 0;
+      clearPreload();
       return;
     }
     if (rallyHighlightMode.value) {
