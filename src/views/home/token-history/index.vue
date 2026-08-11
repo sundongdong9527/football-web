@@ -7,51 +7,98 @@
   >
     <div
       class="token-history-page__list"
-      v-loading="listLoading && listHydrated"
-      element-loading-text="加载合约列表…"
+      v-loading="listLoading || catalogBuilding"
+      :element-loading-text="catalogLoadingText"
       element-loading-background="rgba(255,255,255,0.65)"
     >
       <OrderListPanel
         v-model="selectedId"
         v-model:query-date="queryDate"
         variant="history"
+        hide-date-picker
         :orders="orders"
-        :history-day-has-trade="historyDayHasTrade"
       />
+      <div v-if="listHydrated && !listLoading && !catalogBuilding && orders.length === 0" class="token-history-page__empty">
+        合约目录为空，请点右上角「刷新合约目录」（只扫每月 1 号写入缓存表）
+      </div>
     </div>
-    <div
-      class="token-history-page__chart"
-      v-loading="detailLoading && chartHydrated"
-      element-loading-text="加载 K 线…"
-      element-loading-background="rgba(255,255,255,0.55)"
-    >
-      <TradeKlinePanel
-        :chart-title="chartTitle"
-        :hide-open-close-markers="!rallyHighlightMode"
-        :marker-label-mode="rallyHighlightMode ? 'rally' : 'trade'"
-        show-volume-price-ratio-chart
-        show-analysis-button
-        :orders="orders"
-        :selected-order-id="selectedId"
-        :detail="selectedDetail"
-        @analyze="analysisVisible = true"
-      />
+    <div class="token-history-page__main">
+      <div class="token-history-page__toolbar">
+        <el-button
+          size="small"
+          :loading="catalogBuilding"
+          @click="refreshCatalog"
+        >
+          刷新合约目录
+        </el-button>
+        <div class="token-history-page__range-wrap">
+          <el-date-picker
+            v-model="dateRange"
+            type="daterange"
+            range-separator="至"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            value-format="YYYY-MM-DD"
+            :clearable="false"
+            class="token-history-page__range"
+          />
+        </div>
+        <el-radio-group v-model="barType" size="small" class="token-history-page__bars">
+          <el-radio-button value="1d">1d</el-radio-button>
+          <el-radio-button value="1h">1h</el-radio-button>
+          <el-radio-button value="15m">15m</el-radio-button>
+          <el-radio-button value="5m">5m</el-radio-button>
+        </el-radio-group>
+        <div class="token-history-page__append">
+          <span class="token-history-page__append-label">追加</span>
+          <el-button
+            v-for="n in APPEND_COUNTS"
+            :key="n"
+            size="small"
+            :loading="appendLoading === n"
+            :disabled="!canAppend || appendLoading !== 0"
+            @click="appendBars(n)"
+          >
+            {{ n }}根
+          </el-button>
+        </div>
+        <el-button
+          v-if="!rallyHighlightMode"
+          size="small"
+          type="primary"
+          plain
+          :loading="detailLoading"
+          :disabled="!selectedInstId"
+          @click="reloadCurve"
+        >
+          加载
+        </el-button>
+        <span v-if="catalogBuilding" class="token-history-page__catalog-tip">{{ catalogProgressText }}</span>
+      </div>
+      <div
+        class="token-history-page__chart"
+        v-loading="detailLoading && chartHydrated"
+        element-loading-text="加载 K 线…"
+        element-loading-background="rgba(255,255,255,0.55)"
+      >
+        <TradeKlinePanel
+          :chart-title="chartTitle"
+          :hide-open-close-markers="!rallyHighlightMode"
+          :marker-label-mode="rallyHighlightMode ? 'rally' : 'trade'"
+          show-volume-price-ratio-chart
+          :orders="orders"
+          :selected-order-id="selectedId"
+          :detail="selectedDetail"
+        />
+      </div>
     </div>
-    <NoTradeAnalysisDialog
-      v-model="analysisVisible"
-      :inst-id="selectedInstIdForAnalysis"
-      :query-date="queryDate"
-    />
   </div>
 </template>
 
 <script setup lang="ts">
 /**
- * 左侧列表：所选自然日内在 okx_history 中有已确认 15m K 的合约（有数据，非模拟成交）
- * - POST /okx/okxHistoryInstIdsWithBarDataOnDate { queryDate, barType? } → data: string[] instId
- * - POST /okx/okxHistoryInstIdsTradedOnDate { queryDate } → 当日有模拟平仓的 instId，用于列表右侧「有成交 / 无」标注
- * 改日防抖后整表重拉 + 刷新当前合约 K 线。
- * 分析：POST /okx/okxHistoryNoTradeAnalysis { instId, queryDate } …
+ * 左侧：固定合约目录（okx_history_inst，月首 distinct 缓存）
+ * 右侧：日期范围 + 周期 + 追加；最多 384 根；初始左半真实 K、右半占位，追加时填入/滑动窗口
  */
 import dayjs from 'dayjs';
 import { computed, onUnmounted, ref, watch } from 'vue';
@@ -59,20 +106,14 @@ import { useRoute } from 'vue-router';
 import OrderListPanel from '../trade-record/components/OrderListPanel.vue';
 import TradeKlinePanel from '../trade-record/components/TradeKlinePanel.vue';
 import { type TradeOrder } from '../trade-record/mockData';
-import {
-  buildCloseTimeBetween,
-  mergePaperOrdersIntoHistoryRows,
-  type OkxPaperOrderItem,
-} from '../trade-record/paperOrderUtils';
 import { post } from '@/utils/http/axios';
-import NoTradeAnalysisDialog from './NoTradeAnalysisDialog.vue';
 
 interface OkxKlineItem {
   dtime: string;
-  open: number | string;
-  high: number | string;
-  low: number | string;
-  close: number | string;
+  open: number | string | null;
+  high: number | string | null;
+  low: number | string | null;
+  close: number | string | null;
   vol?: number | string | null;
 }
 
@@ -92,6 +133,12 @@ interface OkxOrderDetail {
   rallyEnd?: string | null;
   klineData?: OkxKlineItem[];
   lastThreePeaks?: OkxPeakItem[];
+  allPeaks?: OkxPeakItem[];
+}
+
+interface CatalogItem {
+  instId?: string;
+  dataStartTime?: string | null;
 }
 
 interface ApiEnvelope<T> {
@@ -100,12 +147,14 @@ interface ApiEnvelope<T> {
   data?: T;
 }
 
-function normalizeStringArray(v: unknown): string[] {
-  if (!Array.isArray(v)) return [];
-  return v.map((x) => String(x).trim()).filter(Boolean);
-}
+type BarType = '1d' | '1h' | '15m' | '5m';
 
-/** 新：hist|{instId}；兼容旧：hist|{yyyy-MM-dd}|{instId} */
+const APPEND_COUNTS = [1, 5, 10, 20] as const;
+/** 页面最多展示的 K 根数（含占位） */
+const MAX_BARS = 96 * 4;
+/** 初始真实 K 最多占一半，右侧用 null 占位 */
+const INIT_REAL_CAP = Math.floor(MAX_BARS / 2);
+
 function makeHistoryRowId(instId: string): string {
   return `hist|${instId}`;
 }
@@ -124,15 +173,98 @@ function parseHistoryRowId(id: string): { instId: string } | null {
   return { instId: rest };
 }
 
-function toHistoryTradeRow(instId: string, index: number): TradeOrder {
+function formatStartTime(v: unknown): string {
+  const d = dayjs(v as string | number | Date | null | undefined);
+  if (d.isValid()) return d.format('YYYY-MM-DD HH:mm:ss');
+  return dayjs().startOf('day').format('YYYY-MM-DD HH:mm:ss');
+}
+
+/** 默认自然日区间：起点日起 2 天（不超过今天） */
+function defaultDateRange(from?: string | null): [string, string] {
+  const start = dayjs(from || undefined);
+  const s = (start.isValid() ? start : dayjs()).format('YYYY-MM-DD');
+  let end = dayjs(s).add(2, 'day');
+  const today = dayjs().startOf('day');
+  if (end.isAfter(today)) end = today;
+  if (end.isBefore(dayjs(s))) end = dayjs(s);
+  return [s, end.format('YYYY-MM-DD')];
+}
+
+function rangeKey(range: [string, string] | null | undefined): string {
+  if (!range || range.length < 2) return '';
+  return `${range[0]}|${range[1]}`;
+}
+
+function barStepMs(bt: BarType): number {
+  if (bt === '5m') return 5 * 60 * 1000;
+  if (bt === '1h') return 60 * 60 * 1000;
+  if (bt === '1d') return 24 * 60 * 60 * 1000;
+  return 15 * 60 * 1000;
+}
+
+function isPlaceholderBar(row: OkxKlineItem | undefined): boolean {
+  if (!row) return true;
+  const o = row.open;
+  const h = row.high;
+  const l = row.low;
+  const c = row.close;
+  return (
+    (o == null || o === '') &&
+    (h == null || h === '') &&
+    (l == null || l === '') &&
+    (c == null || c === '')
+  );
+}
+
+function makePlaceholder(dtime: string): OkxKlineItem {
+  return {
+    dtime,
+    open: null as unknown as number,
+    high: null as unknown as number,
+    low: null as unknown as number,
+    close: null as unknown as number,
+    vol: null,
+  };
+}
+
+function buildPlaceholders(afterDtime: string, count: number, bt: BarType): OkxKlineItem[] {
+  if (count <= 0) return [];
+  const step = barStepMs(bt);
+  let t = dayjs(afterDtime).valueOf();
+  if (!Number.isFinite(t)) t = Date.now();
+  const out: OkxKlineItem[] = [];
+  for (let i = 0; i < count; i++) {
+    t += step;
+    out.push(makePlaceholder(dayjs(t).format('YYYY-MM-DD HH:mm:ss')));
+  }
+  return out;
+}
+
+function lastRealKlineDtime(rows: OkxKlineItem[] | undefined): string {
+  if (!rows?.length) return '';
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (!isPlaceholderBar(rows[i])) {
+      return formatStartTime(rows[i].dtime);
+    }
+  }
+  return '';
+}
+
+function toHistoryTradeRow(
+  instId: string,
+  index: number,
+  dataStartTime?: string | null,
+): TradeOrder {
+  const start = dataStartTime ? formatStartTime(dataStartTime) : '';
   return {
     id: makeHistoryRowId(instId),
     name: instId,
     historyInstId: instId,
+    historyDataStartTime: start || undefined,
     closeReasonText: '',
     pnl: null,
-    timeLabel: '',
-    timestamp: dayjs().valueOf() + index,
+    timeLabel: start,
+    timestamp: dayjs(start || undefined).valueOf() + index,
     side: 'buy',
     status: 'CLOSED',
     barIndex: 0,
@@ -140,40 +272,7 @@ function toHistoryTradeRow(instId: string, index: number): TradeOrder {
   };
 }
 
-/** 所选日在 okx_history 中有已确认 15m K 的 instId（列表即「有数据」） */
-async function loadInstIdsWithBarDataOnDate(): Promise<string[]> {
-  const res = await post<ApiEnvelope<unknown>>({
-    url: '/okx/okxHistoryInstIdsWithBarDataOnDate',
-    data: { queryDate: queryDate.value, barType: '15m' },
-  });
-  if (res?.result === false) {
-    throw new Error(String(res?.msg ?? 'withBarData failed'));
-  }
-  return normalizeStringArray(res?.data);
-}
-
-/** 所选自然日有模拟平仓成交的 instId（失败时返回空，不阻塞 K 线列表） */
-async function loadInstIdsTradedOnDate(): Promise<string[]> {
-  try {
-    const res = await post<ApiEnvelope<unknown>>({
-      url: '/okx/okxHistoryInstIdsTradedOnDate',
-      data: { queryDate: queryDate.value },
-    });
-    if (res?.result === false) return [];
-    return normalizeStringArray(res?.data);
-  } catch {
-    return [];
-  }
-}
-
 const route = useRoute();
-
-function resolveQueryDate(q: unknown): string {
-  const raw = typeof q === 'string' ? q : Array.isArray(q) ? String(q[0] ?? '') : '';
-  const t = raw.trim();
-  if (t && dayjs(t, 'YYYY-MM-DD', true).isValid()) return dayjs(t, 'YYYY-MM-DD').format('YYYY-MM-DD');
-  return dayjs().format('YYYY-MM-DD');
-}
 
 function resolveQueryString(q: unknown): string {
   const raw = typeof q === 'string' ? q : Array.isArray(q) ? String(q[0] ?? '') : '';
@@ -183,9 +282,16 @@ function resolveQueryString(q: unknown): string {
 const orders = ref<TradeOrder[]>([]);
 const selectedId = ref<string | null>(null);
 const selectedDetail = ref<OkxOrderDetail | null>(null);
-/** 默认当天，可在左侧日期框修改；亦可通过路由 ?date= 注入 */
-const queryDate = ref(resolveQueryDate(route.query.date));
-/** 从拉升统计页跳转：?instId=&rallyStart=&rallyEnd= */
+/** 真实 K（不含右侧占位） */
+const realKlines = ref<OkxKlineItem[]>([]);
+/** 右侧待追加的空位数量 */
+const padCount = ref(0);
+/** OrderListPanel 仍要求 queryDate；本页不展示日期选择 */
+const queryDate = ref(dayjs().format('YYYY-MM-DD'));
+const dateRange = ref<[string, string]>(defaultDateRange());
+const barType = ref<BarType>('15m');
+const appendLoading = ref(0);
+
 const rallyInstId = ref(resolveQueryString(route.query.instId));
 const rallyStart = ref(resolveQueryString(route.query.rallyStart));
 const rallyEnd = ref(resolveQueryString(route.query.rallyEnd));
@@ -198,113 +304,250 @@ const chartTitle = computed(() =>
   rallyHighlightMode.value ? '平滑拉升区间走势' : '代币历史走势',
 );
 const listLoading = ref(false);
+const catalogBuilding = ref(false);
+const catalogProgressText = ref('');
 const detailLoading = ref(false);
-/** 已有合约列表后，改日不再全屏遮罩，仅左侧小 loading */
 const listHydrated = ref(false);
-/** 首条 K 线拉过后，后续改日仅在右侧区域 loading，避免全屏 */
 const chartHydrated = ref(false);
 const pageLoading = computed(
-  () => (listLoading.value && !listHydrated.value) || (detailLoading.value && !chartHydrated.value),
+  () =>
+    ((listLoading.value || catalogBuilding.value) && !listHydrated.value) ||
+    (detailLoading.value && !chartHydrated.value),
 );
+const catalogLoadingText = computed(() => {
+  if (catalogBuilding.value) {
+    return catalogProgressText.value || '正在按月首构建合约目录…';
+  }
+  return '加载合约列表…';
+});
 
-/** 改日防抖（ms），减少日历连点时的接口与整表重算 */
-const QUERY_DATE_DEBOUNCE_MS = 320;
-let queryDateDebounceTimer: ReturnType<typeof setTimeout> | null = null;
-const analysisVisible = ref(false);
-/** 所选自然日是否存在任意模拟平仓（头部圆点）；加载中或未拉取时为 undefined 不显示 */
-const historyDayHasTrade = ref<boolean | undefined>(undefined);
-
-const selectedInstIdForAnalysis = computed(() => {
+const selectedInstId = computed(() => {
   const id = selectedId.value;
   if (!id) return '';
   return orders.value.find((o) => o.id === id)?.historyInstId ?? parseHistoryRowId(id)?.instId ?? '';
 });
 
-async function loadPaperOrdersOnDate(): Promise<OkxPaperOrderItem[]> {
-  try {
-    const closeTimeBetween = buildCloseTimeBetween(queryDate.value);
-    const res = await post<ApiEnvelope<OkxPaperOrderItem[]>>({
-      url: '/okx/okxPaperOrdersWeek',
-      data: {
-        queryDate: queryDate.value,
-        closeTimeBetween,
-      },
-    });
-    if (res?.result === false) return [];
-    return Array.isArray(res?.data) ? res.data : [];
-  } catch {
-    return [];
-  }
+const canAppend = computed(
+  () =>
+    Boolean(
+      selectedInstId.value &&
+        lastRealKlineDtime(realKlines.value) &&
+        !rallyHighlightMode.value,
+    ),
+);
+
+let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+let suppressAutoReload = false;
+
+function sleep(ms: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
-async function fetchInstList() {
-  listLoading.value = true;
-  historyDayHasTrade.value = undefined;
-  try {
-    const [instIds, tradedIds, paperOrders] = await Promise.all([
-      loadInstIdsWithBarDataOnDate(),
-      loadInstIdsTradedOnDate(),
-      loadPaperOrdersOnDate(),
-    ]);
-    historyDayHasTrade.value = tradedIds.length > 0;
-    const tradedSet = new Set(tradedIds);
-    const baseRows = instIds.map((instId, i) => ({
-      ...toHistoryTradeRow(instId, i),
-      historyHasPaperTradeOnDate: tradedSet.has(instId),
-    }));
-    orders.value = mergePaperOrdersIntoHistoryRows(baseRows, paperOrders);
+async function loadCatalogOnce(): Promise<CatalogItem[]> {
+  const res = await post<ApiEnvelope<CatalogItem[]>>({
+    url: '/okx/okxHistoryInstCatalog',
+    data: {},
+  });
+  if (res?.result === false) {
+    throw new Error(String(res?.msg ?? 'catalog failed'));
+  }
+  return Array.isArray(res?.data) ? res.data : [];
+}
 
-    if (rallyInstId.value) {
-      applyRouteRallySelection();
-    } else if (!orders.value.some((o) => o.id === selectedId.value)) {
-      selectedId.value = orders.value[0]?.id ?? null;
-    }
-    listHydrated.value = orders.value.length > 0;
+function applyCatalogRows(list: CatalogItem[]) {
+  orders.value = list
+    .map((row, i) => {
+      const instId = String(row?.instId ?? '').trim();
+      if (!instId) return null;
+      return toHistoryTradeRow(instId, i, row?.dataStartTime ?? null);
+    })
+    .filter((x): x is TradeOrder => Boolean(x));
+
+  if (rallyInstId.value) {
+    applyRouteRallySelection();
+  } else if (!orders.value.some((o) => o.id === selectedId.value)) {
+    selectedId.value = orders.value[0]?.id ?? null;
+    applyStartTimeFromSelected(false);
+  }
+  listHydrated.value = true;
+}
+
+/** 列表只读 okx_history_inst，不扫历史大表 */
+async function fetchInstCatalog() {
+  listLoading.value = true;
+  try {
+    const list = await loadCatalogOnce();
+    applyCatalogRows(list);
   } catch {
     orders.value = [];
     selectedId.value = null;
     listHydrated.value = false;
-    historyDayHasTrade.value = undefined;
   } finally {
     listLoading.value = false;
   }
 }
 
-async function onQueryDateEffect() {
-  await fetchInstList();
-  const sid = selectedId.value;
-  if (sid) {
-    await fetchCurveDetail(sid);
+/** 按每月 1 号 distinct 写入缓存表，写完再重载列表 */
+async function refreshCatalog() {
+  catalogBuilding.value = true;
+  catalogProgressText.value = '按月首写入合约目录…';
+  try {
+    await post({ url: '/okx/okxHistoryInstCatalogRefresh', data: {} });
+    const maxRounds = 120;
+    for (let i = 0; i < maxRounds; i++) {
+      const progRes = await post<
+        ApiEnvelope<{
+          running?: boolean;
+          monthsScanned?: number;
+          monthsTotal?: number;
+          upserted?: number;
+          error?: string;
+        }>
+      >({
+        url: '/okx/okxHistoryInstCatalogRefreshProgress',
+        data: {},
+      });
+      const p = progRes?.data;
+      const scanned = Number(p?.monthsScanned ?? 0);
+      const total = Number(p?.monthsTotal ?? 0);
+      const upserted = Number(p?.upserted ?? 0);
+      catalogProgressText.value =
+        total > 0
+          ? `月首扫描 ${scanned}/${total}（已写入 ${upserted}）…`
+          : `月首扫描中…（${scanned}）`;
+      if (p?.error) throw new Error(String(p.error));
+      if (p && p.running === false && i > 0) break;
+      await sleep(1000);
+    }
+    await fetchInstCatalog();
+  } catch {
+    catalogProgressText.value = '刷新目录失败';
+  } finally {
+    catalogBuilding.value = false;
+    catalogProgressText.value = '';
   }
 }
 
-/** 左侧切换合约：历史日曲线或拉升区间曲线（与「分析」弹窗无关） */
-async function fetchCurveDetail(orderId: string) {
-  const row = orders.value.find((o) => o.id === orderId);
-  const instId = row?.historyInstId ?? parseHistoryRowId(orderId)?.instId;
+function syncDisplayDetail(base?: OkxOrderDetail | null) {
+  const real = realKlines.value;
+  const pads = buildPlaceholders(
+    lastRealKlineDtime(real) || formatStartTime(dateRange.value?.[0]),
+    padCount.value,
+    barType.value,
+  );
+  const prev = base ?? selectedDetail.value;
+  selectedDetail.value = {
+    ...(prev ?? {}),
+    klineData: [...real, ...pads],
+  };
+}
+
+function applyLoadedKlines(detail: OkxOrderDetail | null) {
+  const raw = Array.isArray(detail?.klineData) ? detail!.klineData! : [];
+  const capped = raw.slice(0, INIT_REAL_CAP);
+  realKlines.value = capped;
+  padCount.value = Math.min(capped.length, MAX_BARS - capped.length);
+  syncDisplayDetail(detail);
+}
+
+function applyStartTimeFromSelected(triggerReload: boolean) {
+  const row = orders.value.find((o) => o.id === selectedId.value);
+  const next = defaultDateRange(row?.historyDataStartTime);
+  if (rangeKey(dateRange.value) === rangeKey(next)) {
+    if (triggerReload) void reloadCurve();
+    return;
+  }
+  suppressAutoReload = !triggerReload;
+  dateRange.value = next;
+  if (!triggerReload) {
+    queueMicrotask(() => {
+      suppressAutoReload = false;
+    });
+  }
+}
+
+async function reloadCurve() {
+  const instId = selectedInstId.value;
   if (!instId) {
     selectedDetail.value = null;
+    realKlines.value = [];
+    padCount.value = 0;
     return;
   }
   detailLoading.value = true;
   try {
-    const useRally =
-      rallyHighlightMode.value &&
-      instId === rallyInstId.value &&
-      rallyStart.value &&
-      rallyEnd.value;
-    const res = await post<ApiEnvelope<OkxOrderDetail>>({
-      url: useRally ? '/okx/okxSmoothRallyCurveDetail' : '/okx/okxHistoryCurveDetail',
-      data: useRally
-        ? { instId, rallyStart: rallyStart.value, rallyEnd: rallyEnd.value }
-        : { instId, queryDate: queryDate.value },
-    });
-    selectedDetail.value = res?.result === false ? null : (res?.data ?? null);
+    if (rallyHighlightMode.value && instId === rallyInstId.value) {
+      const res = await post<ApiEnvelope<OkxOrderDetail>>({
+        url: '/okx/okxSmoothRallyCurveDetail',
+        data: {
+          instId,
+          rallyStart: rallyStart.value,
+          rallyEnd: rallyEnd.value,
+        },
+      });
+      const detail = res?.result === false ? null : (res?.data ?? null);
+      realKlines.value = Array.isArray(detail?.klineData) ? [...detail!.klineData!] : [];
+      padCount.value = 0;
+      selectedDetail.value = detail;
+    } else {
+      const [startDay, endDay] = dateRange.value ?? defaultDateRange();
+      const res = await post<ApiEnvelope<OkxOrderDetail>>({
+        url: '/okx/okxHistoryCurveDetailByStart',
+        data: {
+          instId,
+          startTime: `${startDay} 00:00:00`,
+          endTime: `${endDay} 23:59:59`,
+          barType: barType.value,
+        },
+      });
+      const detail = res?.result === false ? null : (res?.data ?? null);
+      applyLoadedKlines(detail);
+    }
   } catch {
     selectedDetail.value = null;
+    realKlines.value = [];
+    padCount.value = 0;
   } finally {
     detailLoading.value = false;
     chartHydrated.value = true;
+  }
+}
+
+async function appendBars(count: number) {
+  const instId = selectedInstId.value;
+  const after = lastRealKlineDtime(realKlines.value);
+  if (!instId || !after || rallyHighlightMode.value) return;
+  appendLoading.value = count;
+  try {
+    const res = await post<ApiEnvelope<OkxOrderDetail>>({
+      url: '/okx/okxHistoryCurveAppend',
+      data: {
+        instId,
+        barType: barType.value,
+        afterDtime: after,
+        count,
+      },
+    });
+    const extra = res?.result === false ? [] : (res?.data?.klineData ?? []);
+    if (!extra.length) return;
+
+    let next = [...realKlines.value, ...extra];
+    if (padCount.value > 0) {
+      // 填右侧空位：总槽位大致不变
+      padCount.value = Math.max(0, padCount.value - extra.length);
+    }
+    // 超上限：前面去掉
+    const total = next.length + padCount.value;
+    if (total > MAX_BARS) {
+      const drop = total - MAX_BARS;
+      next = next.slice(drop);
+    } else if (padCount.value === 0 && next.length > MAX_BARS) {
+      next = next.slice(next.length - MAX_BARS);
+    }
+    realKlines.value = next;
+    syncDisplayDetail();
+  } finally {
+    appendLoading.value = 0;
   }
 }
 
@@ -315,57 +558,42 @@ function applyRouteRallySelection() {
     selectedId.value = targetId;
     return;
   }
-  const extra = toHistoryTradeRow(rallyInstId.value, orders.value.length);
+  const extra = toHistoryTradeRow(rallyInstId.value, orders.value.length, rallyStart.value);
   orders.value = [extra, ...orders.value];
   selectedId.value = extra.id;
 }
 
 function syncFromRouteQuery() {
-  const qDate = route.query.date;
-  if (qDate) {
-    queryDate.value = resolveQueryDate(qDate);
-  }
   rallyInstId.value = resolveQueryString(route.query.instId);
   rallyStart.value = resolveQueryString(route.query.rallyStart);
   rallyEnd.value = resolveQueryString(route.query.rallyEnd);
-  if (rallyEnd.value) {
-    const d = dayjs(rallyEnd.value);
-    if (d.isValid()) {
-      queryDate.value = d.format('YYYY-MM-DD');
-    }
+  if (rallyStart.value && dayjs(rallyStart.value).isValid()) {
+    const end =
+      rallyEnd.value && dayjs(rallyEnd.value).isValid()
+        ? dayjs(rallyEnd.value).format('YYYY-MM-DD')
+        : defaultDateRange(rallyStart.value)[1];
+    dateRange.value = [dayjs(rallyStart.value).format('YYYY-MM-DD'), end];
   }
 }
 
+function scheduleReload() {
+  if (suppressAutoReload || rallyHighlightMode.value) return;
+  if (reloadTimer) clearTimeout(reloadTimer);
+  reloadTimer = setTimeout(() => {
+    reloadTimer = null;
+    void reloadCurve();
+  }, 280);
+}
+
 watch(
-  () => [route.query.instId, route.query.rallyStart, route.query.rallyEnd, route.query.date],
+  () => [route.query.instId, route.query.rallyStart, route.query.rallyEnd],
   () => {
     syncFromRouteQuery();
     if (listHydrated.value) {
       applyRouteRallySelection();
-      const sid = selectedId.value;
-      if (sid) void fetchCurveDetail(sid);
+      void reloadCurve();
     }
   },
-);
-
-watch(
-  () => queryDate.value,
-  () => {
-    syncFromRouteQuery();
-    if (!listHydrated.value) {
-      void fetchInstList();
-      return;
-    }
-    if (queryDateDebounceTimer) {
-      clearTimeout(queryDateDebounceTimer);
-      queryDateDebounceTimer = null;
-    }
-    queryDateDebounceTimer = setTimeout(() => {
-      queryDateDebounceTimer = null;
-      void onQueryDateEffect();
-    }, QUERY_DATE_DEBOUNCE_MS);
-  },
-  { immediate: true },
 );
 
 watch(
@@ -373,21 +601,36 @@ watch(
   (id) => {
     if (!id) {
       selectedDetail.value = null;
+      realKlines.value = [];
+      padCount.value = 0;
       return;
     }
-    void fetchCurveDetail(id);
+    if (rallyHighlightMode.value) {
+      void reloadCurve();
+      return;
+    }
+    applyStartTimeFromSelected(true);
   },
-  { immediate: true },
+);
+
+watch(
+  () => [dateRange.value?.[0], dateRange.value?.[1], barType.value],
+  () => {
+    scheduleReload();
+  },
 );
 
 onUnmounted(() => {
-  if (queryDateDebounceTimer) {
-    clearTimeout(queryDateDebounceTimer);
-    queryDateDebounceTimer = null;
+  if (reloadTimer) {
+    clearTimeout(reloadTimer);
+    reloadTimer = null;
   }
 });
 
 syncFromRouteQuery();
+void fetchInstCatalog().then(() => {
+  if (selectedId.value) void reloadCurve();
+});
 </script>
 
 <style scoped lang="less">
@@ -397,9 +640,6 @@ syncFromRouteQuery();
   --tr-border: #ebedf0;
   --tr-text: #121214;
   --tr-muted: #707a8a;
-  --okx-rise: #0ecb81;
-  --okx-fall: #f5465c;
-  --okx-path: #576178;
 
   display: flex;
   width: 100%;
@@ -417,6 +657,73 @@ syncFromRouteQuery();
   min-width: 0;
   display: flex;
   flex-direction: column;
+  position: relative;
+}
+
+.token-history-page__empty {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 16px;
+  z-index: 2;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--tr-muted);
+  pointer-events: none;
+}
+
+.token-history-page__main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.token-history-page__toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--tr-border);
+  background: var(--tr-surface);
+}
+
+.token-history-page__range-wrap {
+  width: 260px;
+  flex: 0 0 260px;
+  max-width: 260px;
+}
+
+.token-history-page__range-wrap :deep(.el-date-editor) {
+  width: 260px !important;
+  max-width: 260px !important;
+  box-sizing: border-box;
+}
+
+.token-history-page__range-wrap :deep(.el-range-editor.el-input__wrapper) {
+  width: 260px !important;
+  max-width: 260px !important;
+  border-radius: 8px;
+  min-height: 34px;
+}
+
+.token-history-page__append {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.token-history-page__append-label {
+  font-size: 12px;
+  color: var(--tr-muted);
+}
+
+.token-history-page__catalog-tip {
+  font-size: 12px;
+  color: var(--tr-muted);
 }
 
 .token-history-page__chart {

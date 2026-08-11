@@ -1,5 +1,5 @@
 <template>
-  <aside ref="orderPanelRoot" class="order-panel">
+  <aside ref="orderPanelRoot" class="order-panel" :class="{ 'order-panel--history': variant === 'history' }">
     <header class="order-panel__head">
       <div class="order-panel__head-main">
         <div class="order-panel__title-row">
@@ -16,25 +16,9 @@
             class="order-panel__date"
             @change="handleDateChange"
           />
-          <span v-else class="order-panel__date-readonly" title="查询日（本页由父组件固定）">
-            {{ localQueryDate }}
-          </span>
+          <span v-if="variant === 'history'" class="order-panel__count-badge">{{ tokenCountLine }}</span>
         </div>
-        <span v-if="variant === 'history'" class="order-panel__sub">{{ tokenCountLine }}</span>
-        <span v-else class="order-panel__sub">{{ sidebarCountLine }}</span>
-        <el-tooltip
-          v-if="variant === 'history' && historyDayHasTrade !== undefined"
-          :content="
-            historyDayHasTrade ? '所选当日存在模拟平仓成交' : '所选当日无模拟平仓成交（列表合约仍可查看 K 线）'
-          "
-          placement="top"
-        >
-          <span
-            class="order-panel__day-trade-dot"
-            :class="historyDayHasTrade ? 'order-panel__day-trade-dot--yes' : 'order-panel__day-trade-dot--no'"
-            aria-hidden="true"
-          />
-        </el-tooltip>
+        <span v-if="variant !== 'history'" class="order-panel__sub">{{ sidebarCountLine }}</span>
       </div>
       <div v-if="variant === 'default'" class="order-panel__filters">
         <select v-model="sideFilter" class="order-panel__filter">
@@ -54,30 +38,9 @@
           v-model="historyKeyword"
           clearable
           size="small"
-          placeholder="筛选合约（如 BTC-USDT-SWAP）"
+          placeholder="搜索合约，如 BTC"
           class="order-panel__history-search"
         />
-        <el-select
-          v-model="historyTradeFilter"
-          size="small"
-          class="order-panel__history-trade-filter"
-          placeholder="成交状态"
-        >
-          <el-option label="全部" value="ALL" />
-          <el-option label="当日有成交" value="TRADED" />
-          <el-option label="当日无成交" value="NO_TRADE" />
-        </el-select>
-        <select v-model="sideFilter" class="order-panel__filter">
-          <option value="ALL">全部方向</option>
-          <option value="buy">做多</option>
-          <option value="sell">做空</option>
-        </select>
-        <select v-model="closeReasonFilter" class="order-panel__filter">
-          <option value="ALL">全部平仓原因</option>
-          <option v-for="reason in closeReasonOptions" :key="reason" :value="reason">
-            {{ reason }}
-          </option>
-        </select>
       </div>
     </header>
     <ul class="order-list" role="list">
@@ -85,35 +48,31 @@
         v-for="item in filteredOrders"
         :key="item.id"
         class="order-item"
-        :class="{ 'is-active': item.id === modelValue }"
+        :class="{
+          'is-active': item.id === modelValue,
+          'order-item--history': variant === 'history',
+        }"
         role="button"
         tabindex="0"
         @click="handleSelect(item.id)"
         @keydown.enter="handleSelect(item.id)"
       >
-        <div class="order-item__name-row">
-          <span class="order-item__name">{{ item.name }}</span>
-          <el-tooltip
-            v-if="variant === 'history'"
-            :content="
-              item.historyHasPaperTradeOnDate
-                ? '所选日期该合约有模拟平仓成交'
-                : '所选日期该合约无模拟成交（仍可查看 K 线）'
-            "
-            placement="top"
-          >
-            <span
-              class="order-item__trade-dot"
-              :class="
-                item.historyHasPaperTradeOnDate
-                  ? 'order-item__trade-dot--yes'
-                  : 'order-item__trade-dot--no'
-              "
-              aria-hidden="true"
-            />
-          </el-tooltip>
-        </div>
-        <template v-if="variant === 'default' || (variant === 'history' && historyRowShowsTradeFields(item))">
+        <template v-if="variant === 'history'">
+          <div class="order-item__hist-main">
+            <span class="order-item__hist-symbol">{{ historySymbol(item) }}</span>
+            <span class="order-item__hist-inst">{{ item.name }}</span>
+          </div>
+          <div v-if="item.historyDataStartTime || item.timeLabel" class="order-item__hist-meta">
+            <span class="order-item__hist-meta-label">数据起</span>
+            <span class="order-item__hist-meta-time">{{
+              formatHistoryStart(item.historyDataStartTime || item.timeLabel)
+            }}</span>
+          </div>
+        </template>
+        <template v-else>
+          <div class="order-item__name-row">
+            <span class="order-item__name">{{ item.name }}</span>
+          </div>
           <div class="order-item__reason-row">
             <span class="order-item__reason">{{ item.closeReasonText || item.status || '-' }}</span>
             <span
@@ -160,22 +119,24 @@ const props = withDefaults(
 const listTitle = computed(() => (props.variant === 'history' ? '合约列表' : '成交订单'));
 
 const historyKeyword = ref('');
-const historyTradeFilter = ref<'ALL' | 'TRADED' | 'NO_TRADE'>('ALL');
 
 function historyFiltersActive(): boolean {
-  return (
-    historyKeyword.value.trim().length > 0 ||
-    historyTradeFilter.value !== 'ALL' ||
-    sideFilter.value !== 'ALL' ||
-    closeReasonFilter.value !== 'ALL'
-  );
+  return historyKeyword.value.trim().length > 0;
 }
 
-function historyRowShowsTradeFields(item: TradeOrder): boolean {
-  return (
-    item.historyHasPaperTradeOnDate === true &&
-    (!!(item.closeReasonText ?? '').trim() || item.pnl != null || !!(item.timeLabel ?? '').trim())
-  );
+/** BTC-USDT-SWAP → BTC */
+function historySymbol(item: TradeOrder): string {
+  const raw = (item.historyInstId || item.name || '').trim();
+  if (!raw) return '-';
+  const i = raw.indexOf('-');
+  return i > 0 ? raw.slice(0, i) : raw;
+}
+
+function formatHistoryStart(v?: string): string {
+  const t = (v ?? '').trim();
+  if (!t) return '-';
+  // 展示到分钟即可，列表更干净
+  return t.length >= 16 ? t.slice(0, 16) : t;
 }
 
 /** 与交易记录副标题同一结构：数量 + 单位（此处为合约/代币个数） */
@@ -183,9 +144,9 @@ const tokenCountLine = computed(() => {
   const total = props.orders.length;
   const shown = filteredOrders.value.length;
   if (props.variant !== 'history' || (!historyFiltersActive() && shown === total)) {
-    return `${shown} 个`;
+    return `${shown}`;
   }
-  return `${shown} / ${total} 个`;
+  return `${shown}/${total}`;
 });
 
 const sidebarCountLine = computed(() => `${filteredOrders.value.length} 笔`);
@@ -231,25 +192,9 @@ const filteredOrders = computed(() => {
   if (props.variant === 'history') {
     const kw = historyKeyword.value.trim().toLowerCase();
     return props.orders.filter((item) => {
-      if (kw) {
-        const name = (item.name ?? item.historyInstId ?? '').toLowerCase();
-        if (!name.includes(kw)) return false;
-      }
-      if (historyTradeFilter.value === 'TRADED') {
-        return item.historyHasPaperTradeOnDate === true;
-      }
-      if (historyTradeFilter.value === 'NO_TRADE') {
-        return !item.historyHasPaperTradeOnDate;
-      }
-      if (sideFilter.value !== 'ALL') {
-        if (!item.historyHasPaperTradeOnDate) return false;
-        if (item.side !== sideFilter.value) return false;
-      }
-      if (closeReasonFilter.value !== 'ALL') {
-        if (!item.historyHasPaperTradeOnDate) return false;
-        if ((item.closeReasonText ?? '').trim() !== closeReasonFilter.value) return false;
-      }
-      return true;
+      if (!kw) return true;
+      const name = (item.name ?? item.historyInstId ?? '').toLowerCase();
+      return name.includes(kw);
     });
   }
   return props.orders.filter((item) => {
@@ -283,7 +228,6 @@ watch(
     }
     if (props.variant === 'history') {
       historyKeyword.value = '';
-      historyTradeFilter.value = 'ALL';
       sideFilter.value = 'ALL';
       closeReasonFilter.value = 'ALL';
     }
@@ -339,12 +283,165 @@ function handleDateChange(date: string | null) {
 }
 
 .order-panel__filters--history {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: 1fr;
 }
 
 .order-panel__history-search,
 .order-panel__history-trade-filter {
   width: 100%;
+}
+
+.order-panel__count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #1a7f4e;
+  background: rgba(14, 203, 129, 0.14);
+  letter-spacing: 0.02em;
+}
+
+/* —— 历史曲线：合约列表专属样式 —— */
+.order-panel--history {
+  background: linear-gradient(180deg, #f6f8fb 0%, #ffffff 48px);
+
+  .order-panel__head {
+    gap: 12px;
+    padding: 14px 14px 12px;
+    border-bottom-color: #e6ebf2;
+    background: transparent;
+  }
+
+  .order-panel__title {
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+
+  .order-panel__title-row {
+    justify-content: space-between;
+    width: 100%;
+  }
+
+  .order-list {
+    padding: 8px 10px 14px;
+    background: transparent;
+  }
+
+  .order-item--history {
+    position: relative;
+    margin-bottom: 4px;
+    padding: 10px 12px 10px 14px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: transparent;
+    box-shadow: none;
+    overflow: hidden;
+
+    &::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 10px;
+      bottom: 10px;
+      width: 3px;
+      border-radius: 0 3px 3px 0;
+      background: transparent;
+      transition: background 0.18s ease;
+    }
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.92);
+      border-color: #e4e9f0;
+      box-shadow: 0 1px 2px rgba(18, 18, 20, 0.04);
+    }
+
+    &.is-active {
+      background: #fff;
+      border-color: rgba(14, 203, 129, 0.35);
+      box-shadow:
+        0 0 0 1px rgba(14, 203, 129, 0.08),
+        0 4px 12px rgba(14, 203, 129, 0.08);
+
+      &::before {
+        background: #0ecb81;
+      }
+
+      .order-item__hist-symbol {
+        color: #0a9b5c;
+      }
+    }
+  }
+
+  .order-item__hist-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .order-item__hist-symbol {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--tr-text);
+    letter-spacing: 0.03em;
+    line-height: 1.3;
+  }
+
+  .order-item__hist-inst {
+    font-size: 11px;
+    color: #8b95a5;
+    line-height: 1.35;
+    word-break: break-all;
+  }
+
+  .order-item__hist-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+  }
+
+  .order-item__hist-meta-label {
+    flex-shrink: 0;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: #9aa3b2;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: #eef1f6;
+  }
+
+  .order-item__hist-meta-time {
+    font-size: 11px;
+    color: #707a8a;
+    font-variant-numeric: tabular-nums;
+  }
+
+  :deep(.order-panel__history-search .el-input__wrapper) {
+    border-radius: 10px;
+    box-shadow: 0 0 0 1px #dce2eb inset;
+    background: #fff;
+    min-height: 34px;
+    transition:
+      box-shadow 0.18s ease,
+      background 0.18s ease;
+
+    &:hover {
+      box-shadow: 0 0 0 1px #c5cedb inset;
+    }
+
+    &.is-focus {
+      box-shadow: 0 0 0 1px rgba(14, 203, 129, 0.55) inset, 0 0 0 3px rgba(14, 203, 129, 0.12);
+    }
+  }
 }
 
 .order-panel__head-main {

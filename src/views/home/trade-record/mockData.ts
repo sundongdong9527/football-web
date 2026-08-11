@@ -31,6 +31,8 @@ export interface TradeOrder {
   historyTradedOnSelectedDate?: boolean;
   /** 历史曲线页：所选自然日是否有模拟平仓成交（/okx/okxHistoryInstIdsTradedOnDate），用于左侧列表标注 */
   historyHasPaperTradeOnDate?: boolean;
+  /** 历史曲线目录：该合约数据开始时间 */
+  historyDataStartTime?: string;
 }
 
 /** 生成演示用 K 线与订单（多空点位落在不同交易日上，便于折线串联） */

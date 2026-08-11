@@ -270,11 +270,13 @@ const legendItems = computed<LegendItem[]>(() => {
   return items;
 });
 
-/** 图例 key → 隐藏（默认：高/低峰谷、大峰连线关闭；高低峰谷线与撑压开启） */
+/** 图例 key → 隐藏（默认：高/低峰谷、大峰连线、支撑/阻力关闭） */
 const legendHidden = ref<Record<string, boolean>>({
   'peak-high': true,
   'peak-low': true,
   'large-peak': true,
+  support: true,
+  resistance: true,
 });
 
 function isLegendOff(key: string): boolean {
@@ -421,6 +423,8 @@ function unbindChartSelectHandlers() {
 }
 
 function normalizeNumber(value: number | string | null | undefined): number | null {
+  // Number(null) === 0，占位 K 的 null 必须先拦截，否则峰谷线会连到 0、Y 轴被撑扁
+  if (value === null || value === undefined || value === '') return null;
   const num = Number(value);
   return Number.isFinite(num) ? num : null;
 }
@@ -473,12 +477,24 @@ function formatVolumePriceRatio(value: number): string {
 
 /** K 线 / 成交量共用的 HTML tooltip（须配合 tooltip.renderMode=html） */
 function buildKlineTooltipHtml(
-  bars: { date: string; open: number; close: number; low: number; high: number; volume: number }[],
+  bars: {
+    date: string;
+    open: number;
+    close: number;
+    low: number;
+    high: number;
+    volume: number;
+    empty?: boolean;
+  }[],
   dataIndex: number,
   vprMean?: number | null,
 ): string {
   if (dataIndex < 0 || dataIndex >= bars.length) return '';
-  const { date, open: op, close: cl, low: lo, high: hi, volume: vol } = bars[dataIndex];
+  const bar = bars[dataIndex];
+  if (bar.empty) {
+    return `<div class="kline-tip"><p class="kline-tip__time">${bar.date}</p><p class="kline-tip__row">待追加</p></div>`;
+  }
+  const { date, open: op, close: cl, low: lo, high: hi, volume: vol } = bar;
   const parts: string[] = [`<div class="kline-tip"><p class="kline-tip__time">${date}</p>`];
   parts.push(
     `<p class="kline-tip__ohlc">开 ${formatPrice(op)} 收 <span class="${closePriceCssClass(op, cl)}">${formatPrice(cl)}</span> · 低 ${formatPrice(lo)} 高 ${formatPrice(hi)}</p>`,
@@ -894,10 +910,12 @@ type KlineBarRow = {
   low: number;
   high: number;
   volume: number;
+  empty?: boolean;
 };
 
 function buildVolumePriceRatioBarData(bars: KlineBarRow[]) {
   return bars.map((b) => {
+    if (b.empty) return null;
     const vpr = computeVolumePriceRatio(b.volume, b.low, b.high);
     if (vpr == null) return null;
     return {
@@ -938,20 +956,30 @@ function computeVprMean(vprBarData: Array<{ value: number } | null>): number | n
 function buildOption(detail: TradeDetail | null) {
   const showVpr = props.showVolumePriceRatioChart;
   const source = Array.isArray(detail?.klineData) ? detail!.klineData : [];
-  const bars = source.map((row) => ({
-    date: toAxisTime(row.dtime),
-    open: normalizeNumber(row.open) ?? 0,
-    high: normalizeNumber(row.high) ?? 0,
-    low: normalizeNumber(row.low) ?? 0,
-    close: normalizeNumber(row.close) ?? 0,
-    volume: pickVolume(row),
-  }));
+  const bars: KlineBarRow[] = source.map((row) => {
+    const open = normalizeNumber(row.open);
+    const high = normalizeNumber(row.high);
+    const low = normalizeNumber(row.low);
+    const close = normalizeNumber(row.close);
+    const empty = open == null && high == null && low == null && close == null;
+    return {
+      date: toAxisTime(row.dtime),
+      open: open ?? 0,
+      high: high ?? 0,
+      low: low ?? 0,
+      close: close ?? 0,
+      volume: empty ? 0 : pickVolume(row),
+      empty,
+    };
+  });
+  const realBars = bars.filter((b) => !b.empty);
 
   const dates = bars.map((b) => b.date);
   axisDatesRef.value = dates;
   const axis = buildAxisTimeIndex(dates);
-  const ohlc = bars.map((b) => [b.open, b.close, b.low, b.high]);
+  const ohlc = bars.map((b) => (b.empty ? '-' : [b.open, b.close, b.low, b.high]));
   const volumeBarData = bars.map((b) => {
+    if (b.empty) return null;
     const up = b.close >= b.open;
     return {
       value: b.volume,
@@ -962,53 +990,52 @@ function buildOption(detail: TradeDetail | null) {
     };
   });
   const vprBarData = showVpr ? buildVolumePriceRatioBarData(bars) : [];
-  const vprMean = showVpr ? computeVprMeanFromSignalWindow(bars) : null;
+  const vprMean = showVpr ? computeVprMeanFromSignalWindow(realBars) : null;
 
-  // 高峰谷线：全程用最高价；低峰谷线：全程用最低价；高低峰谷线：峰用高、谷用低
+  // 高峰谷线 / 撑压：只用真实 K，忽略右侧占位
   const peakHighPoints = buildZigZagPeakValley(
-    dates,
-    bars.map((b) => b.high),
+    realBars.map((b) => b.date),
+    realBars.map((b) => b.high),
   );
   const peakLowPoints = buildZigZagPeakValley(
-    dates,
-    bars.map((b) => b.low),
+    realBars.map((b) => b.date),
+    realBars.map((b) => b.low),
   );
   const peakMixPoints = buildZigZagHighPeakLowValley(
-    dates,
-    bars.map((b) => b.high),
-    bars.map((b) => b.low),
+    realBars.map((b) => b.date),
+    realBars.map((b) => b.high),
+    realBars.map((b) => b.low),
   );
-  const peakHighSeriesData = peakHighPoints.map((item) => ({
-    value: [item.time, item.value] as [string, number],
-    label: {
-      show: Boolean(item.name),
-      position: 'top' as const,
-      color: PEAK_HIGH_LINE_COLOR,
-      fontSize: 10,
-      formatter: item.name ?? '',
-    },
-  }));
-  const peakLowSeriesData = peakLowPoints.map((item) => ({
-    value: [item.time, item.value] as [string, number],
-    label: {
-      show: Boolean(item.name),
-      position: 'bottom' as const,
-      color: PEAK_LOW_LINE_COLOR,
-      fontSize: 10,
-      formatter: item.name ?? '',
-    },
-  }));
-  const peakMixSeriesData = peakMixPoints.map((item) => ({
-    value: [item.time, item.value] as [string, number],
-    label: {
-      show: Boolean(item.name),
-      position: (item.kind === 'peak' ? 'top' : 'bottom') as 'top' | 'bottom',
-      color: PEAK_MIX_LINE_COLOR,
-      fontSize: 10,
-      formatter: item.name ?? '',
-    },
-  }));
-  const srZones = buildDynamicSrZones(bars);
+
+  /** 类目轴密铺：非拐点 / 占位用 null，禁止落到 0 把 Y 轴撑扁 */
+  const toDensePeakSeries = (
+    points: { time: string; value: number; name?: string; kind?: 'peak' | 'valley' }[],
+    labelColor: string,
+    labelPos: 'top' | 'bottom' | 'auto',
+  ) => {
+    const byTime = new Map(points.map((p) => [p.time, p]));
+    return dates.map((d) => {
+      const p = byTime.get(d);
+      if (!p || !Number.isFinite(p.value)) return null;
+      const pos =
+        labelPos === 'auto' ? (p.kind === 'peak' ? 'top' : 'bottom') : labelPos;
+      return {
+        value: p.value,
+        label: {
+          show: Boolean(p.name),
+          position: pos as 'top' | 'bottom',
+          color: labelColor,
+          fontSize: 10,
+          formatter: p.name ?? '',
+        },
+      };
+    });
+  };
+
+  const peakHighSeriesData = toDensePeakSeries(peakHighPoints, PEAK_HIGH_LINE_COLOR, 'top');
+  const peakLowSeriesData = toDensePeakSeries(peakLowPoints, PEAK_LOW_LINE_COLOR, 'bottom');
+  const peakMixSeriesData = toDensePeakSeries(peakMixPoints, PEAK_MIX_LINE_COLOR, 'auto');
+  const srZones = buildDynamicSrZones(realBars);
   const toSrMarkArea = (zones: SrZone[]) =>
     zones.map((z) => {
       const isSup = z.kind === 'support';
@@ -1489,6 +1516,8 @@ function buildOption(detail: TradeDetail | null) {
         zoomOnMouseWheel: true,
         moveOnMouseMove: true,
         moveOnMouseWheel: false,
+        start: props.hideOpenCloseMarkers ? 0 : undefined,
+        end: props.hideOpenCloseMarkers ? 100 : undefined,
       },
       {
         type: 'slider',
@@ -1500,6 +1529,8 @@ function buildOption(detail: TradeDetail | null) {
         fillerColor: 'rgba(14, 203, 129, 0.22)',
         handleStyle: { color: '#fff', borderColor: '#c9cdd4' },
         textStyle: { color: '#707a8a' },
+        start: props.hideOpenCloseMarkers ? 0 : undefined,
+        end: props.hideOpenCloseMarkers ? 100 : undefined,
       },
     ],
     xAxis: chartXAxis,
@@ -1509,11 +1540,19 @@ function buildOption(detail: TradeDetail | null) {
 }
 
 function focusBarByTime(targetTime?: string | null) {
-  if (!targetTime) return;
   const c = chart.value;
+  if (!c) return;
+
+  // 历史曲线：默认全量显示（缩放 100%）
+  if (props.hideOpenCloseMarkers) {
+    c.dispatchAction({ type: 'dataZoom', start: 0, end: 100 });
+    return;
+  }
+
+  if (!targetTime) return;
   const source = Array.isArray(props.detail?.klineData) ? props.detail!.klineData : [];
   const dates = source.map((row) => toAxisTime(row.dtime));
-  if (!c || !dates.length) return;
+  if (!dates.length) return;
 
   const target = toAxisTime(targetTime);
   const barIndex = dates.findIndex((d) => d === target);
