@@ -7,7 +7,7 @@
   >
     <div
       class="token-history-page__list"
-      v-loading="listLoading || catalogBuilding"
+      v-loading="listLoading"
       :element-loading-text="catalogLoadingText"
       element-loading-background="rgba(255,255,255,0.65)"
     >
@@ -18,62 +18,83 @@
         hide-date-picker
         :orders="orders"
       />
-      <div v-if="listHydrated && !listLoading && !catalogBuilding && orders.length === 0" class="token-history-page__empty">
-        合约目录为空，请点右上角「刷新合约目录」（只扫每月 1 号写入缓存表）
+      <div v-if="listHydrated && !listLoading && orders.length === 0" class="token-history-page__empty">
+        合约目录为空
       </div>
     </div>
     <div class="token-history-page__main">
       <div class="token-history-page__toolbar">
-        <el-button
-          size="small"
-          :loading="catalogBuilding"
-          @click="refreshCatalog"
-        >
-          刷新合约目录
-        </el-button>
-        <div class="token-history-page__range-wrap">
-          <el-date-picker
-            v-model="dateRange"
-            type="daterange"
-            range-separator="至"
-            start-placeholder="开始日期"
-            end-placeholder="结束日期"
-            value-format="YYYY-MM-DD"
-            :clearable="false"
-            class="token-history-page__range"
-          />
+        <div class="token-history-page__toolbar-left">
+          <div class="token-history-page__range-wrap">
+            <el-date-picker
+              v-model="dateRange"
+              type="daterange"
+              range-separator="至"
+              start-placeholder="开始日期"
+              end-placeholder="结束日期"
+              value-format="YYYY-MM-DD"
+              :clearable="false"
+              class="token-history-page__range"
+            />
+          </div>
+          <el-radio-group v-model="barType" size="small" class="token-history-page__bars">
+            <el-radio-button value="1d">1d</el-radio-button>
+            <el-radio-button value="1h">1h</el-radio-button>
+            <el-radio-button value="15m">15m</el-radio-button>
+            <el-radio-button value="5m">5m</el-radio-button>
+          </el-radio-group>
+          <div class="token-history-page__append">
+            <span class="token-history-page__append-label">追加</span>
+            <el-button
+              v-for="n in APPEND_COUNTS"
+              :key="n"
+              size="small"
+              :loading="appendLoading === n"
+              :disabled="!canAppend || appendLoading !== 0"
+              @click="appendBars(n)"
+            >
+              {{ n }}根
+            </el-button>
+          </div>
         </div>
-        <el-radio-group v-model="barType" size="small" class="token-history-page__bars">
-          <el-radio-button value="1d">1d</el-radio-button>
-          <el-radio-button value="1h">1h</el-radio-button>
-          <el-radio-button value="15m">15m</el-radio-button>
-          <el-radio-button value="5m">5m</el-radio-button>
-        </el-radio-group>
-        <div class="token-history-page__append">
-          <span class="token-history-page__append-label">追加</span>
-          <el-button
-            v-for="n in APPEND_COUNTS"
-            :key="n"
-            size="small"
-            :loading="appendLoading === n"
-            :disabled="!canAppend || appendLoading !== 0"
-            @click="appendBars(n)"
-          >
-            {{ n }}根
-          </el-button>
+        <div class="token-history-page__toolbar-right">
+          <template v-if="!rallyHighlightMode">
+            <el-button
+              size="small"
+              :type="drawSrMode === 'support' ? 'success' : 'default'"
+              plain
+              @click="toggleDrawSrMode('support')"
+            >
+              画支撑
+            </el-button>
+            <el-button
+              size="small"
+              :type="drawSrMode === 'resistance' ? 'danger' : 'default'"
+              plain
+              @click="toggleDrawSrMode('resistance')"
+            >
+              画阻力
+            </el-button>
+            <el-button
+              size="small"
+              plain
+              :disabled="manualSrCount === 0"
+              @click="klinePanelRef?.clearManualSrZones()"
+            >
+              清空手动画
+            </el-button>
+            <el-button
+              size="small"
+              type="primary"
+              plain
+              :loading="detailLoading"
+              :disabled="!selectedInstId"
+              @click="reloadCurve"
+            >
+              加载
+            </el-button>
+          </template>
         </div>
-        <el-button
-          v-if="!rallyHighlightMode"
-          size="small"
-          type="primary"
-          plain
-          :loading="detailLoading"
-          :disabled="!selectedInstId"
-          @click="reloadCurve"
-        >
-          加载
-        </el-button>
-        <span v-if="catalogBuilding" class="token-history-page__catalog-tip">{{ catalogProgressText }}</span>
       </div>
       <div
         class="token-history-page__chart"
@@ -82,16 +103,20 @@
         element-loading-background="rgba(255,255,255,0.55)"
       >
         <TradeKlinePanel
+          ref="klinePanelRef"
+          v-model:draw-sr-mode="drawSrMode"
           :chart-title="chartTitle"
           :hide-open-close-markers="!rallyHighlightMode"
           :marker-label-mode="rallyHighlightMode ? 'rally' : 'trade'"
           show-volume-price-ratio-chart
           enable-gestures
+          hide-gesture-toolbar
           :gesture-session="chartSession"
           :orders="orders"
           :selected-order-id="selectedId"
           :detail="selectedDetail"
           @extend-nulls="onExtendNulls"
+          @update:manual-sr-count="manualSrCount = $event"
         />
       </div>
     </div>
@@ -101,7 +126,7 @@
 <script setup lang="ts">
 /**
  * 左侧：固定合约目录（okx_history_inst，月首 distinct 缓存）
- * 右侧：日期范围 + 周期 + 追加；最多 384 根；初始左半真实 K、右半占位，追加时填入/滑动窗口
+ * 右侧：日期范围 + 周期 + 追加（最多 384 根，超出丢最前）+ 撑压手绘 / 加载
  */
 import dayjs from 'dayjs';
 import { computed, onUnmounted, ref, watch } from 'vue';
@@ -110,6 +135,8 @@ import OrderListPanel from '../trade-record/components/OrderListPanel.vue';
 import TradeKlinePanel from '../trade-record/components/TradeKlinePanel.vue';
 import { type TradeOrder } from '../trade-record/mockData';
 import { post } from '@/utils/http/axios';
+
+type DrawSrMode = 'off' | 'support' | 'resistance';
 
 interface OkxKlineItem {
   dtime: string;
@@ -326,6 +353,12 @@ const queryDate = ref(dayjs().format('YYYY-MM-DD'));
 const dateRange = ref<[string, string]>(defaultDateRange());
 const barType = ref<BarType>('15m');
 const appendLoading = ref(0);
+const drawSrMode = ref<DrawSrMode>('off');
+const manualSrCount = ref(0);
+const klinePanelRef = ref<{
+  clearManualSrZones: () => void;
+  playAppendLoadAnimation: () => void;
+} | null>(null);
 
 const rallyInstId = ref(resolveQueryString(route.query.instId));
 const rallyStart = ref(resolveQueryString(route.query.rallyStart));
@@ -339,22 +372,19 @@ const chartTitle = computed(() =>
   rallyHighlightMode.value ? '平滑拉升区间走势' : '代币历史走势',
 );
 const listLoading = ref(false);
-const catalogBuilding = ref(false);
-const catalogProgressText = ref('');
 const detailLoading = ref(false);
 const listHydrated = ref(false);
 const chartHydrated = ref(false);
 const pageLoading = computed(
   () =>
-    ((listLoading.value || catalogBuilding.value) && !listHydrated.value) ||
+    (listLoading.value && !listHydrated.value) ||
     (detailLoading.value && !chartHydrated.value),
 );
-const catalogLoadingText = computed(() => {
-  if (catalogBuilding.value) {
-    return catalogProgressText.value || '正在按月首构建合约目录…';
-  }
-  return '加载合约列表…';
-});
+const catalogLoadingText = '加载合约列表…';
+
+function toggleDrawSrMode(mode: 'support' | 'resistance') {
+  drawSrMode.value = drawSrMode.value === mode ? 'off' : mode;
+}
 
 const selectedInstId = computed(() => {
   const id = selectedId.value;
@@ -373,10 +403,6 @@ const canAppend = computed(
 
 let reloadTimer: ReturnType<typeof setTimeout> | null = null;
 let suppressAutoReload = false;
-
-function sleep(ms: number) {
-  return new Promise<void>((resolve) => setTimeout(resolve, ms));
-}
 
 async function loadCatalogOnce(): Promise<CatalogItem[]> {
   const res = await post<ApiEnvelope<CatalogItem[]>>({
@@ -419,47 +445,6 @@ async function fetchInstCatalog() {
     listHydrated.value = false;
   } finally {
     listLoading.value = false;
-  }
-}
-
-/** 按每月 1 号 distinct 写入缓存表，写完再重载列表 */
-async function refreshCatalog() {
-  catalogBuilding.value = true;
-  catalogProgressText.value = '按月首写入合约目录…';
-  try {
-    await post({ url: '/okx/okxHistoryInstCatalogRefresh', data: {} });
-    const maxRounds = 120;
-    for (let i = 0; i < maxRounds; i++) {
-      const progRes = await post<
-        ApiEnvelope<{
-          running?: boolean;
-          monthsScanned?: number;
-          monthsTotal?: number;
-          upserted?: number;
-          error?: string;
-        }>
-      >({
-        url: '/okx/okxHistoryInstCatalogRefreshProgress',
-        data: {},
-      });
-      const p = progRes?.data;
-      const scanned = Number(p?.monthsScanned ?? 0);
-      const total = Number(p?.monthsTotal ?? 0);
-      const upserted = Number(p?.upserted ?? 0);
-      catalogProgressText.value =
-        total > 0
-          ? `月首扫描 ${scanned}/${total}（已写入 ${upserted}）…`
-          : `月首扫描中…（${scanned}）`;
-      if (p?.error) throw new Error(String(p.error));
-      if (p && p.running === false && i > 0) break;
-      await sleep(1000);
-    }
-    await fetchInstCatalog();
-  } catch {
-    catalogProgressText.value = '刷新目录失败';
-  } finally {
-    catalogBuilding.value = false;
-    catalogProgressText.value = '';
   }
 }
 
@@ -726,6 +711,7 @@ async function appendBars(count: number) {
     }
     if (!taken.length) return;
     applyExtraToChart(taken.slice(0, count));
+    klinePanelRef.value?.playAppendLoadAnimation();
     // 3) 异步把预加载补回 200
     void ensurePreloadBuffer();
   } finally {
@@ -869,10 +855,28 @@ void fetchInstCatalog().then(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 10px 12px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--tr-border);
   background: var(--tr-surface);
+}
+
+.token-history-page__toolbar-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  min-width: 0;
+}
+
+.token-history-page__toolbar-right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
 }
 
 .token-history-page__range-wrap {
@@ -901,11 +905,6 @@ void fetchInstCatalog().then(() => {
 }
 
 .token-history-page__append-label {
-  font-size: 12px;
-  color: var(--tr-muted);
-}
-
-.token-history-page__catalog-tip {
   font-size: 12px;
   color: var(--tr-muted);
 }

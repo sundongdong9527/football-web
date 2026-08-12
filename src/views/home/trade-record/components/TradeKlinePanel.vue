@@ -21,7 +21,7 @@
         </div>
       </div>
       <div
-        v-if="showBarTypeSwitcher || showAnalysisButton || enableGestures"
+        v-if="showBarTypeSwitcher || showAnalysisButton || (enableGestures && !hideGestureToolbar)"
         class="kline-panel__head-actions"
       >
         <el-radio-group
@@ -36,7 +36,7 @@
           <el-radio-button value="15m">15m</el-radio-button>
           <el-radio-button value="5m">5m</el-radio-button>
         </el-radio-group>
-        <template v-if="enableGestures">
+        <template v-if="enableGestures && !hideGestureToolbar">
           <el-button
             size="small"
             :type="drawSrMode === 'support' ? 'success' : 'default'"
@@ -61,7 +61,6 @@
           >
             清空手动画
           </el-button>
-          <span class="kline-panel__gesture-tip">{{ gestureTip }}</span>
         </template>
         <el-button
           v-if="showAnalysisButton"
@@ -117,6 +116,7 @@ const VOLUME_PRICE_RATIO_DIVISOR = 1000;
 const DEFAULT_SIGNAL_WINDOW_BARS = 201;
 
 type ChartBarType = '1d' | '1h' | '15m' | '5m';
+type DrawSrMode = 'off' | 'support' | 'resistance';
 /** 三格布局：K 线 60% / 成交量 20% / 量价比 20%（仅 showVolumePriceRatioChart 时） */
 const CHART_GRID_LEFT = 56;
 const CHART_GRID_RIGHT = 28;
@@ -224,6 +224,10 @@ const props = withDefaults(
      * 以及「画支撑/画阻力」拖选区域。
      */
     enableGestures?: boolean;
+    /** 为 true 时不在面板内画撑压工具条（由父页工具栏托管） */
+    hideGestureToolbar?: boolean;
+    /** 画支撑/阻力模式（可与父页 v-model 同步） */
+    drawSrMode?: DrawSrMode;
     /** 全量重载时递增，用于复位手势/手动画 */
     gestureSession?: number;
   }>(),
@@ -239,6 +243,8 @@ const props = withDefaults(
     barType: '15m',
     selectedChartTime: null,
     enableGestures: false,
+    hideGestureToolbar: false,
+    drawSrMode: 'off',
     gestureSession: 0,
   },
 );
@@ -377,11 +383,12 @@ const emit = defineEmits<{
   analyze: [];
   'update:barType': [value: ChartBarType];
   'update:selectedChartTime': [value: string | null];
+  'update:drawSrMode': [value: DrawSrMode];
+  'update:manualSrCount': [value: number];
   /** 空白拖拽越界：左侧/右侧需要补 null 占位 */
   'extend-nulls': [payload: { side: 'left' | 'right'; count: number }];
 }>();
 
-type DrawSrMode = 'off' | 'support' | 'resistance';
 interface ManualSrZone {
   id: string;
   kind: 'support' | 'resistance';
@@ -391,7 +398,10 @@ interface ManualSrZone {
   y1: number;
 }
 
-const drawSrMode = ref<DrawSrMode>('off');
+const drawSrMode = computed({
+  get: () => props.drawSrMode ?? 'off',
+  set: (v: DrawSrMode) => emit('update:drawSrMode', v),
+});
 const manualSrZones = ref<ManualSrZone[]>([]);
 /** 拖选过程中的 DOM 预览框（避免依赖未注册的 GraphicComponent） */
 const draftSrRect = ref<{
@@ -404,13 +414,6 @@ const draftSrRect = ref<{
 /** 用户拖拽/缩放后，避免每次 render 强制 0~100% */
 const preserveDataZoom = ref(false);
 let pendingDataZoom: { start: number; end: number } | null = null;
-
-const gestureTip = computed(() => {
-  if (!props.enableGestures) return '';
-  if (drawSrMode.value === 'support') return '拖选区域画支撑；Ctrl+Z 撤销';
-  if (drawSrMode.value === 'resistance') return '拖选区域画阻力；Ctrl+Z 撤销';
-  return '拖拽平移图表；越界自动补空位；Ctrl+Z 撤销手动画';
-});
 
 function onBarTypeChange(v: string | number | boolean | undefined) {
   const next = String(v ?? '');
@@ -428,6 +431,7 @@ function setDrawSrMode(mode: DrawSrMode) {
 
 function clearManualSrZones() {
   manualSrZones.value = [];
+  emit('update:manualSrCount', 0);
   clearDraftGraphic();
   scheduleRender();
 }
@@ -435,7 +439,24 @@ function clearManualSrZones() {
 function undoLastManualSrZone() {
   if (!manualSrZones.value.length) return;
   manualSrZones.value = manualSrZones.value.slice(0, -1);
+  emit('update:manualSrCount', manualSrZones.value.length);
   scheduleRender();
+}
+
+defineExpose({
+  clearManualSrZones,
+  playAppendLoadAnimation,
+});
+
+/** 追加后走一轮 ECharts 入场动画（非视口平移） */
+let pendingLoadAnimation = false;
+
+function playAppendLoadAnimation() {
+  pendingLoadAnimation = true;
+  // 等 detail watch 跳过本帧后，再强制带动画渲染
+  void nextTick(() => {
+    scheduleRender();
+  });
 }
 
 function clearDraftGraphic() {
@@ -597,6 +618,7 @@ function finishDrawAt(offsetX: number, offsetY: number) {
       y1,
     },
   ];
+  emit('update:manualSrCount', manualSrZones.value.length);
   ensureSrLegendVisible(kind);
   scheduleRender();
 }
@@ -1657,6 +1679,7 @@ function buildOption(detail: TradeDetail | null) {
       xAxisIndex: 0,
       yAxisIndex: 0,
       data: ohlc,
+      animation: false,
       itemStyle: {
         color: OKX_RISE,
         color0: OKX_FALL,
@@ -1889,7 +1912,9 @@ function buildOption(detail: TradeDetail | null) {
 
   return {
     backgroundColor: 'transparent',
-    animationDurationUpdate: 280,
+    // 关闭更新动画，避免 dataZoom 平移时折线先动、K 线滞后
+    animation: false,
+    animationDurationUpdate: 0,
     textStyle: { fontFamily: 'inherit' },
     axisPointer: {
       link: [{ xAxisIndex: 'all' }],
@@ -1932,7 +1957,8 @@ function buildOption(detail: TradeDetail | null) {
       {
         type: 'inside',
         xAxisIndex: xZoomIndices,
-        filterMode: 'filter',
+        // none：只改窗口不重过滤数据，平移时 K 线与折线同步更跟手
+        filterMode: 'none',
         zoomOnMouseWheel: true,
         // 手势模式自己管平移；画区时也关掉，避免拖选被抢走
         moveOnMouseMove: !props.enableGestures,
@@ -1944,6 +1970,7 @@ function buildOption(detail: TradeDetail | null) {
       {
         type: 'slider',
         xAxisIndex: xZoomIndices,
+        filterMode: 'none',
         bottom: 6,
         height: 20,
         borderColor: '#ebedf0',
@@ -1999,10 +2026,30 @@ function render() {
   if (!pendingDataZoom && preserveDataZoom.value) {
     pendingDataZoom = captureDataZoom();
   }
-  c.setOption(buildOption(props.detail), {
+  const withLoadAnim = pendingLoadAnimation;
+  pendingLoadAnimation = false;
+  const option = buildOption(props.detail) as Record<string, unknown>;
+  if (withLoadAnim) {
+    option.animation = true;
+    option.animationThreshold = 2000;
+    option.animationDuration = 520;
+    option.animationDurationUpdate = 520;
+    option.animationEasing = 'cubicOut';
+    option.animationEasingUpdate = 'cubicOut';
+    const series = Array.isArray(option.series) ? option.series : [];
+    option.series = series.map((s) => {
+      const row = { ...(s as Record<string, unknown>) };
+      row.animation = true;
+      row.animationDuration = 520;
+      row.animationDurationUpdate = 520;
+      return row;
+    });
+  }
+  c.setOption(option, {
     notMerge: true,
-    lazyUpdate: true,
-    silent: true,
+    // 加载动画期间关闭 lazy，否则入场动画可能被跳过
+    lazyUpdate: !withLoadAnim,
+    silent: !withLoadAnim,
   });
   pendingDataZoom = null;
 }
@@ -2036,6 +2083,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (renderRaf) cancelAnimationFrame(renderRaf);
   renderRaf = 0;
+  pendingLoadAnimation = false;
   window.removeEventListener('keydown', onGestureKeyDown);
   detachDocDrawListeners();
   unbindChartSelectHandlers();
@@ -2048,6 +2096,8 @@ onBeforeUnmount(() => {
 watch(
   () => props.detail,
   () => {
+    // 追加动画由 playAppendLoadAnimation 单独调度，避免被无动画渲染抢掉
+    if (pendingLoadAnimation) return;
     scheduleRender();
   },
 );
@@ -2056,6 +2106,7 @@ watch(
   () => props.detail?.instId,
   () => {
     manualSrZones.value = [];
+    emit('update:manualSrCount', 0);
     drawSrMode.value = 'off';
     preserveDataZoom.value = false;
     pendingDataZoom = null;
@@ -2065,10 +2116,20 @@ watch(
 watch(
   () => props.gestureSession,
   () => {
+    pendingLoadAnimation = false;
     manualSrZones.value = [];
+    emit('update:manualSrCount', 0);
     drawSrMode.value = 'off';
     preserveDataZoom.value = false;
     pendingDataZoom = null;
+  },
+);
+
+watch(
+  () => props.drawSrMode,
+  () => {
+    clearDraftGraphic();
+    scheduleRender();
   },
 );
 
