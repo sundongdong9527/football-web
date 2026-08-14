@@ -447,6 +447,10 @@ const emit = defineEmits<{
 interface ManualSrZone {
   id: string;
   kind: 'support' | 'resistance';
+  /** 轴上的起止下标（追加填占位时长度不变，索引比时间戳更稳） */
+  i0: number;
+  i1: number;
+  /** 绘制时的时间，仅用于左侧滑动裁剪后的重锚定 */
   t0: string;
   t1: string;
   y0: number;
@@ -468,6 +472,8 @@ const drawSrMode = computed({
   },
 });
 const manualSrZones = ref<ManualSrZone[]>([]);
+/** 上一帧类目轴，用于追加/滑动时重映射手动画区 */
+let prevAxisDates: string[] = [];
 /** 拖选过程中的 DOM 预览框（避免依赖未注册的 GraphicComponent） */
 const draftSrRect = ref<{
   x: number;
@@ -496,6 +502,7 @@ function setDrawSrMode(mode: DrawSrMode) {
 
 function clearManualSrZones() {
   manualSrZones.value = [];
+  prevAxisDates = [];
   emit('update:manualSrCount', 0);
   clearDraftGraphic();
   scheduleRender();
@@ -518,7 +525,10 @@ let pendingLoadAnimation = false;
 
 function playAppendLoadAnimation() {
   pendingLoadAnimation = true;
-  // 等 detail watch 跳过本帧后，再强制带动画渲染
+  // 追加前先锁住当前窗口，避免 scheduleRender → focusBarByTime 把历史曲线拉回 0~100%
+  const cur = captureDataZoom();
+  if (cur) pendingDataZoom = cur;
+  preserveDataZoom.value = true;
   void nextTick(() => {
     scheduleRender();
   });
@@ -747,6 +757,73 @@ function ensureSrLegendVisible(kind: 'support' | 'resistance') {
   legendHidden.value = { ...legendHidden.value, [kind]: false };
 }
 
+/**
+ * 追加 K 线时：右侧占位时间会被真 K 替换，若仍用旧时间做 markArea 会整块消失。
+ * 策略：左侧未裁剪则保留索引；左侧裁剪则按时间重锚定或整体左移。
+ */
+function remapManualSrZonesForAxis(nextDates: string[]) {
+  if (!manualSrZones.value.length) {
+    prevAxisDates = nextDates.slice();
+    return;
+  }
+  const prev = prevAxisDates;
+  if (!prev.length) {
+    prevAxisDates = nextDates.slice();
+    return;
+  }
+
+  const leftStable = prev[0] === nextDates[0];
+  const remapped: ManualSrZone[] = [];
+
+  for (const z of manualSrZones.value) {
+    if (leftStable) {
+      // 右侧填占位 / 纯右侧变化：索引仍指向同一视觉位置
+      if (z.i0 < 0 || z.i1 < 0 || z.i0 >= nextDates.length || z.i1 >= nextDates.length) {
+        continue;
+      }
+      remapped.push({
+        ...z,
+        t0: nextDates[z.i0],
+        t1: nextDates[z.i1],
+      });
+      continue;
+    }
+
+    // 左侧被滑动裁剪：优先用原时间在新轴上找位置
+    let ni0 = nextDates.indexOf(z.t0);
+    let ni1 = nextDates.indexOf(z.t1);
+    if (ni0 < 0 || ni1 < 0) {
+      const dropped = prev.indexOf(nextDates[0]);
+      if (dropped > 0) {
+        ni0 = z.i0 - dropped;
+        ni1 = z.i1 - dropped;
+      }
+    }
+    if (ni0 < 0 || ni1 < 0 || ni1 >= nextDates.length) continue;
+    ni0 = Math.max(0, Math.min(ni0, nextDates.length - 1));
+    ni1 = Math.max(ni0, Math.min(ni1, nextDates.length - 1));
+    remapped.push({
+      ...z,
+      i0: ni0,
+      i1: ni1,
+      t0: nextDates[ni0],
+      t1: nextDates[ni1],
+    });
+  }
+
+  const changed =
+    remapped.length !== manualSrZones.value.length ||
+    remapped.some((z, i) => {
+      const o = manualSrZones.value[i];
+      return !o || z.i0 !== o.i0 || z.i1 !== o.i1 || z.t0 !== o.t0 || z.t1 !== o.t1;
+    });
+  if (changed) {
+    manualSrZones.value = remapped;
+    emit('update:manualSrCount', remapped.length);
+  }
+  prevAxisDates = nextDates.slice();
+}
+
 function resolveCategoryIndex(x: unknown): number {
   const dates = axisDatesRef.value;
   if (!dates.length) return -1;
@@ -880,6 +957,8 @@ function finishDrawAt(offsetX: number, offsetY: number) {
     {
       id: `m-${Date.now()}-${manualSrZones.value.length}`,
       kind,
+      i0,
+      i1,
       t0: dates[i0],
       t1: dates[i1],
       y0,
@@ -1691,6 +1770,7 @@ function buildOption(detail: TradeDetail | null) {
       : null;
 
   const dates = bars.map((b) => b.date);
+  remapManualSrZonesForAxis(dates);
   axisDatesRef.value = dates;
   const axis = buildAxisTimeIndex(dates);
   const ohlc = bars.map((b) => (b.empty ? '-' : [b.open, b.close, b.low, b.high]));
@@ -1752,30 +1832,38 @@ function buildOption(detail: TradeDetail | null) {
   const peakLowSeriesData = toDensePeakSeries(peakLowPoints, PEAK_LOW_LINE_COLOR, 'bottom');
   const peakMixSeriesData = toDensePeakSeries(peakMixPoints, PEAK_MIX_LINE_COLOR, 'auto');
   const toManualMarkArea = (zones: ManualSrZone[]) =>
-    zones.map((z) => {
-      const isSup = z.kind === 'support';
-      return [
-        {
-          name: isSup ? '手动画支撑' : '手动画阻力',
-          xAxis: z.t0,
-          yAxis: z.y0,
-          itemStyle: {
-            color: isSup ? 'rgba(14, 203, 129, 0.22)' : 'rgba(246, 70, 93, 0.22)',
-            borderColor: isSup ? '#0ecb81' : '#f6465d',
-            borderWidth: 1,
+    zones
+      .map((z) => {
+        const isSup = z.kind === 'support';
+        const i0 = Math.max(0, Math.min(z.i0, dates.length - 1));
+        const i1 = Math.max(i0, Math.min(z.i1, dates.length - 1));
+        if (dates.length === 0 || i0 >= dates.length) return null;
+        return [
+          {
+            name: isSup ? '手动画支撑' : '手动画阻力',
+            // 用类目下标，避免追加后占位时间被替换导致字符串对不上
+            xAxis: i0,
+            yAxis: z.y0,
+            itemStyle: {
+              color: isSup ? 'rgba(14, 203, 129, 0.22)' : 'rgba(246, 70, 93, 0.22)',
+              borderColor: isSup ? '#0ecb81' : '#f6465d',
+              borderWidth: 1,
+            },
+            label: {
+              show: true,
+              position: 'insideTopLeft',
+              color: isSup ? '#0a8f5c' : '#c23445',
+              fontSize: 10,
+              fontWeight: 600,
+              formatter: isSup ? '手动画支撑' : '手动画阻力',
+            },
           },
-          label: {
-            show: true,
-            position: 'insideTopLeft',
-            color: isSup ? '#0a8f5c' : '#c23445',
-            fontSize: 10,
-            fontWeight: 600,
-            formatter: isSup ? '手动画支撑' : '手动画阻力',
-          },
-        },
-        { xAxis: z.t1, yAxis: z.y1 },
-      ];
-    });
+          { xAxis: i1, yAxis: z.y1 },
+        ];
+      })
+      .filter((x): x is NonNullable<typeof x> => x != null);
+  if (manualSrZones.value.some((z) => z.kind === 'support')) ensureSrLegendVisible('support');
+  if (manualSrZones.value.some((z) => z.kind === 'resistance')) ensureSrLegendVisible('resistance');
   const supportMarkAreaData = toManualMarkArea(
     manualSrZones.value.filter((z) => z.kind === 'support'),
   );
@@ -1967,7 +2055,8 @@ function buildOption(detail: TradeDetail | null) {
       type: 'line',
       xAxisIndex: 0,
       yAxisIndex: 0,
-      data: [],
+      // 与类目轴等长，避免空 data + notMerge 时 markArea 丢失
+      data: dates.map(() => null),
       symbol: 'none',
       silent: true,
       lineStyle: { opacity: 0, width: 0 },
@@ -1983,7 +2072,7 @@ function buildOption(detail: TradeDetail | null) {
       type: 'line',
       xAxisIndex: 0,
       yAxisIndex: 0,
-      data: [],
+      data: dates.map(() => null),
       symbol: 'none',
       silent: true,
       lineStyle: { opacity: 0, width: 0 },
@@ -2259,7 +2348,13 @@ function buildOption(detail: TradeDetail | null) {
     ],
     xAxis: chartXAxis,
     yAxis: chartYAxis,
-    series: chartSeries.filter((s) => !isSeriesHidden(String((s as { name?: string }).name ?? ''))),
+    series: chartSeries.filter((s) => {
+      const name = String((s as { name?: string }).name ?? '');
+      // 已有手动画区时强制保留系列，避免图例默认隐藏把 markArea 滤掉
+      if (name === '支撑' && supportMarkAreaData.length > 0) return true;
+      if (name === '阻力' && resistanceMarkAreaData.length > 0) return true;
+      return !isSeriesHidden(name);
+    }),
   };
 }
 
@@ -2383,21 +2478,27 @@ watch(
 );
 
 watch(
-  () => props.detail?.instId,
-  () => {
+  () => props.selectedOrderId,
+  (next, prev) => {
+    if (next === prev) return;
     manualSrZones.value = [];
+    prevAxisDates = [];
     emit('update:manualSrCount', 0);
     drawSrMode.value = 'off';
     preserveDataZoom.value = false;
     pendingDataZoom = null;
+    if (!chart.value) return;
+    focusBarByTime(focusAnchorTime.value ?? undefined);
   },
 );
 
 watch(
   () => props.gestureSession,
-  () => {
+  (next, prev) => {
+    if (next === prev) return;
     pendingLoadAnimation = false;
     manualSrZones.value = [];
+    prevAxisDates = [];
     emit('update:manualSrCount', 0);
     drawSrMode.value = 'off';
     preserveDataZoom.value = false;
@@ -2419,15 +2520,6 @@ watch(
     if (on) bindChartGestureHandlers();
     else unbindChartGestureHandlers();
     scheduleRender();
-  },
-);
-
-watch(
-  () => props.selectedOrderId,
-  () => {
-    if (!chart.value) return;
-    if (preserveDataZoom.value) return;
-    focusBarByTime(focusAnchorTime.value ?? undefined);
   },
 );
 
