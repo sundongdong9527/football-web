@@ -116,7 +116,7 @@
 <script setup lang="ts">
 /**
  * 左侧：固定合约目录（okx_history_inst，月首 distinct 缓存）
- * 右侧：日期范围 + 周期 + 追加（最多 384 根，超出丢最前）+ 撑压手绘 / 加载
+ * 右侧：日期范围 + 周期 + 追加（最多 480 根，超出丢最前）+ 撑压手绘 / 加载
  */
 import dayjs from 'dayjs';
 import { computed, onUnmounted, ref, watch } from 'vue';
@@ -175,7 +175,7 @@ type BarType = '1d' | '1h' | '15m' | '5m';
 
 const APPEND_COUNTS = [1, 5, 10, 20] as const;
 /** 页面最多展示的 K 根数（含占位） */
-const MAX_BARS = 96 * 4;
+const MAX_BARS = 96 * 5;
 /** 初始真实 K 最多占一半，右侧用 null 占位 */
 const INIT_REAL_CAP = Math.floor(MAX_BARS / 2);
 /** 追加预加载缓存根数：点追加时先吃本地，用完再请求后端 */
@@ -354,6 +354,7 @@ const manualDraftOrders = ref<ManualBracketOrder[]>([]);
 const lastManualLeverage = ref(DEFAULT_MANUAL_LEVERAGE);
 const klinePanelRef = ref<{
   clearManualSrZones: () => void;
+  lockZoomForNextRender: () => void;
   playAppendLoadAnimation: () => void;
 } | null>(null);
 
@@ -557,46 +558,53 @@ function syncDisplayDetail(base?: OkxOrderDetail | null) {
   };
 }
 
-function trimToMaxBars(preferDrop: 'left' | 'right') {
-  let total = leftPadCount.value + realKlines.value.length + padCount.value;
-  if (total <= MAX_BARS) return;
-  let overflow = total - MAX_BARS;
+/** 平移补占位时只丢对侧占位，绝不删已加载的真 K（否则拖回来会缺线） */
+function trimPadsToMax(preferDrop: 'left' | 'right') {
+  const real = realKlines.value.length;
+  let overflow = leftPadCount.value + real + padCount.value - MAX_BARS;
+  if (overflow <= 0) return;
   if (preferDrop === 'left') {
     const dropLeft = Math.min(leftPadCount.value, overflow);
     leftPadCount.value -= dropLeft;
     overflow -= dropLeft;
     if (overflow > 0) {
-      const dropReal = Math.min(realKlines.value.length, overflow);
-      realKlines.value = realKlines.value.slice(dropReal);
-      overflow -= dropReal;
-    }
-    if (overflow > 0) {
       padCount.value = Math.max(0, padCount.value - overflow);
     }
-  } else {
-    const dropRight = Math.min(padCount.value, overflow);
-    padCount.value -= dropRight;
-    overflow -= dropRight;
-    if (overflow > 0) {
-      const dropReal = Math.min(realKlines.value.length, overflow);
-      realKlines.value = realKlines.value.slice(0, realKlines.value.length - dropReal);
-      overflow -= dropReal;
-    }
-    if (overflow > 0) {
-      leftPadCount.value = Math.max(0, leftPadCount.value - overflow);
-    }
+    return;
+  }
+  const dropRight = Math.min(padCount.value, overflow);
+  padCount.value -= dropRight;
+  overflow -= dropRight;
+  if (overflow > 0) {
+    leftPadCount.value = Math.max(0, leftPadCount.value - overflow);
   }
 }
 
-function onExtendNulls(payload: { side: 'left' | 'right'; count: number }) {
+function onExtendNulls(payload: {
+  side: 'left' | 'right';
+  count: number;
+  result?: { prepended: number; appended: number };
+}) {
   const n = Math.max(0, Math.min(48, Math.floor(Number(payload.count) || 0)));
-  if (!n) return;
+  if (!n) {
+    if (payload.result) {
+      payload.result.prepended = 0;
+      payload.result.appended = 0;
+    }
+    return;
+  }
+  const left0 = leftPadCount.value;
+  const right0 = padCount.value;
   if (payload.side === 'left') {
     leftPadCount.value += n;
-    trimToMaxBars('right');
+    trimPadsToMax('right');
   } else {
     padCount.value += n;
-    trimToMaxBars('left');
+    trimPadsToMax('left');
+  }
+  if (payload.result) {
+    payload.result.prepended = Math.max(0, leftPadCount.value - left0);
+    payload.result.appended = Math.max(0, padCount.value - right0);
   }
   syncDisplayDetail();
 }
@@ -1061,6 +1069,7 @@ async function appendBars(count: number) {
       }
     }
     if (!taken.length) return;
+    klinePanelRef.value?.lockZoomForNextRender();
     applyExtraToChart(taken.slice(0, count));
     klinePanelRef.value?.playAppendLoadAnimation();
     await applyManualBars(taken.slice(0, count));

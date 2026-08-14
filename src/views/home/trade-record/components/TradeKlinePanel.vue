@@ -426,7 +426,13 @@ const emit = defineEmits<{
   'update:drawSrMode': [value: DrawSrMode];
   'update:manualSrCount': [value: number];
   /** 空白拖拽越界：左侧/右侧需要补 null 占位 */
-  'extend-nulls': [payload: { side: 'left' | 'right'; count: number }];
+  'extend-nulls': [
+    payload: {
+      side: 'left' | 'right';
+      count: number;
+      result?: { prepended: number; appended: number };
+    },
+  ];
   /** 右键做多/做空：在点击价位创建草稿括号 */
   'manual-draft': [payload: { side: 'LONG' | 'SHORT'; entryPrice: number; time: string }];
   'manual-confirm': [id: string];
@@ -482,9 +488,15 @@ const draftSrRect = ref<{
   height: number;
   kind: 'support' | 'resistance';
 } | null>(null);
+type ZoomLock = {
+  start: number;
+  end: number;
+  startTime?: string;
+  endTime?: string;
+};
 /** 用户拖拽/缩放后，避免每次 render 强制 0~100% */
 const preserveDataZoom = ref(false);
-let pendingDataZoom: { start: number; end: number } | null = null;
+let pendingDataZoom: ZoomLock | null = null;
 
 function onBarTypeChange(v: string | number | boolean | undefined) {
   const next = String(v ?? '');
@@ -517,19 +529,36 @@ function undoLastManualSrZone() {
 
 defineExpose({
   clearManualSrZones,
+  lockZoomForNextRender,
   playAppendLoadAnimation,
 });
 
 /** 追加后走一轮 ECharts 入场动画（非视口平移） */
 let pendingLoadAnimation = false;
 
-function playAppendLoadAnimation() {
-  pendingLoadAnimation = true;
-  // 追加前先锁住当前窗口，避免 scheduleRender → focusBarByTime 把历史曲线拉回 0~100%
+function unwrapZoomPercent(raw: unknown, fallback: number): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (Array.isArray(raw) && raw.length > 0) {
+    const n = Number(raw[0]);
+    if (Number.isFinite(n)) return n;
+  }
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/** 追加前先锁窗口，避免 detail 更新抢先重绘把缩放打回 0~100% */
+function lockZoomForNextRender() {
   const cur = captureDataZoom();
   if (cur) pendingDataZoom = cur;
   preserveDataZoom.value = true;
+  pendingLoadAnimation = true;
+}
+
+function playAppendLoadAnimation() {
+  lockZoomForNextRender();
+  // 拦住 detail watch 的无动画重绘，下一帧再走入场动画并保持缩放
   void nextTick(() => {
+    pendingLoadAnimation = true;
     scheduleRender();
   });
 }
@@ -866,13 +895,13 @@ function getInsideZoomPercent(): { start: number; end: number } {
   if (!c) return { start: 0, end: 100 };
   try {
     const opt = c.getOption() as {
-      dataZoom?: Array<{ start?: number; end?: number; type?: string }>;
+      dataZoom?: Array<{ start?: unknown; end?: unknown; type?: string }>;
     };
     const list = opt.dataZoom ?? [];
     const dz = list.find((z) => z.type === 'inside') ?? list[0];
     return {
-      start: Number(dz?.start ?? 0),
-      end: Number(dz?.end ?? 100),
+      start: unwrapZoomPercent(dz?.start, 0),
+      end: unwrapZoomPercent(dz?.end, 100),
     };
   } catch {
     return { start: 0, end: 100 };
@@ -1076,15 +1105,20 @@ function panChartByPixelDelta(dx: number) {
     const need = Math.max(1, Math.ceil((-newStart / 100) * dates.length));
     const count = Math.min(48, need);
     const oldLen = dates.length;
-    // 预计算扩展后仍对准当前窗口
     const oldStartIdx = (start / 100) * oldLen;
     const oldEndIdx = (end / 100) * oldLen;
-    emit('extend-nulls', { side: 'left', count });
-    const newLen = oldLen + count;
-    pendingDataZoom = {
-      start: ((oldStartIdx + count) / newLen) * 100,
-      end: ((oldEndIdx + count) / newLen) * 100,
-    };
+    const result = { prepended: 0, appended: 0 };
+    emit('extend-nulls', { side: 'left', count, result });
+    const prepended = Math.max(0, result.prepended);
+    const newLen = props.detail?.klineData?.length ?? oldLen + prepended;
+    if (prepended > 0 && newLen > 0) {
+      pendingDataZoom = {
+        start: ((oldStartIdx + prepended) / newLen) * 100,
+        end: ((oldEndIdx + prepended) / newLen) * 100,
+      };
+    } else {
+      pendingDataZoom = { start: 0, end: Math.min(100, span) };
+    }
     preserveDataZoom.value = true;
     return;
   }
@@ -1094,10 +1128,11 @@ function panChartByPixelDelta(dx: number) {
     const count = Math.min(48, need);
     const oldLen = dates.length;
     const spanIdx = (span / 100) * oldLen;
-    const newLen = oldLen + count;
-    emit('extend-nulls', { side: 'right', count });
+    const result = { prepended: 0, appended: 0 };
+    emit('extend-nulls', { side: 'right', count, result });
+    const newLen = props.detail?.klineData?.length ?? oldLen + Math.max(0, result.appended);
     pendingDataZoom = {
-      start: Math.max(0, ((newLen - spanIdx) / newLen) * 100),
+      start: Math.max(0, ((Math.max(1, newLen) - spanIdx) / Math.max(1, newLen)) * 100),
       end: 100,
     };
     preserveDataZoom.value = true;
@@ -1188,6 +1223,8 @@ function bindChartSelectHandlers() {
   if (!c) return;
   c.off('click', onChartSeriesClick);
   c.on('click', onChartSeriesClick);
+  c.off('datazoom', onChartDataZoom);
+  c.on('datazoom', onChartDataZoom);
   const zr = c.getZr();
   if (zrClickHandler) {
     zr.off('click', zrClickHandler);
@@ -1201,6 +1238,7 @@ function unbindChartSelectHandlers() {
   const c = chart.value;
   if (c) {
     c.off('click', onChartSeriesClick);
+    c.off('datazoom', onChartDataZoom);
   }
   if (c && zrClickHandler) {
     c.getZr().off('click', zrClickHandler);
@@ -1236,13 +1274,74 @@ function unbindChartGestureHandlers() {
   closeCtxMenu();
 }
 
-function captureDataZoom(): { start: number; end: number } | null {
-  const opt = chart.value?.getOption() as any;
-  const dz = opt?.dataZoom?.[0];
-  if (dz && typeof dz.start === 'number' && typeof dz.end === 'number') {
-    return { start: dz.start, end: dz.end };
+function captureDataZoom(): ZoomLock | null {
+  const c = chart.value;
+  if (!c) return null;
+  try {
+    const opt = c.getOption() as {
+      dataZoom?: Array<{ start?: unknown; end?: unknown; type?: string }>;
+    };
+    const list = opt.dataZoom ?? [];
+    const dz = list.find((z) => z.type === 'inside') ?? list[0];
+    if (!dz) return null;
+    const start = unwrapZoomPercent(dz.start, NaN);
+    const end = unwrapZoomPercent(dz.end, NaN);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+    const dates = axisDatesRef.value;
+    const lock: ZoomLock = { start, end };
+    if (dates.length > 1) {
+      const i0 = Math.max(0, Math.min(dates.length - 1, Math.floor((start / 100) * dates.length)));
+      const i1 = Math.max(
+        0,
+        Math.min(dates.length - 1, Math.ceil((end / 100) * dates.length) - 1),
+      );
+      lock.startTime = dates[Math.min(i0, i1)];
+      lock.endTime = dates[Math.max(i0, i1)];
+    }
+    return lock;
+  } catch {
+    return null;
+  }
+}
+
+function resolveLockedZoom(dates: string[]): { start: number; end: number } | null {
+  const z = pendingDataZoom;
+  if (z?.startTime && z.endTime && dates.length > 1) {
+    let i0 = dates.indexOf(z.startTime);
+    let i1 = dates.indexOf(z.endTime);
+    if (i0 >= 0 || i1 >= 0) {
+      if (i0 < 0) i0 = 0;
+      if (i1 < 0) i1 = dates.length - 1;
+      if (i1 < i0) {
+        const t = i0;
+        i0 = i1;
+        i1 = t;
+      }
+      const start = (i0 / dates.length) * 100;
+      const end = ((i1 + 1) / dates.length) * 100;
+      return {
+        start: Math.max(0, Math.min(100, start)),
+        end: Math.max(0, Math.min(100, Math.max(end, start + 0.5))),
+      };
+    }
+  }
+  if (z && Number.isFinite(z.start) && Number.isFinite(z.end)) {
+    return { start: z.start, end: z.end };
+  }
+  if (props.hideOpenCloseMarkers) {
+    if (preserveDataZoom.value) {
+      const cur = captureDataZoom();
+      if (cur) return { start: cur.start, end: cur.end };
+    }
+    return { start: 0, end: 100 };
   }
   return null;
+}
+
+function onChartDataZoom() {
+  preserveDataZoom.value = true;
+  const cur = captureDataZoom();
+  if (cur) pendingDataZoom = cur;
 }
 
 function normalizeNumber(value: number | string | null | undefined): number | null {
@@ -1762,14 +1861,8 @@ function buildOption(detail: TradeDetail | null) {
   });
   const realBars = bars.filter((b) => !b.empty);
 
-  const zoomFromPending = pendingDataZoom;
-  const dataZoomRange: { start: number; end: number } | null = zoomFromPending
-    ? { start: zoomFromPending.start, end: zoomFromPending.end }
-    : props.hideOpenCloseMarkers
-      ? { start: 0, end: 100 }
-      : null;
-
   const dates = bars.map((b) => b.date);
+  const dataZoomRange = resolveLockedZoom(dates);
   remapManualSrZonesForAxis(dates);
   axisDatesRef.value = dates;
   const axis = buildAxisTimeIndex(dates);
@@ -2322,6 +2415,7 @@ function buildOption(detail: TradeDetail | null) {
         xAxisIndex: xZoomIndices,
         // none：只改窗口不重过滤数据，平移时 K 线与折线同步更跟手
         filterMode: 'none',
+        animation: false,
         zoomOnMouseWheel: true,
         // 手势模式自己管平移；画区时也关掉，避免拖选被抢走
         moveOnMouseMove: !props.enableGestures,
@@ -2334,6 +2428,7 @@ function buildOption(detail: TradeDetail | null) {
         type: 'slider',
         xAxisIndex: xZoomIndices,
         filterMode: 'none',
+        animation: false,
         bottom: 6,
         height: 20,
         borderColor: '#ebedf0',
