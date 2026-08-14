@@ -74,7 +74,7 @@
       </div>
     </header>
     <div class="kline-panel__body">
-      <div class="kline-panel__chart-wrap">
+      <div ref="chartWrapRef" class="kline-panel__chart-wrap">
         <div
           ref="chartRef"
           class="kline-panel__chart"
@@ -95,6 +95,33 @@
             height: `${draftSrRect.height}px`,
           }"
         />
+        <ManualBracketOverlay
+          v-if="enableManualTrade"
+          :orders="bracketOrdersForOverlay"
+          :price-to-y="priceToPixelY"
+          :plot-left="plotRect.left"
+          :plot-width="plotRect.width"
+          @drag-start="onBracketDragStart"
+          @confirm="(id) => emit('manual-confirm', id)"
+          @cancel="(id) => emit('manual-cancel', id)"
+          @close="(id) => emit('manual-close', id)"
+          @leverage="(p) => emit('manual-leverage', p)"
+        />
+        <div
+          v-if="ctxMenu"
+          class="kline-panel__ctx"
+          :style="{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }"
+          @pointerdown.stop
+        >
+          <button type="button" @click="onCtxMark('support')">标记支撑区域</button>
+          <button type="button" @click="onCtxMark('resistance')">标记阻力区域</button>
+          <button type="button" :disabled="manualSrZones.length === 0" @click="onCtxClearMarks">
+            清空标记
+          </button>
+          <div class="kline-panel__ctx-sep" />
+          <button type="button" @click="onCtxOrder('LONG')">做多下单</button>
+          <button type="button" @click="onCtxOrder('SHORT')">做空下单</button>
+        </div>
       </div>
     </div>
   </section>
@@ -106,6 +133,10 @@ import dayjs from 'dayjs';
 import echarts from '@/common/echarts';
 import type { ECharts } from 'echarts/core';
 import type { TradeOrder } from '../mockData';
+import ManualBracketOverlay, {
+  type BracketDragKind,
+  type ManualBracketOrder,
+} from './ManualBracketOverlay.vue';
 
 /** OKX 默认 K 线语义：绿涨 / 红跌（与 Web/App 常见默认一致） */
 const OKX_RISE = '#0ECB81';
@@ -228,6 +259,12 @@ const props = withDefaults(
     hideGestureToolbar?: boolean;
     /** 画支撑/阻力模式（可与父页 v-model 同步） */
     drawSrMode?: DrawSrMode;
+    /** 历史曲线：右键菜单标记区域 + 手动括号单 */
+    enableManualTrade?: boolean;
+    /** 已确认的手动开仓单（含 tp/sl 绝对价） */
+    manualOrders?: ManualBracketOrder[];
+    /** 草稿括号单（确认前） */
+    manualDraftOrders?: ManualBracketOrder[];
     /** 全量重载时递增，用于复位手势/手动画 */
     gestureSession?: number;
   }>(),
@@ -245,6 +282,9 @@ const props = withDefaults(
     enableGestures: false,
     hideGestureToolbar: false,
     drawSrMode: 'off',
+    enableManualTrade: false,
+    manualOrders: () => [],
+    manualDraftOrders: () => [],
     gestureSession: 0,
   },
 );
@@ -387,6 +427,21 @@ const emit = defineEmits<{
   'update:manualSrCount': [value: number];
   /** 空白拖拽越界：左侧/右侧需要补 null 占位 */
   'extend-nulls': [payload: { side: 'left' | 'right'; count: number }];
+  /** 右键做多/做空：在点击价位创建草稿括号 */
+  'manual-draft': [payload: { side: 'LONG' | 'SHORT'; entryPrice: number; time: string }];
+  'manual-confirm': [id: string];
+  'manual-cancel': [id: string];
+  'manual-close': [id: string];
+  'manual-leverage': [payload: { id: string; leverage: number; draft?: boolean }];
+  'manual-bracket-change': [
+    payload: {
+      id: string;
+      openPrice: number;
+      tpPrice: number;
+      slPrice: number;
+      draft?: boolean;
+    },
+  ];
 }>();
 
 interface ManualSrZone {
@@ -398,9 +453,19 @@ interface ManualSrZone {
   y1: number;
 }
 
+const drawSrModeLocal = ref<DrawSrMode>(props.drawSrMode ?? 'off');
+watch(
+  () => props.drawSrMode,
+  (v) => {
+    if (v !== undefined) drawSrModeLocal.value = v;
+  },
+);
 const drawSrMode = computed({
-  get: () => props.drawSrMode ?? 'off',
-  set: (v: DrawSrMode) => emit('update:drawSrMode', v),
+  get: () => drawSrModeLocal.value,
+  set: (v: DrawSrMode) => {
+    drawSrModeLocal.value = v;
+    emit('update:drawSrMode', v);
+  },
 });
 const manualSrZones = ref<ManualSrZone[]>([]);
 /** 拖选过程中的 DOM 预览框（避免依赖未注册的 GraphicComponent） */
@@ -457,6 +522,209 @@ function playAppendLoadAnimation() {
   void nextTick(() => {
     scheduleRender();
   });
+}
+
+const chartWrapRef = ref<HTMLElement | null>(null);
+const ctxMenu = ref<{ x: number; y: number; price: number; time: string } | null>(null);
+const plotRect = ref({ left: 0, top: 0, width: 0, height: 0 });
+const plotLayoutTick = ref(0);
+
+const bracketOrdersForOverlay = computed<ManualBracketOrder[]>(() => [
+  ...(props.manualDraftOrders ?? []),
+  ...(props.manualOrders ?? []),
+]);
+
+function refreshPlotRect() {
+  const c = chart.value;
+  if (!c) return;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const model = (c as any).getModel?.();
+    const grid = model?.getComponent?.('grid', 0);
+    const rect = grid?.coordinateSystem?.getRect?.();
+    if (rect) {
+      plotRect.value = {
+        left: Number(rect.x) || 0,
+        top: Number(rect.y) || 0,
+        width: Number(rect.width) || 0,
+        height: Number(rect.height) || 0,
+      };
+      plotLayoutTick.value += 1;
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+function priceToPixelY(price: number): number | null {
+  plotLayoutTick.value;
+  const c = chart.value;
+  const dates = axisDatesRef.value;
+  if (!c || !dates.length || !Number.isFinite(price)) return null;
+  const mid = dates[Math.floor(dates.length / 2)] ?? dates[0];
+  try {
+    const pt = c.convertToPixel({ xAxisIndex: 0, yAxisIndex: 0 }, [mid, price]);
+    if (!Array.isArray(pt) || pt.length < 2) return null;
+    const y = Number(pt[1]);
+    return Number.isFinite(y) ? y : null;
+  } catch {
+    return null;
+  }
+}
+
+function pixelToPrice(offsetY: number): number | null {
+  const c = chart.value;
+  const dates = axisDatesRef.value;
+  if (!c || !dates.length) return null;
+  const mid = dates[Math.floor(dates.length / 2)] ?? dates[0];
+  const x =
+    plotRect.value.left + Math.max(1, plotRect.value.width) / 2;
+  try {
+    const raw = c.convertFromPixel({ xAxisIndex: 0, yAxisIndex: 0 }, [x, offsetY]);
+    if (!Array.isArray(raw) || raw.length < 2) return null;
+    const p = Number(raw[1]);
+    return Number.isFinite(p) && p > 0 ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+function closeCtxMenu() {
+  ctxMenu.value = null;
+}
+
+function onCtxMark(kind: 'support' | 'resistance') {
+  closeCtxMenu();
+  setDrawSrMode(kind);
+}
+
+function onCtxClearMarks() {
+  closeCtxMenu();
+  clearManualSrZones();
+}
+
+function onCtxOrder(side: 'LONG' | 'SHORT') {
+  const menu = ctxMenu.value;
+  closeCtxMenu();
+  if (!menu || !(menu.price > 0)) return;
+  emit('manual-draft', { side, entryPrice: menu.price, time: menu.time });
+}
+
+type BracketDrag = {
+  id: string;
+  kind: BracketDragKind;
+  draft?: boolean;
+  entry: number;
+  side: 'LONG' | 'SHORT';
+  tpPrice: number;
+  slPrice: number;
+  tpOff: number;
+  slOff: number;
+};
+let bracketDrag: BracketDrag | null = null;
+
+function clampBracketPrice(
+  side: 'LONG' | 'SHORT',
+  entry: number,
+  kind: 'tp' | 'sl',
+  price: number,
+): number {
+  if (side === 'LONG') {
+    if (kind === 'tp') return Math.max(entry * 1.0001, price);
+    return Math.min(entry * 0.9999, price);
+  }
+  if (kind === 'tp') return Math.min(entry * 0.9999, price);
+  return Math.max(entry * 1.0001, price);
+}
+
+function onBracketDragStart(payload: {
+  id: string;
+  kind: BracketDragKind;
+  draft?: boolean;
+  entry: number;
+  side: 'LONG' | 'SHORT';
+  tpPrice: number;
+  slPrice: number;
+}) {
+  bracketDrag = {
+    ...payload,
+    tpOff: payload.tpPrice - payload.entry,
+    slOff: payload.slPrice - payload.entry,
+  };
+  window.addEventListener('pointermove', onBracketDragMove);
+  window.addEventListener('pointerup', onBracketDragEnd);
+}
+
+function onBracketDragMove(e: PointerEvent) {
+  if (!bracketDrag || !chartWrapRef.value) return;
+  const rect = chartWrapRef.value.getBoundingClientRect();
+  const offsetY = e.clientY - rect.top;
+  const price = pixelToPrice(offsetY);
+  if (!(price != null && price > 0)) return;
+  let entry = bracketDrag.entry;
+  let tp = bracketDrag.tpPrice;
+  let sl = bracketDrag.slPrice;
+  if (bracketDrag.kind === 'entry') {
+    entry = price;
+    tp = price + bracketDrag.tpOff;
+    sl = price + bracketDrag.slOff;
+    if (!(entry > 0) || !(tp > 0) || !(sl > 0)) return;
+  } else {
+    const next = clampBracketPrice(bracketDrag.side, bracketDrag.entry, bracketDrag.kind, price);
+    if (bracketDrag.kind === 'tp') tp = next;
+    else sl = next;
+  }
+  bracketDrag.entry = entry;
+  bracketDrag.tpPrice = tp;
+  bracketDrag.slPrice = sl;
+  if (bracketDrag.kind !== 'entry') {
+    bracketDrag.tpOff = tp - entry;
+    bracketDrag.slOff = sl - entry;
+  }
+  emit('manual-bracket-change', {
+    id: bracketDrag.id,
+    openPrice: entry,
+    tpPrice: tp,
+    slPrice: sl,
+    draft: bracketDrag.draft,
+  });
+}
+
+function onBracketDragEnd() {
+  bracketDrag = null;
+  window.removeEventListener('pointermove', onBracketDragMove);
+  window.removeEventListener('pointerup', onBracketDragEnd);
+}
+
+function onZrContextMenu(e: {
+  offsetX: number;
+  offsetY: number;
+  event?: { preventDefault?: () => void; clientX?: number; clientY?: number };
+}) {
+  if (!props.enableManualTrade) return;
+  e.event?.preventDefault?.();
+  const g = readGridPoint(e.offsetX, e.offsetY);
+  if (!g) return;
+  const dates = axisDatesRef.value;
+  const time = dates[g.idx] ?? '';
+  const wrap = chartWrapRef.value?.getBoundingClientRect();
+  const x = Math.min(
+    Math.max(8, e.offsetX),
+    (chartWrapRef.value?.clientWidth ?? 320) - 160,
+  );
+  const y = Math.min(
+    Math.max(8, e.offsetY),
+    (chartWrapRef.value?.clientHeight ?? 240) - 180,
+  );
+  void wrap;
+  ctxMenu.value = { x, y, price: g.price, time };
+}
+
+function onDocPointerDownCloseCtx(e: PointerEvent) {
+  if (!ctxMenu.value) return;
+  const t = e.target as HTMLElement | null;
+  if (t?.closest?.('.kline-panel__ctx')) return;
+  closeCtxMenu();
 }
 
 function clearDraftGraphic() {
@@ -620,6 +888,9 @@ function finishDrawAt(offsetX: number, offsetY: number) {
   ];
   emit('update:manualSrCount', manualSrZones.value.length);
   ensureSrLegendVisible(kind);
+  if (props.enableManualTrade) {
+    setDrawSrMode('off');
+  }
   scheduleRender();
 }
 
@@ -868,6 +1139,7 @@ function bindChartGestureHandlers() {
   zr.on('mousemove', onZrGestureMouseMove);
   zr.on('mouseup', onZrGestureMouseUp);
   zr.on('globalout', onZrGestureMouseUp);
+  zr.on('contextmenu', onZrContextMenu);
 }
 
 function unbindChartGestureHandlers() {
@@ -878,9 +1150,11 @@ function unbindChartGestureHandlers() {
   zr.off('mousemove', onZrGestureMouseMove);
   zr.off('mouseup', onZrGestureMouseUp);
   zr.off('globalout', onZrGestureMouseUp);
+  zr.off('contextmenu', onZrContextMenu);
   detachDocDrawListeners();
   clearDraftGraphic();
   gestureDrag = null;
+  closeCtxMenu();
 }
 
 function captureDataZoom(): { start: number; end: number } | null {
@@ -2052,6 +2326,7 @@ function render() {
     silent: !withLoadAnim,
   });
   pendingDataZoom = null;
+  void nextTick(() => refreshPlotRect());
 }
 
 function scheduleRender() {
@@ -2070,13 +2345,16 @@ onMounted(() => {
   chart.value = echarts.init(chartRef.value, undefined, { renderer: 'canvas' });
   bindChartSelectHandlers();
   window.addEventListener('keydown', onGestureKeyDown);
+  document.addEventListener('pointerdown', onDocPointerDownCloseCtx, true);
   render();
   ro = new ResizeObserver(() => {
     chart.value?.resize();
+    void nextTick(() => refreshPlotRect());
   });
   ro.observe(chartRef.value);
   void nextTick(() => {
     focusBarByTime(focusAnchorTime.value ?? undefined);
+    refreshPlotRect();
   });
 });
 
@@ -2084,7 +2362,9 @@ onBeforeUnmount(() => {
   if (renderRaf) cancelAnimationFrame(renderRaf);
   renderRaf = 0;
   pendingLoadAnimation = false;
+  onBracketDragEnd();
   window.removeEventListener('keydown', onGestureKeyDown);
+  document.removeEventListener('pointerdown', onDocPointerDownCloseCtx, true);
   detachDocDrawListeners();
   unbindChartSelectHandlers();
   ro?.disconnect();
@@ -2419,6 +2699,46 @@ watch(
     background: rgba(246, 70, 93, 0.18);
     border-color: #f6465d;
   }
+}
+
+.kline-panel__ctx {
+  position: absolute;
+  z-index: 20;
+  min-width: 148px;
+  padding: 6px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid #ebedf0;
+  box-shadow: 0 8px 24px rgba(18, 18, 20, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+
+  button {
+    border: 0;
+    background: transparent;
+    text-align: left;
+    padding: 7px 10px;
+    border-radius: 6px;
+    font-size: 13px;
+    color: #121214;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      background: #f2f3f5;
+    }
+
+    &:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+  }
+}
+
+.kline-panel__ctx-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: #ebedf0;
 }
 </style>
 

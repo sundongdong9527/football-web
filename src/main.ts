@@ -6,6 +6,8 @@ import piniaStore from './store';
 
 import '@/styles/index.less';
 import '@/styles/reset.less';
+import 'element-plus/es/components/message/style/css';
+import 'element-plus/es/components/message-box/style/css';
 
 import 'virtual:uno.css';
 

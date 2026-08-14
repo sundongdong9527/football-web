@@ -59,29 +59,12 @@
         </div>
         <div class="token-history-page__toolbar-right">
           <template v-if="!rallyHighlightMode">
-            <el-button
-              size="small"
-              :type="drawSrMode === 'support' ? 'success' : 'default'"
-              plain
-              @click="toggleDrawSrMode('support')"
-            >
-              画支撑
-            </el-button>
-            <el-button
-              size="small"
-              :type="drawSrMode === 'resistance' ? 'danger' : 'default'"
-              plain
-              @click="toggleDrawSrMode('resistance')"
-            >
-              画阻力
-            </el-button>
-            <el-button
-              size="small"
-              plain
-              :disabled="manualSrCount === 0"
-              @click="klinePanelRef?.clearManualSrZones()"
-            >
-              清空手动画
+            <span class="token-history-page__wallet">
+              模拟资金
+              <b>{{ walletBalanceText }}</b>
+            </span>
+            <el-button size="small" plain :loading="walletResetting" @click="resetManualAccount">
+              重置账户
             </el-button>
             <el-button
               size="small"
@@ -104,19 +87,26 @@
       >
         <TradeKlinePanel
           ref="klinePanelRef"
-          v-model:draw-sr-mode="drawSrMode"
           :chart-title="chartTitle"
           :hide-open-close-markers="!rallyHighlightMode"
           :marker-label-mode="rallyHighlightMode ? 'rally' : 'trade'"
           show-volume-price-ratio-chart
           enable-gestures
           hide-gesture-toolbar
+          enable-manual-trade
+          :manual-orders="manualOrders"
+          :manual-draft-orders="manualDraftOrders"
           :gesture-session="chartSession"
           :orders="orders"
           :selected-order-id="selectedId"
           :detail="selectedDetail"
           @extend-nulls="onExtendNulls"
-          @update:manual-sr-count="manualSrCount = $event"
+          @manual-draft="onManualDraft"
+          @manual-confirm="onManualConfirm"
+          @manual-cancel="onManualCancel"
+          @manual-close="onManualClose"
+          @manual-leverage="onManualLeverage"
+          @manual-bracket-change="onManualBracketChange"
         />
       </div>
     </div>
@@ -131,12 +121,16 @@
 import dayjs from 'dayjs';
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import OrderListPanel from '../trade-record/components/OrderListPanel.vue';
 import TradeKlinePanel from '../trade-record/components/TradeKlinePanel.vue';
+import {
+  DEFAULT_MANUAL_LEVERAGE,
+  MANUAL_LEVERAGES,
+  type ManualBracketOrder,
+} from '../trade-record/components/ManualBracketOverlay.vue';
 import { type TradeOrder } from '../trade-record/mockData';
 import { post } from '@/utils/http/axios';
-
-type DrawSrMode = 'off' | 'support' | 'resistance';
 
 interface OkxKlineItem {
   dtime: string;
@@ -353,12 +347,21 @@ const queryDate = ref(dayjs().format('YYYY-MM-DD'));
 const dateRange = ref<[string, string]>(defaultDateRange());
 const barType = ref<BarType>('15m');
 const appendLoading = ref(0);
-const drawSrMode = ref<DrawSrMode>('off');
-const manualSrCount = ref(0);
+const walletBalance = ref<number | null>(null);
+const walletResetting = ref(false);
+const manualOrders = ref<ManualBracketOrder[]>([]);
+const manualDraftOrders = ref<ManualBracketOrder[]>([]);
+const lastManualLeverage = ref(DEFAULT_MANUAL_LEVERAGE);
 const klinePanelRef = ref<{
   clearManualSrZones: () => void;
   playAppendLoadAnimation: () => void;
 } | null>(null);
+
+const walletBalanceText = computed(() => {
+  const v = walletBalance.value;
+  if (v == null || !Number.isFinite(v)) return '—';
+  return v.toFixed(2);
+});
 
 const rallyInstId = ref(resolveQueryString(route.query.instId));
 const rallyStart = ref(resolveQueryString(route.query.rallyStart));
@@ -381,10 +384,6 @@ const pageLoading = computed(
     (detailLoading.value && !chartHydrated.value),
 );
 const catalogLoadingText = '加载合约列表…';
-
-function toggleDrawSrMode(mode: 'support' | 'resistance') {
-  drawSrMode.value = drawSrMode.value === mode ? 'off' : mode;
-}
 
 const selectedInstId = computed(() => {
   const id = selectedId.value;
@@ -685,6 +684,358 @@ async function reloadCurve() {
   }
 }
 
+async function fetchManualWallet() {
+  try {
+    const res = await post<ApiEnvelope<{ balance?: number | string }>>({
+      url: '/okx/okxManualCurveWallet',
+      data: {},
+    });
+    if (res?.result === false) return;
+    const bal = Number(res?.data?.balance);
+    walletBalance.value = Number.isFinite(bal) ? bal : null;
+  } catch {
+    /* ignore */
+  }
+}
+
+async function fetchManualOpenOrders() {
+  const instId = selectedInstId.value;
+  if (!instId || rallyHighlightMode.value) {
+    manualOrders.value = [];
+    return;
+  }
+  try {
+    const res = await post<
+      ApiEnvelope<
+        Array<{
+          id?: string;
+          side?: string;
+          status?: string;
+          openPrice?: number;
+          tpPrice?: number;
+          slPrice?: number;
+          leverage?: number;
+          notional?: number;
+        }>
+      >
+    >({
+      url: '/okx/okxManualCurveOrders',
+      data: { instId, status: 'ACTIVE' },
+    });
+    if (res?.result === false) {
+      manualOrders.value = [];
+      return;
+    }
+    const rows = Array.isArray(res?.data) ? res.data : [];
+    manualOrders.value = rows
+      .map((r) => {
+        const side = String(r.side ?? '').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG';
+        const openPrice = Number(r.openPrice);
+        const tpPrice = Number(r.tpPrice);
+        const slPrice = Number(r.slPrice);
+        const st = String(r.status ?? '').toUpperCase();
+        const status = st === 'PENDING' ? 'PENDING' : 'OPEN';
+        if (!(openPrice > 0) || !(tpPrice > 0) || !(slPrice > 0) || !r.id) return null;
+        if (st !== 'PENDING' && st !== 'OPEN') return null;
+        return {
+          id: String(r.id),
+          side: side as 'LONG' | 'SHORT',
+          openPrice,
+          tpPrice,
+          slPrice,
+          status: status as 'PENDING' | 'OPEN',
+          leverage: parseManualLeverage(r.leverage ?? r.notional),
+        };
+      })
+      .filter((x): x is ManualBracketOrder => Boolean(x));
+  } catch {
+    manualOrders.value = [];
+  }
+}
+
+function parseManualLeverage(raw: unknown): number {
+  const n = Number(raw);
+  if (MANUAL_LEVERAGES.includes(n as (typeof MANUAL_LEVERAGES)[number])) return n;
+  // 兼容只回了 notional：保证金 100 × 杠杆
+  if (n > 100) {
+    const lev = Math.round(n / 100);
+    if (MANUAL_LEVERAGES.includes(lev as (typeof MANUAL_LEVERAGES)[number])) return lev;
+  }
+  return lastManualLeverage.value || DEFAULT_MANUAL_LEVERAGE;
+}
+
+function onManualDraft(payload: { side: 'LONG' | 'SHORT'; entryPrice: number; time: string }) {
+  const entry = Number(payload.entryPrice);
+  if (!(entry > 0)) return;
+  const side = payload.side;
+  const tp = side === 'LONG' ? entry * 1.02 : entry * 0.98;
+  const sl = side === 'LONG' ? entry * 0.99 : entry * 1.01;
+  manualDraftOrders.value = [
+    {
+      id: `draft-${Date.now()}`,
+      side,
+      openPrice: entry,
+      tpPrice: tp,
+      slPrice: sl,
+      draft: true,
+      leverage: lastManualLeverage.value,
+    },
+  ];
+}
+
+function onManualLeverage(payload: { id: string; leverage: number; draft?: boolean }) {
+  const lev = parseManualLeverage(payload.leverage);
+  lastManualLeverage.value = lev;
+  if (payload.draft) {
+    manualDraftOrders.value = manualDraftOrders.value.map((o) =>
+      o.id === payload.id ? { ...o, leverage: lev } : o,
+    );
+  }
+}
+
+function onManualBracketChange(payload: {
+  id: string;
+  openPrice: number;
+  tpPrice: number;
+  slPrice: number;
+  draft?: boolean;
+}) {
+  if (payload.draft) {
+    manualDraftOrders.value = manualDraftOrders.value.map((o) =>
+      o.id === payload.id
+        ? { ...o, openPrice: payload.openPrice, tpPrice: payload.tpPrice, slPrice: payload.slPrice }
+        : o,
+    );
+    return;
+  }
+  manualOrders.value = manualOrders.value.map((o) =>
+    o.id === payload.id
+      ? { ...o, openPrice: payload.openPrice, tpPrice: payload.tpPrice, slPrice: payload.slPrice }
+      : o,
+  );
+  void persistBracket(payload.id, payload.openPrice, payload.tpPrice, payload.slPrice);
+}
+
+let bracketSaveTimer: ReturnType<typeof setTimeout> | null = null;
+function persistBracket(id: string, openPrice: number, tpPrice: number, slPrice: number) {
+  if (bracketSaveTimer) clearTimeout(bracketSaveTimer);
+  bracketSaveTimer = setTimeout(async () => {
+    bracketSaveTimer = null;
+    try {
+      const res = await post<ApiEnvelope<unknown>>({
+        url: '/okx/okxManualCurveUpdateBracket',
+        data: { id, entryPrice: openPrice, tpPrice, slPrice },
+      });
+      if (res?.result === false) {
+        ElMessage.warning(String(res?.msg ?? '更新止盈止损失败'));
+        void fetchManualOpenOrders();
+      }
+    } catch {
+      ElMessage.error('更新止盈止损失败');
+    }
+  }, 280);
+}
+
+async function onManualCancel(id: string) {
+  const draft = manualDraftOrders.value.find((o) => o.id === id);
+  if (draft) {
+    manualDraftOrders.value = manualDraftOrders.value.filter((o) => o.id !== id);
+    return;
+  }
+  const pending = manualOrders.value.find((o) => o.id === id && o.status === 'PENDING');
+  if (!pending) return;
+  try {
+    const res = await post<ApiEnvelope<{ wallet?: { balance?: number | string } }>>({
+      url: '/okx/okxManualCurveCancel',
+      data: { id },
+    });
+    if (res?.result === false) {
+      ElMessage.warning(String(res?.msg ?? '取消挂单失败'));
+      return;
+    }
+    await fetchManualOpenOrders();
+    ElMessage.success('已取消挂单');
+  } catch {
+    ElMessage.error('取消挂单失败');
+  }
+}
+
+async function onManualConfirm(id: string) {
+  const draft = manualDraftOrders.value.find((o) => o.id === id);
+  const instId = selectedInstId.value;
+  if (!draft || !instId) return;
+  const lastTime = lastRealKlineDtime(realKlines.value);
+  const leverage = parseManualLeverage(draft.leverage ?? lastManualLeverage.value);
+  lastManualLeverage.value = leverage;
+  try {
+    const res = await post<
+      ApiEnvelope<{
+        order?: {
+          id?: string;
+          side?: string;
+          status?: string;
+          openPrice?: number;
+          tpPrice?: number;
+          slPrice?: number;
+        };
+        wallet?: { balance?: number | string };
+      }>
+    >({
+      url: '/okx/okxManualCurveCreate',
+      data: {
+        instId,
+        side: draft.side,
+        entryPrice: draft.openPrice,
+        tpPrice: draft.tpPrice,
+        slPrice: draft.slPrice,
+        leverage,
+        openTime: lastTime || undefined,
+      },
+    });
+    if (res?.result === false) {
+      ElMessage.warning(String(res?.msg ?? '挂单失败'));
+      return;
+    }
+    manualDraftOrders.value = [];
+    const bal = Number(res?.data?.wallet?.balance);
+    if (Number.isFinite(bal)) walletBalance.value = bal;
+    await fetchManualOpenOrders();
+    ElMessage.success('已挂限价单，追加 K 线触及后成交');
+  } catch {
+    ElMessage.error('挂单失败');
+  }
+}
+
+async function onManualClose(id: string) {
+  const order = manualOrders.value.find((o) => o.id === id && o.status !== 'PENDING');
+  if (!order) return;
+  const bars = selectedDetail.value?.klineData ?? [];
+  let closePrice = order.openPrice;
+  for (let i = bars.length - 1; i >= 0; i--) {
+    const c = Number(bars[i]?.close);
+    if (Number.isFinite(c) && c > 0) {
+      closePrice = c;
+      break;
+    }
+  }
+  try {
+    const res = await post<ApiEnvelope<{ wallet?: { balance?: number | string } }>>({
+      url: '/okx/okxManualCurveClose',
+      data: { id, closePrice, reason: '手动平仓' },
+    });
+    if (res?.result === false) {
+      ElMessage.warning(String(res?.msg ?? '平仓失败'));
+      return;
+    }
+    const bal = Number(res?.data?.wallet?.balance);
+    if (Number.isFinite(bal)) walletBalance.value = bal;
+    await fetchManualOpenOrders();
+    ElMessage.success('已平仓');
+  } catch {
+    ElMessage.error('平仓失败');
+  }
+}
+
+type ManualApplyEvent = {
+  type?: string;
+  reason?: string;
+  price?: number | string;
+  pnl?: number | string;
+  side?: string;
+};
+
+async function applyManualBars(bars: OkxKlineItem[]) {
+  const instId = selectedInstId.value;
+  if (!instId || !bars.length || rallyHighlightMode.value) return;
+  if (!manualOrders.value.length) return;
+  const payload = bars
+    .filter((b) => !isPlaceholderBar(b))
+    .map((b) => ({
+      dtime: formatStartTime(b.dtime),
+      open: b.open,
+      high: b.high,
+      low: b.low,
+      close: b.close,
+    }));
+  if (!payload.length) return;
+  try {
+    const res = await post<
+      ApiEnvelope<{
+        wallet?: { balance?: number | string };
+        events?: ManualApplyEvent[];
+      }>
+    >({
+      url: '/okx/okxManualCurveApplyBars',
+      data: { instId, bars: payload },
+    });
+    if (res?.result === false) {
+      ElMessage.warning(String(res?.msg ?? '追加撮合失败'));
+      return;
+    }
+    const bal = Number(res?.data?.wallet?.balance);
+    if (Number.isFinite(bal)) walletBalance.value = bal;
+    const events = Array.isArray(res?.data?.events) ? res.data.events : [];
+    notifyManualEvents(events);
+    await fetchManualOpenOrders();
+  } catch {
+    ElMessage.error('追加撮合失败');
+  }
+}
+
+function notifyManualEvents(events: ManualApplyEvent[]) {
+  for (const ev of events) {
+    const type = String(ev.type ?? '').toUpperCase();
+    const reason = String(ev.reason ?? '');
+    const px = Number(ev.price);
+    const pxText = Number.isFinite(px) ? px.toFixed(px >= 1 ? 4 : 6) : '';
+    if (type === 'FILL') {
+      ElMessage.success(`限价成交 ${ev.side ?? ''} @ ${pxText}`.trim());
+    } else if (type === 'TP') {
+      const pnl = Number(ev.pnl);
+      const pnlText = Number.isFinite(pnl) ? ` 盈亏 ${pnl.toFixed(2)}` : '';
+      ElMessage.success(`${reason || '止盈'} @ ${pxText}${pnlText}`);
+    } else if (type === 'SL') {
+      const pnl = Number(ev.pnl);
+      const pnlText = Number.isFinite(pnl) ? ` 盈亏 ${pnl.toFixed(2)}` : '';
+      ElMessage.warning(`${reason || '止损'} @ ${pxText}${pnlText}`);
+    } else if (type === 'FILL_SKIP') {
+      ElMessage.warning(reason || '余额不足未成交');
+    }
+  }
+}
+
+async function resetManualAccount() {
+  try {
+    await ElMessageBox.confirm(
+      '将清空全部 HISTORY_MANUAL 订单，并把 curve_manual 资金重置为 1000。不影响回测账户。',
+      '重置模拟账户',
+      { type: 'warning', confirmButtonText: '重置', cancelButtonText: '取消' },
+    );
+  } catch {
+    return;
+  }
+  walletResetting.value = true;
+  try {
+    const res = await post<ApiEnvelope<{ wallet?: { balance?: number | string } }>>({
+      url: '/okx/okxManualCurveReset',
+      data: {},
+    });
+    if (res?.result === false) {
+      ElMessage.warning(String(res?.msg ?? '重置失败'));
+      return;
+    }
+    const bal = Number(res?.data?.wallet?.balance);
+    walletBalance.value = Number.isFinite(bal) ? bal : 1000;
+    manualOrders.value = [];
+    manualDraftOrders.value = [];
+    ElMessage.success('账户已重置');
+  } catch {
+    ElMessage.error('重置失败');
+  } finally {
+    walletResetting.value = false;
+  }
+}
+
 async function appendBars(count: number) {
   const instId = selectedInstId.value;
   const after = lastRealKlineDtime(realKlines.value);
@@ -712,6 +1063,7 @@ async function appendBars(count: number) {
     if (!taken.length) return;
     applyExtraToChart(taken.slice(0, count));
     klinePanelRef.value?.playAppendLoadAnimation();
+    await applyManualBars(taken.slice(0, count));
     // 3) 异步把预加载补回 200
     void ensurePreloadBuffer();
   } finally {
@@ -773,6 +1125,8 @@ watch(
       leftPadCount.value = 0;
       padCount.value = 0;
       clearPreload();
+      manualOrders.value = [];
+      manualDraftOrders.value = [];
       return;
     }
     if (rallyHighlightMode.value) {
@@ -780,6 +1134,7 @@ watch(
       return;
     }
     applyStartTimeFromSelected(true);
+    void fetchManualOpenOrders();
   },
 );
 
@@ -801,6 +1156,8 @@ syncFromRouteQuery();
 void fetchInstCatalog().then(() => {
   if (selectedId.value) void reloadCurve();
 });
+void fetchManualWallet();
+void fetchManualOpenOrders();
 </script>
 
 <style scoped lang="less">
@@ -877,6 +1234,16 @@ void fetchInstCatalog().then(() => {
   justify-content: flex-end;
   gap: 8px;
   margin-left: auto;
+}
+
+.token-history-page__wallet {
+  font-size: 12px;
+  color: var(--tr-muted);
+  b {
+    margin-left: 4px;
+    color: var(--tr-text);
+    font-weight: 700;
+  }
 }
 
 .token-history-page__range-wrap {
