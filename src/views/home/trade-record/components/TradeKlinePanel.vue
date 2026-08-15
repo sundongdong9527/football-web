@@ -101,6 +101,7 @@
           :price-to-y="priceToPixelY"
           :plot-left="plotRect.left"
           :plot-width="plotRect.width"
+          :confirming="manualConfirming"
           @drag-start="onBracketDragStart"
           @confirm="(id) => emit('manual-confirm', id)"
           @cancel="(id) => emit('manual-cancel', id)"
@@ -152,7 +153,8 @@ type DrawSrMode = 'off' | 'support' | 'resistance';
 const CHART_GRID_LEFT = 56;
 const CHART_GRID_RIGHT = 28;
 const CHART_HEAD_TOP = 44;
-const CHART_SLIDER_BOTTOM = 32;
+/** 底部滑块 + 时间轴标签预留，避免 X 轴被 dataZoom 挡住 */
+const CHART_SLIDER_BOTTOM = 56;
 const VPR_BAR_COLOR = '#7c5cfc';
 const OPEN_CLOSE_LINK = '#fcaf17';
 const PEAK_HIGH_LINE_COLOR = '#f6465d';
@@ -175,10 +177,10 @@ type LegendItem = {
 
 interface DetailKlineItem {
   dtime: string;
-  open: number | string;
-  high: number | string;
-  low: number | string;
-  close: number | string;
+  open: number | string | null;
+  high: number | string | null;
+  low: number | string | null;
+  close: number | string | null;
   /** 与后端 okx_history.vol 一致；缺省则柱高为 0 */
   vol?: number | string | null;
   volCcy?: number | string | null;
@@ -265,6 +267,8 @@ const props = withDefaults(
     manualOrders?: ManualBracketOrder[];
     /** 草稿括号单（确认前） */
     manualDraftOrders?: ManualBracketOrder[];
+    /** 确认挂单请求进行中（图表遮罩） */
+    manualConfirming?: boolean;
     /** 全量重载时递增，用于复位手势/手动画 */
     gestureSession?: number;
   }>(),
@@ -285,6 +289,7 @@ const props = withDefaults(
     enableManualTrade: false,
     manualOrders: () => [],
     manualDraftOrders: () => [],
+    manualConfirming: false,
     gestureSession: 0,
   },
 );
@@ -425,12 +430,18 @@ const emit = defineEmits<{
   'update:selectedChartTime': [value: string | null];
   'update:drawSrMode': [value: DrawSrMode];
   'update:manualSrCount': [value: number];
-  /** 空白拖拽越界：左侧/右侧需要补 null 占位 */
+  /** 空白拖拽越界：左右对调占位；restore=拖回后还原左侧占位 */
   'extend-nulls': [
     payload: {
-      side: 'left' | 'right';
-      count: number;
-      result?: { prepended: number; appended: number };
+      side: 'left' | 'right' | 'restore';
+      count?: number;
+      viewStartIdx?: number;
+      result?: {
+        prepended: number;
+        appended: number;
+        restored?: number;
+        axisLength?: number;
+      };
     },
   ];
   /** 右键做多/做空：在点击价位创建草稿括号 */
@@ -493,8 +504,18 @@ type ZoomLock = {
   end: number;
   startTime?: string;
   endTime?: string;
+  /** 仅追加等需要按时间钉窗 */
+  lockByTime?: boolean;
+  /**
+   * 相对第一根真 K 的窗口起点偏移（可为负=落在左占位）。
+   * 左补位后真 K 下标整体右移，偏移不变，避免百分比按新轴长重算把窗口拉大、K 线挤成一团。
+   */
+  anchorOffset?: number;
+  /** 窗口内可见根数（缩放比例） */
+  visibleBars?: number;
+  lockByAnchor?: boolean;
 };
-/** 用户拖拽/缩放后，避免每次 render 强制 0~100% */
+/** 用户拖拽/缩放后，避免每次 render 强制复位 */
 const preserveDataZoom = ref(false);
 let pendingDataZoom: ZoomLock | null = null;
 
@@ -546,10 +567,74 @@ function unwrapZoomPercent(raw: unknown, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
-/** 追加前先锁窗口，避免 detail 更新抢先重绘把缩放打回 0~100% */
+function findFirstRealBarIndex(bars: { empty?: boolean }[]): number {
+  for (let i = 0; i < bars.length; i++) {
+    if (!bars[i]?.empty) return i;
+  }
+  return 0;
+}
+
+function barsFromDetail(): { empty?: boolean }[] {
+  const rows = props.detail?.klineData;
+  if (!Array.isArray(rows)) return [];
+  return rows.map((row) => {
+    const open = normalizeNumber(row.open);
+    const high = normalizeNumber(row.high);
+    const low = normalizeNumber(row.low);
+    const close = normalizeNumber(row.close);
+    return { empty: open == null && high == null && low == null && close == null };
+  });
+}
+
+/** 用当前百分比 + 轴/真 K，生成带锚点的锁窗（轴变长后仍能还原同一批 K） */
+function zoomLockFromPercent(start: number, end: number, datesLen: number, bars: { empty?: boolean }[]): ZoomLock {
+  const n = Math.max(1, datesLen);
+  const i0 = Math.max(0, Math.min(n - 1, Math.floor((start / 100) * n)));
+  const i1 = Math.max(i0, Math.min(n - 1, Math.ceil((end / 100) * n) - 1));
+  const firstReal = findFirstRealBarIndex(bars);
+  const visibleBars = Math.max(1, i1 - i0 + 1);
+  return {
+    start,
+    end,
+    anchorOffset: i0 - firstReal,
+    visibleBars,
+    lockByAnchor: true,
+  };
+}
+
+function resolveAnchorZoom(
+  dates: string[],
+  bars: { empty?: boolean }[],
+  z: ZoomLock,
+): { start: number; end: number } | null {
+  if (!z.lockByAnchor || z.anchorOffset == null || z.visibleBars == null) return null;
+  const n = dates.length;
+  if (n < 1) return null;
+  const firstReal = findFirstRealBarIndex(bars);
+  let i0 = Math.round(firstReal + z.anchorOffset);
+  let i1 = i0 + Math.max(1, Math.round(z.visibleBars)) - 1;
+  if (i0 < 0) {
+    i1 -= i0;
+    i0 = 0;
+  }
+  if (i1 >= n) {
+    const over = i1 - (n - 1);
+    i1 = n - 1;
+    i0 = Math.max(0, i0 - over);
+  }
+  if (i1 < i0) i1 = i0;
+  const start = (i0 / n) * 100;
+  const end = ((i1 + 1) / n) * 100;
+  return {
+    start: Math.max(0, Math.min(100, start)),
+    end: Math.max(0, Math.min(100, Math.max(end, start + 0.05))),
+  };
+}
+
+/** 追加前先锁窗口，避免 detail 更新抢先重绘把缩放打回默认 */
 function lockZoomForNextRender() {
   const cur = captureDataZoom();
-  if (cur) pendingDataZoom = cur;
+  if (cur) pendingDataZoom = { ...cur, lockByTime: true };
   preserveDataZoom.value = true;
   pendingLoadAnimation = true;
 }
@@ -615,7 +700,6 @@ function pixelToPrice(offsetY: number): number | null {
   const c = chart.value;
   const dates = axisDatesRef.value;
   if (!c || !dates.length) return null;
-  const mid = dates[Math.floor(dates.length / 2)] ?? dates[0];
   const x =
     plotRect.value.left + Math.max(1, plotRect.value.width) / 2;
   try {
@@ -659,8 +743,12 @@ type BracketDrag = {
   slPrice: number;
   tpOff: number;
   slOff: number;
+  /** 按下时：光标价 − 被拖线/区锚定价，避免点在色带上整区跳到光标 */
+  grabOff: number;
 };
 let bracketDrag: BracketDrag | null = null;
+let bracketMoveRaf = 0;
+let bracketMoveEvent: PointerEvent | null = null;
 
 function clampBracketPrice(
   side: 'LONG' | 'SHORT',
@@ -676,6 +764,25 @@ function clampBracketPrice(
   return Math.max(entry * 1.0001, price);
 }
 
+/** 单独拖入场线：夹在止盈/止损之间 */
+function clampEntryOnly(
+  side: 'LONG' | 'SHORT',
+  price: number,
+  tp: number,
+  sl: number,
+): number {
+  if (side === 'LONG') {
+    const lo = sl * 1.0001;
+    const hi = tp * 0.9999;
+    if (!(hi > lo)) return price;
+    return Math.min(hi, Math.max(lo, price));
+  }
+  const lo = tp * 1.0001;
+  const hi = sl * 0.9999;
+  if (!(hi > lo)) return price;
+  return Math.min(hi, Math.max(lo, price));
+}
+
 function onBracketDragStart(payload: {
   id: string;
   kind: BracketDragKind;
@@ -684,30 +791,56 @@ function onBracketDragStart(payload: {
   side: 'LONG' | 'SHORT';
   tpPrice: number;
   slPrice: number;
+  clientY: number;
 }) {
+  let grabOff = 0;
+  const wrap = chartWrapRef.value;
+  if (wrap) {
+    const offsetY = payload.clientY - wrap.getBoundingClientRect().top;
+    const cursorPrice = pixelToPrice(offsetY);
+    const anchor =
+      payload.kind === 'entry' || payload.kind === 'body'
+        ? payload.entry
+        : payload.kind === 'tp'
+          ? payload.tpPrice
+          : payload.slPrice;
+    if (cursorPrice != null && cursorPrice > 0 && anchor > 0) {
+      grabOff = cursorPrice - anchor;
+    }
+  }
   bracketDrag = {
-    ...payload,
+    id: payload.id,
+    kind: payload.kind,
+    draft: payload.draft,
+    entry: payload.entry,
+    side: payload.side,
+    tpPrice: payload.tpPrice,
+    slPrice: payload.slPrice,
     tpOff: payload.tpPrice - payload.entry,
     slOff: payload.slPrice - payload.entry,
+    grabOff,
   };
   window.addEventListener('pointermove', onBracketDragMove);
   window.addEventListener('pointerup', onBracketDragEnd);
 }
 
-function onBracketDragMove(e: PointerEvent) {
-  if (!bracketDrag || !chartWrapRef.value) return;
-  const rect = chartWrapRef.value.getBoundingClientRect();
-  const offsetY = e.clientY - rect.top;
-  const price = pixelToPrice(offsetY);
-  if (!(price != null && price > 0)) return;
+function applyBracketDragPrice(rawPrice: number) {
+  if (!bracketDrag) return;
+  const price = rawPrice - bracketDrag.grabOff;
+  if (!(price > 0)) return;
   let entry = bracketDrag.entry;
   let tp = bracketDrag.tpPrice;
   let sl = bracketDrag.slPrice;
-  if (bracketDrag.kind === 'entry') {
+  if (bracketDrag.kind === 'body') {
+    // 拖色带：整体平移，保持止盈/止损相对距离
     entry = price;
     tp = price + bracketDrag.tpOff;
     sl = price + bracketDrag.slOff;
     if (!(entry > 0) || !(tp > 0) || !(sl > 0)) return;
+  } else if (bracketDrag.kind === 'entry') {
+    // 拖中间入场线：只改入场价，止盈/止损不动
+    entry = clampEntryOnly(bracketDrag.side, price, tp, sl);
+    if (!(entry > 0)) return;
   } else {
     const next = clampBracketPrice(bracketDrag.side, bracketDrag.entry, bracketDrag.kind, price);
     if (bracketDrag.kind === 'tp') tp = next;
@@ -716,7 +849,7 @@ function onBracketDragMove(e: PointerEvent) {
   bracketDrag.entry = entry;
   bracketDrag.tpPrice = tp;
   bracketDrag.slPrice = sl;
-  if (bracketDrag.kind !== 'entry') {
+  if (bracketDrag.kind !== 'body') {
     bracketDrag.tpOff = tp - entry;
     bracketDrag.slOff = sl - entry;
   }
@@ -729,7 +862,28 @@ function onBracketDragMove(e: PointerEvent) {
   });
 }
 
+function onBracketDragMove(e: PointerEvent) {
+  bracketMoveEvent = e;
+  if (bracketMoveRaf) return;
+  bracketMoveRaf = requestAnimationFrame(() => {
+    bracketMoveRaf = 0;
+    const ev = bracketMoveEvent;
+    bracketMoveEvent = null;
+    if (!ev || !bracketDrag || !chartWrapRef.value) return;
+    const rect = chartWrapRef.value.getBoundingClientRect();
+    const offsetY = ev.clientY - rect.top;
+    const raw = pixelToPrice(offsetY);
+    if (!(raw != null && raw > 0)) return;
+    applyBracketDragPrice(raw);
+  });
+}
+
 function onBracketDragEnd() {
+  if (bracketMoveRaf) {
+    cancelAnimationFrame(bracketMoveRaf);
+    bracketMoveRaf = 0;
+  }
+  bracketMoveEvent = null;
   bracketDrag = null;
   window.removeEventListener('pointermove', onBracketDragMove);
   window.removeEventListener('pointerup', onBracketDragEnd);
@@ -908,6 +1062,47 @@ function getInsideZoomPercent(): { start: number; end: number } {
   }
 }
 
+type GestureDrag =
+  | {
+      kind: 'draw';
+      startX: number;
+      startY: number;
+      idx0: number;
+      price0: number;
+    }
+  | {
+      kind: 'pan';
+      lastX: number;
+      moved: number;
+    };
+
+let gestureDrag: GestureDrag | null = null;
+let docDrawListening = false;
+/** 越界补位后等轴更新，避免每帧连发 extend */
+let panExtendInFlight = false;
+/** 刚发生过平移时，忽略紧随的 click，避免选中占位时间触发重绘异常 */
+let suppressNextZrClick = false;
+/**
+ * 一次拖动手势内锁定窗口宽度（缩放比例）。
+ * 轴长固定为 MAX_BARS，拖动只平移，不改 span、不改轴长。
+ */
+let panZoomLock: { visibleBars: number; spanPercent: number } | null = null;
+
+function capturePanZoomLock() {
+  const dates = axisDatesRef.value;
+  const { start, end } = getInsideZoomPercent();
+  const spanPercent = Math.max(0.05, end - start);
+  const len = Math.max(1, dates.length);
+  panZoomLock = {
+    spanPercent,
+    visibleBars: Math.max(1, (spanPercent / 100) * len),
+  };
+}
+
+function clearPanZoomLock() {
+  panZoomLock = null;
+}
+
 function getGridWidthPx(): number {
   const c = chart.value;
   if (!c) return 600;
@@ -920,22 +1115,6 @@ function getGridWidthPx(): number {
   }
   return chartRef.value?.clientWidth ? Math.max(200, chartRef.value.clientWidth - 80) : 600;
 }
-
-type GestureDrag =
-  | {
-      kind: 'draw';
-      startX: number;
-      startY: number;
-      idx0: number;
-      price0: number;
-    }
-  | {
-      kind: 'pan';
-      lastX: number;
-    };
-
-let gestureDrag: GestureDrag | null = null;
-let docDrawListening = false;
 
 function getOffsetInChart(clientX: number, clientY: number): { offsetX: number; offsetY: number } | null {
   const el = chartRef.value;
@@ -1065,8 +1244,9 @@ function onZrGestureMouseDown(e: {
     return;
   }
 
-  // 拖拽平移整图（手势开启时关闭 inside 拖移，避免打架）
-  gestureDrag = { kind: 'pan', lastX: e.offsetX };
+  // 自定义平移（手势开启时关掉 inside.moveOnMouseMove，避免抢事件）
+  gestureDrag = { kind: 'pan', lastX: e.offsetX, moved: 0 };
+  capturePanZoomLock();
   preserveDataZoom.value = true;
   e.cancelBubble = true;
 }
@@ -1076,7 +1256,7 @@ function onZrGestureMouseMove(e: { offsetX: number; offsetY: number; cancelBubbl
   const c = chart.value;
   if (!c) return;
 
-  // 画区由 document pointermove 负责预览，避免被 DOM 遮罩抢走事件
+  // 画区由 document pointermove 负责预览
   if (gestureDrag.kind === 'draw') {
     e.cancelBubble = true;
     return;
@@ -1084,73 +1264,132 @@ function onZrGestureMouseMove(e: { offsetX: number; offsetY: number; cancelBubbl
 
   const dx = e.offsetX - gestureDrag.lastX;
   gestureDrag.lastX = e.offsetX;
+  gestureDrag.moved += Math.abs(dx);
   if (Math.abs(dx) < 1) return;
   panChartByPixelDelta(dx);
   e.cancelBubble = true;
 }
 
+/**
+ * 平移只改窗口位置，不改变缩放（span 锁定）。
+ * 向左越界：右侧占位挪到左侧（可拖出界面）；拖回视口离开左占位后自动还原布局。
+ */
 function panChartByPixelDelta(dx: number) {
   const c = chart.value;
   const dates = axisDatesRef.value;
   if (!c || dates.length < 2) return;
 
-  const { start, end } = getInsideZoomPercent();
-  const span = Math.max(1, end - start);
-  const gridW = getGridWidthPx();
+  const { start } = getInsideZoomPercent();
+  if (!panZoomLock) capturePanZoomLock();
+  const lock = panZoomLock!;
+  const span = lock.spanPercent;
+  const len = dates.length;
+  const gridW = Math.max(1, getGridWidthPx());
   const dPercent = (-dx * span) / gridW;
   let newStart = start + dPercent;
-  let newEnd = end + dPercent;
 
+  const applyFixedSpan = (s: number) => {
+    let lo = s;
+    if (lo < 0) lo = 0;
+    if (lo + span > 100) lo = Math.max(0, 100 - span);
+    const hi = Math.min(100, lo + span);
+    lo = Math.max(0, hi - span);
+    preserveDataZoom.value = true;
+    pendingDataZoom = { start: lo, end: hi };
+    c.dispatchAction({ type: 'dataZoom', start: lo, end: hi });
+    return lo;
+  };
+
+  /** 视口已完全离开左侧占位 → 占位还回右侧，缩放不变、真 K 不变 */
+  const tryRestoreLeftPads = (lo: number) => {
+    if (panExtendInFlight) return lo;
+    const viewStartIdx = (lo / 100) * len;
+    const result = { prepended: 0, appended: 0, restored: 0, axisLength: len };
+    emit('extend-nulls', { side: 'restore', viewStartIdx, result });
+    const restored = Math.max(0, result.restored ?? 0);
+    if (restored <= 0) return lo;
+    panExtendInFlight = true;
+    const shift = (restored / len) * 100;
+    return applyFixedSpan(lo - shift);
+  };
+
+  if (panExtendInFlight) return;
+
+  // 左越界：可拖出界面（右占位→左占位），轴长不变；窗口跟上，不改 span
   if (newStart < 0) {
-    const need = Math.max(1, Math.ceil((-newStart / 100) * dates.length));
-    const count = Math.min(48, need);
-    const oldLen = dates.length;
-    const oldStartIdx = (start / 100) * oldLen;
-    const oldEndIdx = (end / 100) * oldLen;
-    const result = { prepended: 0, appended: 0 };
+    const need = Math.max(1, Math.ceil((-newStart / 100) * len));
+    const count = Math.min(32, need);
+    const result = { prepended: 0, appended: 0, restored: 0, axisLength: len };
+    panExtendInFlight = true;
     emit('extend-nulls', { side: 'left', count, result });
     const prepended = Math.max(0, result.prepended);
-    const newLen = props.detail?.klineData?.length ?? oldLen + prepended;
-    if (prepended > 0 && newLen > 0) {
-      pendingDataZoom = {
-        start: ((oldStartIdx + prepended) / newLen) * 100,
-        end: ((oldEndIdx + prepended) / newLen) * 100,
-      };
-    } else {
-      pendingDataZoom = { start: 0, end: Math.min(100, span) };
+    if (prepended > 0) {
+      const shift = (prepended / len) * 100;
+      // 继续落在越界后的位置（进入左侧空白），而不是钉回原蜡烛
+      applyFixedSpan(newStart + shift);
+      return;
     }
-    preserveDataZoom.value = true;
+    panExtendInFlight = false;
+    applyFixedSpan(0);
     return;
   }
 
-  if (newEnd > 100) {
-    const need = Math.max(1, Math.ceil(((newEnd - 100) / 100) * dates.length));
-    const count = Math.min(48, need);
-    const oldLen = dates.length;
-    const spanIdx = (span / 100) * oldLen;
-    const result = { prepended: 0, appended: 0 };
+  // 右越界：左占位→右占位
+  if (newStart + span > 100) {
+    const need = Math.max(1, Math.ceil(((newStart + span - 100) / 100) * len));
+    const count = Math.min(32, need);
+    const result = { prepended: 0, appended: 0, restored: 0, axisLength: len };
+    panExtendInFlight = true;
     emit('extend-nulls', { side: 'right', count, result });
-    const newLen = props.detail?.klineData?.length ?? oldLen + Math.max(0, result.appended);
-    pendingDataZoom = {
-      start: Math.max(0, ((Math.max(1, newLen) - spanIdx) / Math.max(1, newLen)) * 100),
-      end: 100,
-    };
-    preserveDataZoom.value = true;
+    const appended = Math.max(0, result.appended);
+    if (appended > 0) {
+      const shift = (appended / len) * 100;
+      applyFixedSpan(newStart - shift);
+      return;
+    }
+    panExtendInFlight = false;
+    applyFixedSpan(100 - span);
     return;
   }
 
-  preserveDataZoom.value = true;
-  pendingDataZoom = { start: newStart, end: newEnd };
-  c.dispatchAction({ type: 'dataZoom', start: newStart, end: newEnd });
+  const lo = applyFixedSpan(newStart);
+  // 往回拖：离开左侧空白后还原占位布局
+  if (dPercent > 0) {
+    tryRestoreLeftPads(lo);
+  }
 }
 
-function onZrGestureMouseUp(e: { offsetX: number; offsetY: number }) {
+function onZrGestureMouseUp(_e: { offsetX: number; offsetY: number }) {
   if (!gestureDrag) return;
   if (gestureDrag.kind === 'draw') {
     // 画区结束由 document pointerup 处理，避免重复提交
     return;
   }
+  if (gestureDrag.moved > 4) suppressNextZrClick = true;
+  // 松手时：若已拖回真 K 区域，还原左侧占位，数据与缩放保持不变
+  if (!panExtendInFlight && panZoomLock) {
+    const { start } = getInsideZoomPercent();
+    const len = Math.max(1, axisDatesRef.value.length);
+    const viewStartIdx = (start / 100) * len;
+    const result = { prepended: 0, appended: 0, restored: 0, axisLength: len };
+    emit('extend-nulls', { side: 'restore', viewStartIdx, result });
+    const restored = Math.max(0, result.restored ?? 0);
+    if (restored > 0) {
+      const span = panZoomLock.spanPercent;
+      const lo = Math.max(0, start - (restored / len) * 100);
+      const hi = Math.min(100, lo + span);
+      preserveDataZoom.value = true;
+      pendingDataZoom = { start: lo, end: Math.max(lo + 0.05, hi) };
+      chart.value?.dispatchAction({
+        type: 'dataZoom',
+        start: pendingDataZoom.start,
+        end: pendingDataZoom.end,
+      });
+    }
+  }
   gestureDrag = null;
+  panExtendInFlight = false;
+  clearPanZoomLock();
   clearDraftGraphic();
 }
 
@@ -1173,16 +1412,34 @@ function pickChartTimeByIndex(dataIndex: number) {
   if (dataIndex < 0 || dataIndex >= dates.length) return;
   const t = dates[dataIndex];
   if (!t) return;
+  const rows = props.detail?.klineData;
+  if (Array.isArray(rows) && rows[dataIndex]) {
+    const row = rows[dataIndex];
+    const open = normalizeNumber(row.open);
+    const high = normalizeNumber(row.high);
+    const low = normalizeNumber(row.low);
+    const close = normalizeNumber(row.close);
+    // 占位空 K 不作为选中，避免点一下像「整图空白」
+    if (open == null && high == null && low == null && close == null) return;
+  }
   emit('update:selectedChartTime', t);
 }
 
 function onChartSeriesClick(params: unknown) {
+  if (suppressNextZrClick) {
+    suppressNextZrClick = false;
+    return;
+  }
   const p = params as { componentType?: string; dataIndex?: number };
   if (p.componentType !== 'series' || typeof p.dataIndex !== 'number') return;
   pickChartTimeByIndex(p.dataIndex);
 }
 
 function onChartZrClick(e: { offsetX: number; offsetY: number; target?: unknown }) {
+  if (suppressNextZrClick) {
+    suppressNextZrClick = false;
+    return;
+  }
   // 点到 K 线图形时由 series click 处理，避免重复
   if (e.target) return;
   const c = chart.value;
@@ -1271,6 +1528,8 @@ function unbindChartGestureHandlers() {
   detachDocDrawListeners();
   clearDraftGraphic();
   gestureDrag = null;
+  panExtendInFlight = false;
+  clearPanZoomLock();
   closeCtxMenu();
 }
 
@@ -1288,7 +1547,8 @@ function captureDataZoom(): ZoomLock | null {
     const end = unwrapZoomPercent(dz.end, NaN);
     if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
     const dates = axisDatesRef.value;
-    const lock: ZoomLock = { start, end };
+    const bars = barsFromDetail();
+    const lock = zoomLockFromPercent(start, end, dates.length || bars.length, bars);
     if (dates.length > 1) {
       const i0 = Math.max(0, Math.min(dates.length - 1, Math.floor((start / 100) * dates.length)));
       const i1 = Math.max(
@@ -1304,14 +1564,16 @@ function captureDataZoom(): ZoomLock | null {
   }
 }
 
-function resolveLockedZoom(dates: string[]): { start: number; end: number } | null {
+function resolveLockedZoom(
+  dates: string[],
+  bars: { empty?: boolean }[],
+): { start: number; end: number } | null {
   const z = pendingDataZoom;
-  if (z?.startTime && z.endTime && dates.length > 1) {
+  // 追加：按时间钉窗
+  if (z?.lockByTime && z.startTime && z.endTime && dates.length > 1) {
     let i0 = dates.indexOf(z.startTime);
     let i1 = dates.indexOf(z.endTime);
-    if (i0 >= 0 || i1 >= 0) {
-      if (i0 < 0) i0 = 0;
-      if (i1 < 0) i1 = dates.length - 1;
+    if (i0 >= 0 && i1 >= 0) {
       if (i1 < i0) {
         const t = i0;
         i0 = i1;
@@ -1325,23 +1587,53 @@ function resolveLockedZoom(dates: string[]): { start: number; end: number } | nu
       };
     }
   }
+  // 平移/滚轮：优先锚点；轴长固定时百分比也可
+  if (z?.lockByAnchor) {
+    const anchored = resolveAnchorZoom(dates, bars, z);
+    if (anchored) return anchored;
+  }
   if (z && Number.isFinite(z.start) && Number.isFinite(z.end)) {
     return { start: z.start, end: z.end };
   }
   if (props.hideOpenCloseMarkers) {
     if (preserveDataZoom.value) {
       const cur = captureDataZoom();
+      if (cur?.lockByAnchor) {
+        const anchored = resolveAnchorZoom(dates, bars, cur);
+        if (anchored) return anchored;
+      }
       if (cur) return { start: cur.start, end: cur.end };
     }
-    return { start: 0, end: 100 };
+    // 默认只展示真 K 铺满；滚轮仍可缩到 0~100 看占位
+    return zoomRangeForRealBars(bars);
   }
   return null;
+}
+
+/** 真 K 在轴上的百分比窗口（忽略左右 null 占位） */
+function zoomRangeForRealBars(bars: { empty?: boolean }[]): { start: number; end: number } {
+  const n = bars.length;
+  if (n < 1) return { start: 0, end: 100 };
+  let i0 = -1;
+  let i1 = -1;
+  for (let i = 0; i < n; i++) {
+    if (bars[i]?.empty) continue;
+    if (i0 < 0) i0 = i;
+    i1 = i;
+  }
+  if (i0 < 0 || i1 < 0) return { start: 0, end: 100 };
+  const start = (i0 / n) * 100;
+  const end = ((i1 + 1) / n) * 100;
+  return {
+    start: Math.max(0, Math.min(100, start)),
+    end: Math.max(0, Math.min(100, Math.max(end, start + 0.5))),
+  };
 }
 
 function onChartDataZoom() {
   preserveDataZoom.value = true;
   const cur = captureDataZoom();
-  if (cur) pendingDataZoom = cur;
+  if (cur) pendingDataZoom = { start: cur.start, end: cur.end };
 }
 
 function normalizeNumber(value: number | string | null | undefined): number | null {
@@ -1862,7 +2154,7 @@ function buildOption(detail: TradeDetail | null) {
   const realBars = bars.filter((b) => !b.empty);
 
   const dates = bars.map((b) => b.date);
-  const dataZoomRange = resolveLockedZoom(dates);
+  const dataZoomRange = resolveLockedZoom(dates, bars);
   remapManualSrZonesForAxis(dates);
   axisDatesRef.value = dates;
   const axis = buildAxisTimeIndex(dates);
@@ -2036,7 +2328,7 @@ function buildOption(detail: TradeDetail | null) {
       ]
     : [
         { left: CHART_GRID_LEFT, right: CHART_GRID_RIGHT, top: CHART_HEAD_TOP, bottom: 308 },
-        { left: CHART_GRID_LEFT, right: CHART_GRID_RIGHT, height: 224, bottom: 56 },
+        { left: CHART_GRID_LEFT, right: CHART_GRID_RIGHT, height: 224, bottom: CHART_SLIDER_BOTTOM },
       ];
   const chartXAxis = [
     {
@@ -2073,6 +2365,18 @@ function buildOption(detail: TradeDetail | null) {
     {
       gridIndex: 0,
       scale: true,
+      // 用全部真 K 定 Y 轴，避免窗口落在 null 占位时坐标塌缩成空白
+      ...(realBars.length
+        ? (() => {
+            const lows = realBars.map((b) => b.low);
+            const highs = realBars.map((b) => b.high);
+            const lo = Math.min(...lows);
+            const hi = Math.max(...highs);
+            if (!(hi > lo)) return {};
+            const pad = (hi - lo) * 0.04 || hi * 0.002 || 1;
+            return { min: lo - pad, max: hi + pad };
+          })()
+        : {}),
       axisLine: { show: false },
       splitLine: { lineStyle: { color: '#ebedf0', type: 'dashed' } },
       axisLabel: { color: '#707a8a', fontSize: 11 },
@@ -2429,13 +2733,14 @@ function buildOption(detail: TradeDetail | null) {
         xAxisIndex: xZoomIndices,
         filterMode: 'none',
         animation: false,
-        bottom: 6,
-        height: 20,
+        bottom: 8,
+        height: 18,
         borderColor: '#ebedf0',
         backgroundColor: '#f2f3f5',
         fillerColor: 'rgba(14, 203, 129, 0.22)',
         handleStyle: { color: '#fff', borderColor: '#c9cdd4' },
-        textStyle: { color: '#707a8a' },
+        textStyle: { color: '#707a8a', fontSize: 10 },
+        showDetail: false,
         ...(dataZoomRange
           ? { start: dataZoomRange.start, end: dataZoomRange.end }
           : {}),
@@ -2457,10 +2762,21 @@ function focusBarByTime(targetTime?: string | null) {
   const c = chart.value;
   if (!c) return;
 
-  // 历史曲线：默认全量显示；用户拖拽/平移后不再强制复位
+  // 历史曲线：默认只展示真 K；用户拖拽/平移后不再强制复位
   if (props.hideOpenCloseMarkers) {
     if (preserveDataZoom.value || pendingDataZoom) return;
-    c.dispatchAction({ type: 'dataZoom', start: 0, end: 100 });
+    const source = Array.isArray(props.detail?.klineData) ? props.detail!.klineData : [];
+    const bars = source.map((row) => {
+      const open = normalizeNumber(row.open);
+      const high = normalizeNumber(row.high);
+      const low = normalizeNumber(row.low);
+      const close = normalizeNumber(row.close);
+      return {
+        empty: open == null && high == null && low == null && close == null,
+      };
+    });
+    const range = zoomRangeForRealBars(bars);
+    c.dispatchAction({ type: 'dataZoom', start: range.start, end: range.end });
     return;
   }
 
@@ -2516,6 +2832,7 @@ function render() {
     silent: !withLoadAnim,
   });
   pendingDataZoom = null;
+  panExtendInFlight = false;
   void nextTick(() => refreshPlotRect());
 }
 

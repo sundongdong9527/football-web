@@ -1099,18 +1099,6 @@ async function onBacktestSetupDialogOpen() {
   await loadStrategySwitches();
 }
 
-async function saveStrategySwitches() {
-  await post({
-    url: '/okx/okxStrategyCheckSwitchSave',
-    data: {
-      items: strategySwitches.value.map((row) => ({
-        checkKey: row.checkKey,
-        enabled: row.enabled,
-      })),
-    },
-  });
-}
-
 function resetBacktestProgressUi(startTime: string, endTime: string) {
   backtestProgress.startTime = `${startTime} 00:00:00`;
   backtestProgress.endTime = `${endTime} 23:59:59`;

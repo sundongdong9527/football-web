@@ -96,6 +96,7 @@
           enable-manual-trade
           :manual-orders="manualOrders"
           :manual-draft-orders="manualDraftOrders"
+          :manual-confirming="manualConfirming"
           :gesture-session="chartSession"
           :orders="orders"
           :selected-order-id="selectedId"
@@ -174,10 +175,14 @@ interface ApiEnvelope<T> {
 type BarType = '1d' | '1h' | '15m' | '5m';
 
 const APPEND_COUNTS = [1, 5, 10, 20] as const;
-/** 页面最多展示的 K 根数（含占位） */
+/** 轴线固定长度（含左右 null 占位），拖动只对调占位，绝不改轴长 */
 const MAX_BARS = 96 * 5;
-/** 初始真实 K 最多占一半，右侧用 null 占位 */
-const INIT_REAL_CAP = Math.floor(MAX_BARS / 2);
+/** 始终预留的占位根数，追加满真 K 后仍可向左拖 */
+const PAN_PAD_RESERVE = 96;
+/** 真 K 上限：为左右拖动留出占位 */
+const MAX_REAL_BARS = MAX_BARS - PAN_PAD_RESERVE;
+/** 初始真 K 最多一半（且不超过 MAX_REAL_BARS） */
+const INIT_REAL_CAP = Math.min(Math.floor(MAX_BARS / 2), MAX_REAL_BARS);
 /** 追加预加载缓存根数：点追加时先吃本地，用完再请求后端 */
 const PRELOAD_SIZE = 200;
 
@@ -331,7 +336,7 @@ function resolveQueryString(q: unknown): string {
 const orders = ref<TradeOrder[]>([]);
 const selectedId = ref<string | null>(null);
 const selectedDetail = ref<OkxOrderDetail | null>(null);
-/** 真实 K（不含右侧占位） */
+/** 真实 K（不含左右占位） */
 const realKlines = ref<OkxKlineItem[]>([]);
 /** 左侧 null 占位（拖拽越界向前） */
 const leftPadCount = ref(0);
@@ -351,6 +356,7 @@ const walletBalance = ref<number | null>(null);
 const walletResetting = ref(false);
 const manualOrders = ref<ManualBracketOrder[]>([]);
 const manualDraftOrders = ref<ManualBracketOrder[]>([]);
+const manualConfirming = ref(false);
 const lastManualLeverage = ref(DEFAULT_MANUAL_LEVERAGE);
 const klinePanelRef = ref<{
   clearManualSrZones: () => void;
@@ -520,13 +526,20 @@ async function ensurePreloadBuffer(force = false) {
 function applyExtraToChart(extra: OkxKlineItem[]) {
   if (!extra.length) return;
   let next = [...realKlines.value, ...extra];
+  // 追加优先吃掉右侧占位，但绝不吃光 PAN_PAD_RESERVE
   if (padCount.value > 0) {
-    padCount.value = Math.max(0, padCount.value - extra.length);
+    const keepRight = Math.max(0, PAN_PAD_RESERVE - leftPadCount.value);
+    const consumable = Math.max(0, padCount.value - keepRight);
+    const use = Math.min(consumable, extra.length);
+    padCount.value -= use;
   }
-  const total = leftPadCount.value + next.length + padCount.value;
+  // 真 K 不得超过 MAX_REAL_BARS（多出的从最旧丢掉）
+  if (next.length > MAX_REAL_BARS) {
+    next = next.slice(next.length - MAX_REAL_BARS);
+  }
+  let total = leftPadCount.value + next.length + padCount.value;
   if (total > MAX_BARS) {
     const drop = total - MAX_BARS;
-    // 追加向右：优先丢掉左侧占位，再丢最早真 K
     let remain = drop;
     const dropLeft = Math.min(leftPadCount.value, remain);
     leftPadCount.value -= dropLeft;
@@ -534,8 +547,18 @@ function applyExtraToChart(extra: OkxKlineItem[]) {
     if (remain > 0) {
       next = next.slice(remain);
     }
-  } else if (padCount.value === 0 && leftPadCount.value === 0 && next.length > MAX_BARS) {
-    next = next.slice(next.length - MAX_BARS);
+  }
+  // 补齐到固定轴长，并保证总占位 ≥ 预留（优先补在右侧便于向左拖）
+  total = leftPadCount.value + next.length + padCount.value;
+  if (total < MAX_BARS) {
+    padCount.value += MAX_BARS - total;
+  }
+  const pads = leftPadCount.value + padCount.value;
+  if (pads < PAN_PAD_RESERVE && next.length > 1) {
+    const need = PAN_PAD_RESERVE - pads;
+    const drop = Math.min(need, next.length - 1);
+    next = next.slice(drop);
+    padCount.value += drop;
   }
   realKlines.value = next;
   syncDisplayDetail();
@@ -558,53 +581,85 @@ function syncDisplayDetail(base?: OkxOrderDetail | null) {
   };
 }
 
-/** 平移补占位时只丢对侧占位，绝不删已加载的真 K（否则拖回来会缺线） */
-function trimPadsToMax(preferDrop: 'left' | 'right') {
-  const real = realKlines.value.length;
-  let overflow = leftPadCount.value + real + padCount.value - MAX_BARS;
-  if (overflow <= 0) return;
-  if (preferDrop === 'left') {
-    const dropLeft = Math.min(leftPadCount.value, overflow);
-    leftPadCount.value -= dropLeft;
-    overflow -= dropLeft;
-    if (overflow > 0) {
-      padCount.value = Math.max(0, padCount.value - overflow);
-    }
-    return;
-  }
-  const dropRight = Math.min(padCount.value, overflow);
-  padCount.value -= dropRight;
-  overflow -= dropRight;
-  if (overflow > 0) {
-    leftPadCount.value = Math.max(0, leftPadCount.value - overflow);
-  }
-}
-
+/**
+ * 平移越界：只左右对调 null 占位，轴长恒为 MAX_BARS，绝不改真 K。
+ * side=restore：视口已离开左侧占位时，把左侧占位全部还回右侧（拖回来恢复初始布局）。
+ */
 function onExtendNulls(payload: {
-  side: 'left' | 'right';
-  count: number;
-  result?: { prepended: number; appended: number };
+  side: 'left' | 'right' | 'restore';
+  count?: number;
+  viewStartIdx?: number;
+  result?: {
+    prepended: number;
+    appended: number;
+    restored?: number;
+    axisLength?: number;
+  };
 }) {
-  const n = Math.max(0, Math.min(48, Math.floor(Number(payload.count) || 0)));
-  if (!n) {
+  const axisLen = () => leftPadCount.value + realKlines.value.length + padCount.value;
+  const emptyResult = () => {
     if (payload.result) {
       payload.result.prepended = 0;
       payload.result.appended = 0;
+      payload.result.restored = 0;
+      payload.result.axisLength = axisLen();
     }
+  };
+
+  if (payload.side === 'restore') {
+    const left = leftPadCount.value;
+    const viewStart = Number(payload.viewStartIdx);
+    if (!(left > 0) || !Number.isFinite(viewStart) || viewStart < left - 0.01) {
+      emptyResult();
+      return;
+    }
+    padCount.value += left;
+    leftPadCount.value = 0;
+    if (payload.result) {
+      payload.result.prepended = 0;
+      payload.result.appended = 0;
+      payload.result.restored = left;
+      payload.result.axisLength = axisLen();
+    }
+    syncDisplayDetail();
+    return;
+  }
+
+  const n = Math.max(0, Math.min(48, Math.floor(Number(payload.count) || 0)));
+  if (!n) {
+    emptyResult();
     return;
   }
   const left0 = leftPadCount.value;
   const right0 = padCount.value;
   if (payload.side === 'left') {
-    leftPadCount.value += n;
-    trimPadsToMax('right');
+    const move = Math.min(n, right0);
+    if (move <= 0) {
+      emptyResult();
+      return;
+    }
+    leftPadCount.value += move;
+    padCount.value -= move;
   } else {
-    padCount.value += n;
-    trimPadsToMax('left');
+    const move = Math.min(n, left0);
+    if (move <= 0) {
+      emptyResult();
+      return;
+    }
+    padCount.value += move;
+    leftPadCount.value -= move;
   }
   if (payload.result) {
     payload.result.prepended = Math.max(0, leftPadCount.value - left0);
     payload.result.appended = Math.max(0, padCount.value - right0);
+    payload.result.restored = 0;
+    payload.result.axisLength = axisLen();
+  }
+  if (
+    (payload.side === 'left' && payload.result && payload.result.prepended === 0) ||
+    (payload.side === 'right' && payload.result && payload.result.appended === 0)
+  ) {
+    return;
   }
   syncDisplayDetail();
 }
@@ -614,11 +669,11 @@ function applyLoadedKlines(detail: OkxOrderDetail | null) {
   const capped = raw.slice(0, INIT_REAL_CAP);
   realKlines.value = capped;
   leftPadCount.value = 0;
-  padCount.value = Math.min(capped.length, MAX_BARS - capped.length);
+  // 右侧补满到固定轴长（含拖动预留）
+  padCount.value = Math.max(0, MAX_BARS - capped.length);
   chartSession.value += 1;
   clearPreload();
   syncDisplayDetail(detail);
-  // 后台预拉后续 200 根，供追加按钮即时消费
   void ensurePreloadBuffer(true);
 }
 
@@ -735,8 +790,17 @@ async function fetchManualOpenOrders() {
       return;
     }
     const rows = Array.isArray(res?.data) ? res.data : [];
+    type RowOrder = {
+      id: string;
+      side: 'LONG' | 'SHORT';
+      openPrice: number;
+      tpPrice: number;
+      slPrice: number;
+      status: 'PENDING' | 'OPEN';
+      leverage: number;
+    };
     manualOrders.value = rows
-      .map((r) => {
+      .map((r): RowOrder | null => {
         const side = String(r.side ?? '').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG';
         const openPrice = Number(r.openPrice);
         const tpPrice = Number(r.tpPrice);
@@ -747,15 +811,15 @@ async function fetchManualOpenOrders() {
         if (st !== 'PENDING' && st !== 'OPEN') return null;
         return {
           id: String(r.id),
-          side: side as 'LONG' | 'SHORT',
+          side,
           openPrice,
           tpPrice,
           slPrice,
-          status: status as 'PENDING' | 'OPEN',
+          status,
           leverage: parseManualLeverage(r.leverage ?? r.notional),
         };
       })
-      .filter((x): x is ManualBracketOrder => Boolean(x));
+      .filter((x): x is RowOrder => x != null);
   } catch {
     manualOrders.value = [];
   }
@@ -764,7 +828,7 @@ async function fetchManualOpenOrders() {
 function parseManualLeverage(raw: unknown): number {
   const n = Number(raw);
   if (MANUAL_LEVERAGES.includes(n as (typeof MANUAL_LEVERAGES)[number])) return n;
-  // 兼容只回了 notional：保证金 100 × 杠杆
+  // 兼容只回传 notional：保证金 100 × 杠杆
   if (n > 100) {
     const lev = Math.round(n / 100);
     if (MANUAL_LEVERAGES.includes(lev as (typeof MANUAL_LEVERAGES)[number])) return lev;
@@ -871,10 +935,11 @@ async function onManualCancel(id: string) {
 async function onManualConfirm(id: string) {
   const draft = manualDraftOrders.value.find((o) => o.id === id);
   const instId = selectedInstId.value;
-  if (!draft || !instId) return;
+  if (!draft || !instId || manualConfirming.value) return;
   const lastTime = lastRealKlineDtime(realKlines.value);
   const leverage = parseManualLeverage(draft.leverage ?? lastManualLeverage.value);
   lastManualLeverage.value = leverage;
+  manualConfirming.value = true;
   try {
     const res = await post<
       ApiEnvelope<{
@@ -911,6 +976,8 @@ async function onManualConfirm(id: string) {
     ElMessage.success('已挂限价单，追加 K 线触及后成交');
   } catch {
     ElMessage.error('挂单失败');
+  } finally {
+    manualConfirming.value = false;
   }
 }
 
@@ -1015,7 +1082,7 @@ function notifyManualEvents(events: ManualApplyEvent[]) {
 async function resetManualAccount() {
   try {
     await ElMessageBox.confirm(
-      '将清空全部 HISTORY_MANUAL 订单，并把 curve_manual 资金重置为 1000。不影响回测账户。',
+      '将清空全部 HISTORY_MANUAL 订单，并将 curve_manual 资金重置为 1000。不影响回测账户。',
       '重置模拟账户',
       { type: 'warning', confirmButtonText: '重置', cancelButtonText: '取消' },
     );
