@@ -74,9 +74,17 @@ export default [
         path: 'token-history',
         name: 'token-history',
         meta: {
-          title: '历史曲线',
+          title: '模拟交易',
         },
         component: () => import('@/views/home/token-history/index.vue'),
+      },
+      {
+        path: 'manual-trade-stats',
+        name: 'manual-trade-stats',
+        meta: {
+          title: '模拟交易统计',
+        },
+        component: () => import('@/views/home/manual-trade-stats/index.vue'),
       },
       {
         path: 'trade-stats',

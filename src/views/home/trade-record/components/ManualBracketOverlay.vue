@@ -167,6 +167,12 @@ function entryLabel(v: { draft?: boolean; pending: boolean }) {
   if (v.pending) return '挂单';
   return '入场';
 }
+
+/** 做多 / 做空：操作面板都放在色带区域下方，避免挡住拖拽 */
+function actionsStyle(v: { entryY: number; tpY: number; slY: number }) {
+  const bottomY = Math.max(v.entryY, v.tpY, v.slY);
+  return { top: `${bottomY + 10}px` };
+}
 </script>
 
 <template>
@@ -233,7 +239,7 @@ function entryLabel(v: { draft?: boolean; pending: boolean }) {
       </div>
       <div
         class="manual-brackets__actions"
-        :style="{ top: `${Math.min(v.entryY, v.tpY, v.slY) - 44}px` }"
+        :style="actionsStyle(v)"
       >
         <template v-if="v.draft">
           <div class="manual-brackets__panel">

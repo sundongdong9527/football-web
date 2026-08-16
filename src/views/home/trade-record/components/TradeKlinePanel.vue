@@ -445,7 +445,15 @@ const emit = defineEmits<{
     },
   ];
   /** 右键做多/做空：在点击价位创建草稿括号 */
-  'manual-draft': [payload: { side: 'LONG' | 'SHORT'; entryPrice: number; time: string }];
+  'manual-draft': [
+    payload: {
+      side: 'LONG' | 'SHORT';
+      entryPrice: number;
+      tpPrice?: number;
+      slPrice?: number;
+      time: string;
+    },
+  ];
   'manual-confirm': [id: string];
   'manual-cancel': [id: string];
   'manual-close': [id: string];
@@ -634,13 +642,34 @@ function resolveAnchorZoom(
 /** 追加前先锁窗口，避免 detail 更新抢先重绘把缩放打回默认 */
 function lockZoomForNextRender() {
   const cur = captureDataZoom();
-  if (cur) pendingDataZoom = { ...cur, lockByTime: true };
+  if (cur) {
+    // 轴长固定：只用锚点锁可见根数。
+    // 勿用 lockByTime——追加会吃掉右侧占位并改写末尾时间，时间钉窗常失败，
+    // 回退成「真 K 铺满」后最大缩放会被冲掉。
+    pendingDataZoom = {
+      ...cur,
+      lockByTime: false,
+      lockByAnchor: true,
+      visibleBars: Math.max(1, Math.round(cur.visibleBars ?? 1)),
+    };
+  }
   preserveDataZoom.value = true;
+  // 挡住紧随其后的 detail watch，交给 playAppendLoadAnimation 统一重绘
   pendingLoadAnimation = true;
 }
 
 function playAppendLoadAnimation() {
-  lockZoomForNextRender();
+  // 追加前已 lock；这里不再重采（此时 option 仍是旧轴，但二次覆盖易丢锚点）
+  if (!pendingDataZoom) lockZoomForNextRender();
+  else {
+    pendingDataZoom = {
+      ...pendingDataZoom,
+      lockByTime: false,
+      lockByAnchor: true,
+    };
+    preserveDataZoom.value = true;
+  }
+  pendingLoadAnimation = true;
   // 拦住 detail watch 的无动画重绘，下一帧再走入场动画并保持缩放
   void nextTick(() => {
     pendingLoadAnimation = true;
@@ -726,11 +755,40 @@ function onCtxClearMarks() {
   clearManualSrZones();
 }
 
+/** 初始止损/止盈屏幕高度（像素）；盈亏默认 2:1，避免大波动币上区域缩成一条线 */
+const BRACKET_SL_PX = 40;
+const BRACKET_TP_PX = BRACKET_SL_PX * 2;
+
 function onCtxOrder(side: 'LONG' | 'SHORT') {
   const menu = ctxMenu.value;
   closeCtxMenu();
   if (!menu || !(menu.price > 0)) return;
-  emit('manual-draft', { side, entryPrice: menu.price, time: menu.time });
+  const entry = menu.price;
+  let tpPrice: number | undefined;
+  let slPrice: number | undefined;
+  const entryY = priceToPixelY(entry);
+  if (entryY != null) {
+    const tpY = side === 'LONG' ? entryY - BRACKET_TP_PX : entryY + BRACKET_TP_PX;
+    const slY = side === 'LONG' ? entryY + BRACKET_SL_PX : entryY - BRACKET_SL_PX;
+    const tp = pixelToPrice(tpY);
+    const sl = pixelToPrice(slY);
+    if (tp != null && sl != null && tp > 0 && sl > 0) {
+      if (side === 'LONG') {
+        tpPrice = Math.max(tp, entry * 1.001);
+        slPrice = Math.min(sl, entry * 0.999);
+      } else {
+        tpPrice = Math.min(tp, entry * 0.999);
+        slPrice = Math.max(sl, entry * 1.001);
+      }
+    }
+  }
+  emit('manual-draft', {
+    side,
+    entryPrice: entry,
+    tpPrice,
+    slPrice,
+    time: menu.time,
+  });
 }
 
 type BracketDrag = {
@@ -1569,7 +1627,12 @@ function resolveLockedZoom(
   bars: { empty?: boolean }[],
 ): { start: number; end: number } | null {
   const z = pendingDataZoom;
-  // 追加：按时间钉窗
+  // 固定轴长场景优先锚点（追加/平移），避免占位时间被替换后时间钉窗失败
+  if (z?.lockByAnchor) {
+    const anchored = resolveAnchorZoom(dates, bars, z);
+    if (anchored) return anchored;
+  }
+  // 追加：按时间钉窗（兼容旧路径；最小跨度按 1 根，勿强制 0.5%）
   if (z?.lockByTime && z.startTime && z.endTime && dates.length > 1) {
     let i0 = dates.indexOf(z.startTime);
     let i1 = dates.indexOf(z.endTime);
@@ -1581,19 +1644,22 @@ function resolveLockedZoom(
       }
       const start = (i0 / dates.length) * 100;
       const end = ((i1 + 1) / dates.length) * 100;
+      const minEnd = start + 100 / dates.length;
       return {
         start: Math.max(0, Math.min(100, start)),
-        end: Math.max(0, Math.min(100, Math.max(end, start + 0.5))),
+        end: Math.max(0, Math.min(100, Math.max(end, minEnd))),
       };
     }
   }
-  // 平移/滚轮：优先锚点；轴长固定时百分比也可
-  if (z?.lockByAnchor) {
-    const anchored = resolveAnchorZoom(dates, bars, z);
-    if (anchored) return anchored;
-  }
   if (z && Number.isFinite(z.start) && Number.isFinite(z.end)) {
-    return { start: z.start, end: z.end };
+    // 保可见跨度，防止 start≈end 被撑开
+    const span = Math.max(z.end - z.start, z.visibleBars != null ? (z.visibleBars / Math.max(1, dates.length)) * 100 : 0);
+    const start = Math.max(0, Math.min(100, z.start));
+    let end = Math.max(0, Math.min(100, z.end));
+    if (span > 0 && end - start < span - 1e-6) {
+      end = Math.min(100, start + span);
+    }
+    return { start, end: Math.max(end, start + 100 / Math.max(1, dates.length)) };
   }
   if (props.hideOpenCloseMarkers) {
     if (preserveDataZoom.value) {
@@ -1633,7 +1699,8 @@ function zoomRangeForRealBars(bars: { empty?: boolean }[]): { start: number; end
 function onChartDataZoom() {
   preserveDataZoom.value = true;
   const cur = captureDataZoom();
-  if (cur) pendingDataZoom = { start: cur.start, end: cur.end };
+  // 必须保留锚点/可见根数，否则追加 K 线后只能靠百分比，容易把最大缩放冲掉
+  if (cur) pendingDataZoom = { ...cur, lockByTime: false, lockByAnchor: true };
 }
 
 function normalizeNumber(value: number | string | null | undefined): number | null {
@@ -2804,11 +2871,22 @@ function render() {
   const c = chart.value;
   if (!c) return;
   if (!pendingDataZoom && preserveDataZoom.value) {
-    pendingDataZoom = captureDataZoom();
+    const cur = captureDataZoom();
+    if (cur) pendingDataZoom = { ...cur, lockByTime: false, lockByAnchor: true };
   }
   const withLoadAnim = pendingLoadAnimation;
   pendingLoadAnimation = false;
   const option = buildOption(props.detail) as Record<string, unknown>;
+  // buildOption 内已按 pendingDataZoom 写入 dataZoom；这里取出用于 setOption 后再钉一次
+  const pin = (() => {
+    const dz = option.dataZoom;
+    if (!Array.isArray(dz) || !dz.length) return null;
+    const z0 = dz[0] as { start?: unknown; end?: unknown };
+    const start = unwrapZoomPercent(z0.start, NaN);
+    const end = unwrapZoomPercent(z0.end, NaN);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+    return { start, end };
+  })();
   if (withLoadAnim) {
     option.animation = true;
     option.animationThreshold = 2000;
@@ -2831,6 +2909,10 @@ function render() {
     lazyUpdate: !withLoadAnim,
     silent: !withLoadAnim,
   });
+  // setOption(notMerge) 后强制再钉一次窗口，防止入场动画/内部校正改缩放
+  if (pin) {
+    c.dispatchAction({ type: 'dataZoom', start: pin.start, end: pin.end });
+  }
   pendingDataZoom = null;
   panExtendInFlight = false;
   void nextTick(() => refreshPlotRect());

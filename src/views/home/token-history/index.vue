@@ -63,9 +63,6 @@
               模拟资金
               <b>{{ walletBalanceText }}</b>
             </span>
-            <el-button size="small" plain :loading="walletResetting" @click="resetManualAccount">
-              重置账户
-            </el-button>
             <el-button
               size="small"
               type="primary"
@@ -122,7 +119,7 @@
 import dayjs from 'dayjs';
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage } from 'element-plus';
 import OrderListPanel from '../trade-record/components/OrderListPanel.vue';
 import TradeKlinePanel from '../trade-record/components/TradeKlinePanel.vue';
 import {
@@ -181,8 +178,6 @@ const MAX_BARS = 96 * 5;
 const PAN_PAD_RESERVE = 96;
 /** 真 K 上限：为左右拖动留出占位 */
 const MAX_REAL_BARS = MAX_BARS - PAN_PAD_RESERVE;
-/** 初始真 K 最多一半（且不超过 MAX_REAL_BARS） */
-const INIT_REAL_CAP = Math.min(Math.floor(MAX_BARS / 2), MAX_REAL_BARS);
 /** 追加预加载缓存根数：点追加时先吃本地，用完再请求后端 */
 const PRELOAD_SIZE = 200;
 
@@ -219,11 +214,6 @@ function defaultDateRange(from?: string | null): [string, string] {
   if (end.isAfter(today)) end = today;
   if (end.isBefore(dayjs(s))) end = dayjs(s);
   return [s, end.format('YYYY-MM-DD')];
-}
-
-function rangeKey(range: [string, string] | null | undefined): string {
-  if (!range || range.length < 2) return '';
-  return `${range[0]}|${range[1]}`;
 }
 
 function barStepMs(bt: BarType): number {
@@ -353,7 +343,6 @@ const dateRange = ref<[string, string]>(defaultDateRange());
 const barType = ref<BarType>('15m');
 const appendLoading = ref(0);
 const walletBalance = ref<number | null>(null);
-const walletResetting = ref(false);
 const manualOrders = ref<ManualBracketOrder[]>([]);
 const manualDraftOrders = ref<ManualBracketOrder[]>([]);
 const manualConfirming = ref(false);
@@ -408,7 +397,6 @@ const canAppend = computed(
 );
 
 let reloadTimer: ReturnType<typeof setTimeout> | null = null;
-let suppressAutoReload = false;
 
 async function loadCatalogOnce(): Promise<CatalogItem[]> {
   const res = await post<ApiEnvelope<CatalogItem[]>>({
@@ -434,7 +422,7 @@ function applyCatalogRows(list: CatalogItem[]) {
     applyRouteRallySelection();
   } else if (!orders.value.some((o) => o.id === selectedId.value)) {
     selectedId.value = orders.value[0]?.id ?? null;
-    applyStartTimeFromSelected(false);
+    // 不改动当前日期区间，避免切币/首载把区间打回「数据起点～+2天」
   }
   listHydrated.value = true;
 }
@@ -666,7 +654,17 @@ function onExtendNulls(payload: {
 
 function applyLoadedKlines(detail: OkxOrderDetail | null) {
   const raw = Array.isArray(detail?.klineData) ? detail!.klineData! : [];
-  const capped = raw.slice(0, INIT_REAL_CAP);
+  // 按所选日期区间尽量一次载满；超上限时保留区间末尾，避免结束日被拦腰截断
+  // （旧逻辑只取前 240 根：15m 约 2.5 天，查 1/12–1/14 会停在 1/14 11:45）
+  let capped = raw;
+  if (raw.length > MAX_REAL_BARS) {
+    capped = raw.slice(raw.length - MAX_REAL_BARS);
+    const first = formatStartTime(capped[0]?.dtime);
+    const last = formatStartTime(capped[capped.length - 1]?.dtime);
+    ElMessage.warning(
+      `区间内 K 线超过 ${MAX_REAL_BARS} 根上限，已保留末段 ${first} ~ ${last}，更早部分请缩小日期或改用更大周期`,
+    );
+  }
   realKlines.value = capped;
   leftPadCount.value = 0;
   // 右侧补满到固定轴长（含拖动预留）
@@ -675,22 +673,6 @@ function applyLoadedKlines(detail: OkxOrderDetail | null) {
   clearPreload();
   syncDisplayDetail(detail);
   void ensurePreloadBuffer(true);
-}
-
-function applyStartTimeFromSelected(triggerReload: boolean) {
-  const row = orders.value.find((o) => o.id === selectedId.value);
-  const next = defaultDateRange(row?.historyDataStartTime);
-  if (rangeKey(dateRange.value) === rangeKey(next)) {
-    if (triggerReload) void reloadCurve();
-    return;
-  }
-  suppressAutoReload = !triggerReload;
-  dateRange.value = next;
-  if (!triggerReload) {
-    queueMicrotask(() => {
-      suppressAutoReload = false;
-    });
-  }
 }
 
 async function reloadCurve() {
@@ -836,12 +818,33 @@ function parseManualLeverage(raw: unknown): number {
   return lastManualLeverage.value || DEFAULT_MANUAL_LEVERAGE;
 }
 
-function onManualDraft(payload: { side: 'LONG' | 'SHORT'; entryPrice: number; time: string }) {
+function onManualDraft(payload: {
+  side: 'LONG' | 'SHORT';
+  entryPrice: number;
+  tpPrice?: number;
+  slPrice?: number;
+  time: string;
+}) {
   const entry = Number(payload.entryPrice);
   if (!(entry > 0)) return;
   const side = payload.side;
-  const tp = side === 'LONG' ? entry * 1.02 : entry * 0.98;
-  const sl = side === 'LONG' ? entry * 0.99 : entry * 1.01;
+  let tp = Number(payload.tpPrice);
+  let sl = Number(payload.slPrice);
+  // 无像素价时回退：止损 1%、止盈 2% → 盈亏 2:1
+  if (!(tp > 0) || !(sl > 0)) {
+    const slOff = entry * 0.01;
+    const tpOff = slOff * 2;
+    tp = side === 'LONG' ? entry + tpOff : entry - tpOff;
+    sl = side === 'LONG' ? entry - slOff : entry + slOff;
+  }
+  if (side === 'LONG') {
+    tp = Math.max(tp, entry * 1.001);
+    sl = Math.min(sl, entry * 0.999);
+  } else {
+    tp = Math.min(tp, entry * 0.999);
+    sl = Math.max(sl, entry * 1.001);
+  }
+  if (!(tp > 0) || !(sl > 0)) return;
   manualDraftOrders.value = [
     {
       id: `draft-${Date.now()}`,
@@ -1079,38 +1082,6 @@ function notifyManualEvents(events: ManualApplyEvent[]) {
   }
 }
 
-async function resetManualAccount() {
-  try {
-    await ElMessageBox.confirm(
-      '将清空全部 HISTORY_MANUAL 订单，并将 curve_manual 资金重置为 1000。不影响回测账户。',
-      '重置模拟账户',
-      { type: 'warning', confirmButtonText: '重置', cancelButtonText: '取消' },
-    );
-  } catch {
-    return;
-  }
-  walletResetting.value = true;
-  try {
-    const res = await post<ApiEnvelope<{ wallet?: { balance?: number | string } }>>({
-      url: '/okx/okxManualCurveReset',
-      data: {},
-    });
-    if (res?.result === false) {
-      ElMessage.warning(String(res?.msg ?? '重置失败'));
-      return;
-    }
-    const bal = Number(res?.data?.wallet?.balance);
-    walletBalance.value = Number.isFinite(bal) ? bal : 1000;
-    manualOrders.value = [];
-    manualDraftOrders.value = [];
-    ElMessage.success('账户已重置');
-  } catch {
-    ElMessage.error('重置失败');
-  } finally {
-    walletResetting.value = false;
-  }
-}
-
 async function appendBars(count: number) {
   const instId = selectedInstId.value;
   const after = lastRealKlineDtime(realKlines.value);
@@ -1173,7 +1144,7 @@ function syncFromRouteQuery() {
 }
 
 function scheduleReload() {
-  if (suppressAutoReload || rallyHighlightMode.value) return;
+  if (rallyHighlightMode.value) return;
   if (reloadTimer) clearTimeout(reloadTimer);
   reloadTimer = setTimeout(() => {
     reloadTimer = null;
@@ -1205,12 +1176,11 @@ watch(
       manualDraftOrders.value = [];
       return;
     }
-    if (rallyHighlightMode.value) {
-      void reloadCurve();
-      return;
+    // 切换代币保留当前日期区间，只重载该币 K 线
+    void reloadCurve();
+    if (!rallyHighlightMode.value) {
+      void fetchManualOpenOrders();
     }
-    applyStartTimeFromSelected(true);
-    void fetchManualOpenOrders();
   },
 );
 
