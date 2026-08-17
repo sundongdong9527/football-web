@@ -85,6 +85,20 @@
           }"
         />
         <div
+          v-for="z in srOverlayRects"
+          :key="z.id"
+          class="kline-panel__draft-sr kline-panel__sr-overlay"
+          :class="z.kind === 'support' ? 'is-support' : 'is-resistance'"
+          :style="{
+            left: `${z.x}px`,
+            top: `${z.y}px`,
+            width: `${z.width}px`,
+            height: `${z.height}px`,
+          }"
+        >
+          <span class="kline-panel__sr-overlay-label">{{ z.label }}</span>
+        </div>
+        <div
           v-if="draftSrRect"
           class="kline-panel__draft-sr"
           :class="draftSrRect.kind === 'support' ? 'is-support' : 'is-resistance'"
@@ -507,6 +521,18 @@ const draftSrRect = ref<{
   height: number;
   kind: 'support' | 'resistance';
 } | null>(null);
+
+type SrOverlayRect = {
+  id: string;
+  kind: 'support' | 'resistance';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  label: string;
+};
+const srOverlayRects = ref<SrOverlayRect[]>([]);
+let srOverlayRaf = 0;
 type ZoomLock = {
   start: number;
   end: number;
@@ -707,6 +733,7 @@ function refreshPlotRect() {
   } catch {
     /* ignore */
   }
+  scheduleSrOverlayRefresh();
 }
 
 function priceToPixelY(price: number): number | null {
@@ -998,9 +1025,23 @@ function ensureSrLegendVisible(kind: 'support' | 'resistance') {
   legendHidden.value = { ...legendHidden.value, [kind]: false };
 }
 
+function axisIndexShift(prev: string[], next: string[]): number {
+  if (!prev.length || !next.length || prev[0] === next[0]) return 0;
+  const prevIdx = prev.indexOf(next[0]);
+  if (prevIdx >= 0) return -prevIdx;
+  const nextIdx = next.indexOf(prev[0]);
+  if (nextIdx >= 0) return nextIdx;
+  const prevMap = new Map(prev.map((d, i) => [d, i]));
+  for (let i = 0; i < next.length; i++) {
+    const j = prevMap.get(next[i]);
+    if (j != null) return i - j;
+  }
+  return 0;
+}
+
 /**
- * 追加 K 线时：右侧占位时间会被真 K 替换，若仍用旧时间做 markArea 会整块消失。
- * 策略：左侧未裁剪则保留索引；左侧裁剪则按时间重锚定或整体左移。
+ * 追加/左右占位对调时重锚定手动画区。
+ * 不因一端暂时越界而丢弃区域——平移出屏后拖回来还应在。
  */
 function remapManualSrZonesForAxis(nextDates: string[]) {
   if (!manualSrZones.value.length) {
@@ -1013,56 +1054,103 @@ function remapManualSrZonesForAxis(nextDates: string[]) {
     return;
   }
 
-  const leftStable = prev[0] === nextDates[0];
-  const remapped: ManualSrZone[] = [];
-
-  for (const z of manualSrZones.value) {
-    if (leftStable) {
-      // 右侧填占位 / 纯右侧变化：索引仍指向同一视觉位置
-      if (z.i0 < 0 || z.i1 < 0 || z.i0 >= nextDates.length || z.i1 >= nextDates.length) {
-        continue;
-      }
-      remapped.push({
-        ...z,
-        t0: nextDates[z.i0],
-        t1: nextDates[z.i1],
-      });
-      continue;
-    }
-
-    // 左侧被滑动裁剪：优先用原时间在新轴上找位置
+  const shift = axisIndexShift(prev, nextDates);
+  const remapped = manualSrZones.value.map((z) => {
     let ni0 = nextDates.indexOf(z.t0);
     let ni1 = nextDates.indexOf(z.t1);
-    if (ni0 < 0 || ni1 < 0) {
-      const dropped = prev.indexOf(nextDates[0]);
-      if (dropped > 0) {
-        ni0 = z.i0 - dropped;
-        ni1 = z.i1 - dropped;
-      }
+    if (ni0 < 0) ni0 = z.i0 + shift;
+    if (ni1 < 0) ni1 = z.i1 + shift;
+    if (ni1 < ni0) {
+      const t = ni0;
+      ni0 = ni1;
+      ni1 = t;
     }
-    if (ni0 < 0 || ni1 < 0 || ni1 >= nextDates.length) continue;
-    ni0 = Math.max(0, Math.min(ni0, nextDates.length - 1));
-    ni1 = Math.max(ni0, Math.min(ni1, nextDates.length - 1));
-    remapped.push({
+    return {
       ...z,
       i0: ni0,
       i1: ni1,
-      t0: nextDates[ni0],
-      t1: nextDates[ni1],
-    });
-  }
+      t0: ni0 >= 0 && ni0 < nextDates.length ? nextDates[ni0] : z.t0,
+      t1: ni1 >= 0 && ni1 < nextDates.length ? nextDates[ni1] : z.t1,
+    };
+  });
 
-  const changed =
-    remapped.length !== manualSrZones.value.length ||
-    remapped.some((z, i) => {
-      const o = manualSrZones.value[i];
-      return !o || z.i0 !== o.i0 || z.i1 !== o.i1 || z.t0 !== o.t0 || z.t1 !== o.t1;
-    });
+  const changed = remapped.some((z, i) => {
+    const o = manualSrZones.value[i];
+    return !o || z.i0 !== o.i0 || z.i1 !== o.i1 || z.t0 !== o.t0 || z.t1 !== o.t1;
+  });
   if (changed) {
     manualSrZones.value = remapped;
     emit('update:manualSrCount', remapped.length);
   }
   prevAxisDates = nextDates.slice();
+}
+
+function convertAxisPoint(idx: number, price: number): { x: number; y: number } | null {
+  const c = chart.value;
+  const dates = axisDatesRef.value;
+  if (!c || !Number.isFinite(idx) || !Number.isFinite(price)) return null;
+  const nearest = Math.round(idx);
+  const xCandidates: unknown[] = [idx];
+  if (nearest >= 0 && nearest < dates.length) xCandidates.push(dates[nearest]);
+  for (const xVal of xCandidates) {
+    try {
+      const pt = c.convertToPixel({ xAxisIndex: 0, yAxisIndex: 0 }, [xVal, price]);
+      if (!Array.isArray(pt) || pt.length < 2) continue;
+      const x = Number(pt[0]);
+      const y = Number(pt[1]);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      return { x, y };
+    } catch {
+      /* try next */
+    }
+  }
+  return null;
+}
+
+/** 撑压区域用 DOM 叠层：按当前视口裁剪，避免 markArea 一端出屏整块消失 */
+function refreshSrOverlays() {
+  const c = chart.value;
+  const r = plotRect.value;
+  if (!c || !(r.width > 2) || !(r.height > 2) || !manualSrZones.value.length) {
+    if (srOverlayRects.value.length) srOverlayRects.value = [];
+    return;
+  }
+  const clipL = r.left;
+  const clipR = r.left + r.width;
+  const clipT = r.top;
+  const clipB = r.top + r.height;
+  const out: SrOverlayRect[] = [];
+  for (const z of manualSrZones.value) {
+    if (legendHidden.value[z.kind]) continue;
+    const i0 = Math.min(z.i0, z.i1);
+    const i1 = Math.max(z.i0, z.i1);
+    const p0 = convertAxisPoint(i0 - 0.5, z.y1);
+    const p1 = convertAxisPoint(i1 + 0.5, z.y0);
+    if (!p0 || !p1) continue;
+    const left = Math.max(clipL, Math.min(p0.x, p1.x));
+    const right = Math.min(clipR, Math.max(p0.x, p1.x));
+    const top = Math.max(clipT, Math.min(p0.y, p1.y));
+    const bottom = Math.min(clipB, Math.max(p0.y, p1.y));
+    if (right - left < 1 || bottom - top < 1) continue;
+    out.push({
+      id: z.id,
+      kind: z.kind,
+      x: left,
+      y: top,
+      width: right - left,
+      height: bottom - top,
+      label: z.kind === 'support' ? '手动画支撑' : '手动画阻力',
+    });
+  }
+  srOverlayRects.value = out;
+}
+
+function scheduleSrOverlayRefresh() {
+  if (srOverlayRaf) return;
+  srOverlayRaf = requestAnimationFrame(() => {
+    srOverlayRaf = 0;
+    refreshSrOverlays();
+  });
 }
 
 function resolveCategoryIndex(x: unknown): number {
@@ -1080,18 +1168,40 @@ function resolveCategoryIndex(x: unknown): number {
   return idx;
 }
 
-function readGridPoint(offsetX: number, offsetY: number): { idx: number; price: number } | null {
+/** 把指针钳回 K 线网格内。拖到最右空白/边距时仍能读到最后一根类目。 */
+function clampToPlotRect(offsetX: number, offsetY: number): { offsetX: number; offsetY: number } {
+  const r = plotRect.value;
+  if (!(r.width > 2) || !(r.height > 2)) return { offsetX, offsetY };
+  const inset = 0.5;
+  return {
+    offsetX: Math.min(r.left + r.width - inset, Math.max(r.left + inset, offsetX)),
+    offsetY: Math.min(r.top + r.height - inset, Math.max(r.top + inset, offsetY)),
+  };
+}
+
+function readGridPoint(
+  offsetX: number,
+  offsetY: number,
+  opts?: { clamp?: boolean },
+): { idx: number; price: number } | null {
   const c = chart.value;
   if (!c) return null;
-  const point: [number, number] = [offsetX, offsetY];
-  try {
-    if (!c.containPixel({ gridIndex: 0 }, point)) return null;
-  } catch {
-    return null;
+  let x = offsetX;
+  let y = offsetY;
+  if (opts?.clamp) {
+    const p = clampToPlotRect(offsetX, offsetY);
+    x = p.offsetX;
+    y = p.offsetY;
+  } else {
+    try {
+      if (!c.containPixel({ gridIndex: 0 }, [x, y])) return null;
+    } catch {
+      return null;
+    }
   }
   let raw: unknown;
   try {
-    raw = c.convertFromPixel({ gridIndex: 0 }, point);
+    raw = c.convertFromPixel({ gridIndex: 0 }, [x, y]);
   } catch {
     return null;
   }
@@ -1186,10 +1296,11 @@ function getOffsetInChart(clientX: number, clientY: number): { offsetX: number; 
 
 function updateDraftFromOffsets(offsetX: number, offsetY: number) {
   if (!gestureDrag || gestureDrag.kind !== 'draw') return;
-  const x = Math.min(gestureDrag.startX, offsetX);
-  const y = Math.min(gestureDrag.startY, offsetY);
-  const width = Math.abs(offsetX - gestureDrag.startX);
-  const height = Math.abs(offsetY - gestureDrag.startY);
+  const p = clampToPlotRect(offsetX, offsetY);
+  const x = Math.min(gestureDrag.startX, p.offsetX);
+  const y = Math.min(gestureDrag.startY, p.offsetY);
+  const width = Math.abs(p.offsetX - gestureDrag.startX);
+  const height = Math.abs(p.offsetY - gestureDrag.startY);
   const kind = drawSrMode.value === 'support' ? 'support' : 'resistance';
   draftSrRect.value = { x, y, width: Math.max(width, 1), height: Math.max(height, 1), kind };
 }
@@ -1203,7 +1314,8 @@ function finishDrawAt(offsetX: number, offsetY: number) {
     return;
   }
 
-  const g = readGridPoint(offsetX, offsetY);
+  // 松手点常落在右缘空白/网格外：钳回 K 线区再取点，避免预览有、落区丢
+  const g = readGridPoint(offsetX, offsetY, { clamp: true });
   clearDraftGraphic();
   if (!g) return;
 
@@ -1237,6 +1349,7 @@ function finishDrawAt(offsetX: number, offsetY: number) {
     setDrawSrMode('off');
   }
   scheduleRender();
+  scheduleSrOverlayRefresh();
 }
 
 function onDocDrawPointerMove(e: PointerEvent) {
@@ -1287,6 +1400,7 @@ function onZrGestureMouseDown(e: {
   if (!inGrid) return;
 
   if (drawSrMode.value !== 'off') {
+    refreshPlotRect();
     const g = readGridPoint(e.offsetX, e.offsetY);
     if (!g) return;
     gestureDrag = {
@@ -1701,6 +1815,7 @@ function onChartDataZoom() {
   const cur = captureDataZoom();
   // 必须保留锚点/可见根数，否则追加 K 线后只能靠百分比，容易把最大缩放冲掉
   if (cur) pendingDataZoom = { ...cur, lockByTime: false, lockByAnchor: true };
+  refreshSrOverlays();
 }
 
 function normalizeNumber(value: number | string | null | undefined): number | null {
@@ -2283,45 +2398,9 @@ function buildOption(detail: TradeDetail | null) {
   const peakHighSeriesData = toDensePeakSeries(peakHighPoints, PEAK_HIGH_LINE_COLOR, 'top');
   const peakLowSeriesData = toDensePeakSeries(peakLowPoints, PEAK_LOW_LINE_COLOR, 'bottom');
   const peakMixSeriesData = toDensePeakSeries(peakMixPoints, PEAK_MIX_LINE_COLOR, 'auto');
-  const toManualMarkArea = (zones: ManualSrZone[]) =>
-    zones
-      .map((z) => {
-        const isSup = z.kind === 'support';
-        const i0 = Math.max(0, Math.min(z.i0, dates.length - 1));
-        const i1 = Math.max(i0, Math.min(z.i1, dates.length - 1));
-        if (dates.length === 0 || i0 >= dates.length) return null;
-        return [
-          {
-            name: isSup ? '手动画支撑' : '手动画阻力',
-            // 用类目下标，避免追加后占位时间被替换导致字符串对不上
-            xAxis: i0,
-            yAxis: z.y0,
-            itemStyle: {
-              color: isSup ? 'rgba(14, 203, 129, 0.22)' : 'rgba(246, 70, 93, 0.22)',
-              borderColor: isSup ? '#0ecb81' : '#f6465d',
-              borderWidth: 1,
-            },
-            label: {
-              show: true,
-              position: 'insideTopLeft',
-              color: isSup ? '#0a8f5c' : '#c23445',
-              fontSize: 10,
-              fontWeight: 600,
-              formatter: isSup ? '手动画支撑' : '手动画阻力',
-            },
-          },
-          { xAxis: i1, yAxis: z.y1 },
-        ];
-      })
-      .filter((x): x is NonNullable<typeof x> => x != null);
   if (manualSrZones.value.some((z) => z.kind === 'support')) ensureSrLegendVisible('support');
   if (manualSrZones.value.some((z) => z.kind === 'resistance')) ensureSrLegendVisible('resistance');
-  const supportMarkAreaData = toManualMarkArea(
-    manualSrZones.value.filter((z) => z.kind === 'support'),
-  );
-  const resistanceMarkAreaData = toManualMarkArea(
-    manualSrZones.value.filter((z) => z.kind === 'resistance'),
-  );
+  // 手动画区改走 DOM 叠层：ECharts markArea 一端出视口会整块不画
 
   const showLargePeak = props.showLargePeakLine;
   const largePeakLine = showLargePeak ? buildLargePeakLineData(detail, axis) : [];
@@ -2519,17 +2598,12 @@ function buildOption(detail: TradeDetail | null) {
       type: 'line',
       xAxisIndex: 0,
       yAxisIndex: 0,
-      // 与类目轴等长，避免空 data + notMerge 时 markArea 丢失
       data: dates.map(() => null),
       symbol: 'none',
       silent: true,
       lineStyle: { opacity: 0, width: 0 },
       z: 1,
       tooltip: { show: false },
-      markArea: {
-        silent: true,
-        data: supportMarkAreaData,
-      },
     },
     {
       name: '阻力',
@@ -2542,10 +2616,6 @@ function buildOption(detail: TradeDetail | null) {
       lineStyle: { opacity: 0, width: 0 },
       z: 1,
       tooltip: { show: false },
-      markArea: {
-        silent: true,
-        data: resistanceMarkAreaData,
-      },
     },
     {
       name: '高峰谷线',
@@ -2817,9 +2887,6 @@ function buildOption(detail: TradeDetail | null) {
     yAxis: chartYAxis,
     series: chartSeries.filter((s) => {
       const name = String((s as { name?: string }).name ?? '');
-      // 已有手动画区时强制保留系列，避免图例默认隐藏把 markArea 滤掉
-      if (name === '支撑' && supportMarkAreaData.length > 0) return true;
-      if (name === '阻力' && resistanceMarkAreaData.length > 0) return true;
       return !isSeriesHidden(name);
     }),
   };
@@ -2950,6 +3017,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (renderRaf) cancelAnimationFrame(renderRaf);
   renderRaf = 0;
+  if (srOverlayRaf) cancelAnimationFrame(srOverlayRaf);
+  srOverlayRaf = 0;
   pendingLoadAnimation = false;
   onBracketDragEnd();
   window.removeEventListener('keydown', onGestureKeyDown);
@@ -2977,6 +3046,7 @@ watch(
     if (next === prev) return;
     manualSrZones.value = [];
     prevAxisDates = [];
+    srOverlayRects.value = [];
     emit('update:manualSrCount', 0);
     drawSrMode.value = 'off';
     preserveDataZoom.value = false;
@@ -2993,6 +3063,7 @@ watch(
     pendingLoadAnimation = false;
     manualSrZones.value = [];
     prevAxisDates = [];
+    srOverlayRects.value = [];
     emit('update:manualSrCount', 0);
     drawSrMode.value = 'off';
     preserveDataZoom.value = false;
@@ -3284,6 +3355,28 @@ watch(
   &.is-resistance {
     background: rgba(246, 70, 93, 0.18);
     border-color: #f6465d;
+  }
+}
+
+.kline-panel__sr-overlay {
+  overflow: hidden;
+
+  .kline-panel__sr-overlay-label {
+    position: absolute;
+    top: 2px;
+    left: 4px;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+
+  &.is-support .kline-panel__sr-overlay-label {
+    color: #0a8f5c;
+  }
+
+  &.is-resistance .kline-panel__sr-overlay-label {
+    color: #c23445;
   }
 }
 

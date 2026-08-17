@@ -113,7 +113,7 @@
 
 <script setup lang="ts">
 /**
- * 左侧：固定合约目录（okx_history_inst，月首 distinct 缓存）
+ * 左侧：固定合约目录（okx_history_inst，月首 distinct 缓存，仅 USDT 计价）
  * 右侧：日期范围 + 周期 + 追加（最多 480 根，超出丢最前）+ 撑压手绘 / 加载
  */
 import dayjs from 'dayjs';
@@ -183,6 +183,12 @@ const PRELOAD_SIZE = 200;
 
 function makeHistoryRowId(instId: string): string {
   return `hist|${instId}`;
+}
+
+/** OKX instId：BASE-QUOTE[-TYPE]。只保留 USDT 计价，排除 USD 币本位、USDC 等 */
+function isUsdtInst(instId: string): boolean {
+  const parts = instId.toUpperCase().split('-');
+  return parts.length >= 2 && parts[1] === 'USDT';
 }
 
 function parseHistoryRowId(id: string): { instId: string } | null {
@@ -413,7 +419,7 @@ function applyCatalogRows(list: CatalogItem[]) {
   orders.value = list
     .map((row, i) => {
       const instId = String(row?.instId ?? '').trim();
-      if (!instId) return null;
+      if (!instId || !isUsdtInst(instId)) return null;
       return toHistoryTradeRow(instId, i, row?.dataStartTime ?? null);
     })
     .filter((x): x is TradeOrder => Boolean(x));
