@@ -87,6 +87,7 @@
           :chart-title="chartTitle"
           :hide-open-close-markers="!rallyHighlightMode"
           :marker-label-mode="rallyHighlightMode ? 'rally' : 'trade'"
+          :bar-type="barType"
           show-volume-price-ratio-chart
           enable-gestures
           hide-gesture-toolbar
@@ -94,6 +95,7 @@
           :manual-orders="manualOrders"
           :manual-draft-orders="manualDraftOrders"
           :manual-confirming="manualConfirming"
+          :overlay-trade-fills="rallyHighlightMode ? [] : overlayTradeFills"
           :gesture-session="chartSession"
           :orders="orders"
           :selected-order-id="selectedId"
@@ -127,6 +129,7 @@ import {
   MANUAL_LEVERAGES,
   type ManualBracketOrder,
 } from '../trade-record/components/ManualBracketOverlay.vue';
+import type { OverlayTradeFill } from '../trade-record/components/TradeKlinePanel.vue';
 import { type TradeOrder } from '../trade-record/mockData';
 import { post } from '@/utils/http/axios';
 
@@ -350,6 +353,7 @@ const barType = ref<BarType>('15m');
 const appendLoading = ref(0);
 const walletBalance = ref<number | null>(null);
 const manualOrders = ref<ManualBracketOrder[]>([]);
+const overlayTradeFills = ref<OverlayTradeFill[]>([]);
 const manualDraftOrders = ref<ManualBracketOrder[]>([]);
 const manualConfirming = ref(false);
 const lastManualLeverage = ref(DEFAULT_MANUAL_LEVERAGE);
@@ -753,6 +757,7 @@ async function fetchManualOpenOrders() {
   const instId = selectedInstId.value;
   if (!instId || rallyHighlightMode.value) {
     manualOrders.value = [];
+    overlayTradeFills.value = [];
     return;
   }
   try {
@@ -763,18 +768,22 @@ async function fetchManualOpenOrders() {
           side?: string;
           status?: string;
           openPrice?: number;
+          closePrice?: number;
           tpPrice?: number;
           slPrice?: number;
           leverage?: number;
           notional?: number;
+          openTime?: string | number;
+          closeTime?: string | number;
         }>
       >
     >({
       url: '/okx/okxManualCurveOrders',
-      data: { instId, status: 'ACTIVE' },
+      data: { instId },
     });
     if (res?.result === false) {
       manualOrders.value = [];
+      overlayTradeFills.value = [];
       return;
     }
     const rows = Array.isArray(res?.data) ? res.data : [];
@@ -787,29 +796,44 @@ async function fetchManualOpenOrders() {
       status: 'PENDING' | 'OPEN';
       leverage: number;
     };
-    manualOrders.value = rows
-      .map((r): RowOrder | null => {
-        const side = String(r.side ?? '').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG';
-        const openPrice = Number(r.openPrice);
-        const tpPrice = Number(r.tpPrice);
-        const slPrice = Number(r.slPrice);
-        const st = String(r.status ?? '').toUpperCase();
-        const status = st === 'PENDING' ? 'PENDING' : 'OPEN';
-        if (!(openPrice > 0) || !(tpPrice > 0) || !(slPrice > 0) || !r.id) return null;
-        if (st !== 'PENDING' && st !== 'OPEN') return null;
-        return {
-          id: String(r.id),
+    const fills: OverlayTradeFill[] = [];
+    const active: RowOrder[] = [];
+    for (const r of rows) {
+      const id = String(r.id ?? '').trim();
+      if (!id) continue;
+      const side = String(r.side ?? '').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG';
+      const st = String(r.status ?? '').toUpperCase();
+      const openPrice = Number(r.openPrice);
+      const tpPrice = Number(r.tpPrice);
+      const slPrice = Number(r.slPrice);
+      if (st === 'OPEN' || st === 'CLOSED') {
+        fills.push({
+          id,
+          side,
+          status: st,
+          openTime: r.openTime ?? null,
+          openPrice: Number.isFinite(openPrice) ? openPrice : null,
+          closeTime: r.closeTime ?? null,
+          closePrice: r.closePrice ?? null,
+        });
+      }
+      if ((st === 'PENDING' || st === 'OPEN') && openPrice > 0 && tpPrice > 0 && slPrice > 0) {
+        active.push({
+          id,
           side,
           openPrice,
           tpPrice,
           slPrice,
-          status,
+          status: st === 'PENDING' ? 'PENDING' : 'OPEN',
           leverage: parseManualLeverage(r.leverage ?? r.notional),
-        };
-      })
-      .filter((x): x is RowOrder => x != null);
+        });
+      }
+    }
+    overlayTradeFills.value = fills;
+    manualOrders.value = active;
   } catch {
     manualOrders.value = [];
+    overlayTradeFills.value = [];
   }
 }
 
@@ -1179,10 +1203,14 @@ watch(
       padCount.value = 0;
       clearPreload();
       manualOrders.value = [];
+      overlayTradeFills.value = [];
       manualDraftOrders.value = [];
       return;
     }
     // 切换代币保留当前日期区间，只重载该币 K 线
+    overlayTradeFills.value = [];
+    manualOrders.value = [];
+    manualDraftOrders.value = [];
     void reloadCurve();
     if (!rallyHighlightMode.value) {
       void fetchManualOpenOrders();
