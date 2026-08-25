@@ -159,6 +159,8 @@ interface OkxOrderDetail {
   klineData?: OkxKlineItem[];
   lastThreePeaks?: OkxPeakItem[];
   allPeaks?: OkxPeakItem[];
+  /** 所选区间超过图表上限时，后端已截成末段 */
+  truncated?: boolean;
 }
 
 interface CatalogItem {
@@ -664,15 +666,17 @@ function onExtendNulls(payload: {
 
 function applyLoadedKlines(detail: OkxOrderDetail | null) {
   const raw = Array.isArray(detail?.klineData) ? detail!.klineData! : [];
-  // 按所选日期区间尽量一次载满；超上限时保留区间末尾，避免结束日被拦腰截断
-  // （旧逻辑只取前 240 根：15m 约 2.5 天，查 1/12–1/14 会停在 1/14 11:45）
+  // 按所选日期区间尽量一次载满；超上限时只留区间末尾最后一段真 K
   let capped = raw;
+  const overflow = raw.length > MAX_REAL_BARS || Boolean(detail?.truncated);
   if (raw.length > MAX_REAL_BARS) {
     capped = raw.slice(raw.length - MAX_REAL_BARS);
+  }
+  if (overflow && capped.length) {
     const first = formatStartTime(capped[0]?.dtime);
     const last = formatStartTime(capped[capped.length - 1]?.dtime);
     ElMessage.warning(
-      `区间内 K 线超过 ${MAX_REAL_BARS} 根上限，已保留末段 ${first} ~ ${last}，更早部分请缩小日期或改用更大周期`,
+      `区间内 K 线超过 ${MAX_REAL_BARS} 根上限，已只显示最后 ${capped.length} 根（${first} ~ ${last}），更早部分请缩小日期或改用更大周期`,
     );
   }
   realKlines.value = capped;
@@ -722,6 +726,7 @@ async function reloadCurve() {
           startTime: `${startDay} 00:00:00`,
           endTime: `${endDay} 23:59:59`,
           barType: barType.value,
+          limit: MAX_REAL_BARS,
         },
       });
       const detail = res?.result === false ? null : (res?.data ?? null);
