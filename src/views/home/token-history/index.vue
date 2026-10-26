@@ -87,6 +87,7 @@
           :chart-title="chartTitle"
           :hide-open-close-markers="!rallyHighlightMode"
           :marker-label-mode="rallyHighlightMode ? 'rally' : 'trade'"
+          :bar-type="barType"
           show-volume-price-ratio-chart
           enable-gestures
           hide-gesture-toolbar
@@ -94,6 +95,7 @@
           :manual-orders="manualOrders"
           :manual-draft-orders="manualDraftOrders"
           :manual-confirming="manualConfirming"
+          :overlay-trade-fills="rallyHighlightMode ? [] : overlayTradeFills"
           :gesture-session="chartSession"
           :orders="orders"
           :selected-order-id="selectedId"
@@ -127,6 +129,7 @@ import {
   MANUAL_LEVERAGES,
   type ManualBracketOrder,
 } from '../trade-record/components/ManualBracketOverlay.vue';
+import type { OverlayTradeFill } from '../trade-record/components/TradeKlinePanel.vue';
 import { type TradeOrder } from '../trade-record/mockData';
 import { post } from '@/utils/http/axios';
 
@@ -156,6 +159,8 @@ interface OkxOrderDetail {
   klineData?: OkxKlineItem[];
   lastThreePeaks?: OkxPeakItem[];
   allPeaks?: OkxPeakItem[];
+  /** 所选区间超过图表上限时，后端已截成末段 */
+  truncated?: boolean;
 }
 
 interface CatalogItem {
@@ -350,6 +355,7 @@ const barType = ref<BarType>('15m');
 const appendLoading = ref(0);
 const walletBalance = ref<number | null>(null);
 const manualOrders = ref<ManualBracketOrder[]>([]);
+const overlayTradeFills = ref<OverlayTradeFill[]>([]);
 const manualDraftOrders = ref<ManualBracketOrder[]>([]);
 const manualConfirming = ref(false);
 const lastManualLeverage = ref(DEFAULT_MANUAL_LEVERAGE);
@@ -660,15 +666,17 @@ function onExtendNulls(payload: {
 
 function applyLoadedKlines(detail: OkxOrderDetail | null) {
   const raw = Array.isArray(detail?.klineData) ? detail!.klineData! : [];
-  // 按所选日期区间尽量一次载满；超上限时保留区间末尾，避免结束日被拦腰截断
-  // （旧逻辑只取前 240 根：15m 约 2.5 天，查 1/12–1/14 会停在 1/14 11:45）
+  // 按所选日期区间尽量一次载满；超上限时只留区间末尾最后一段真 K
   let capped = raw;
+  const overflow = raw.length > MAX_REAL_BARS || Boolean(detail?.truncated);
   if (raw.length > MAX_REAL_BARS) {
     capped = raw.slice(raw.length - MAX_REAL_BARS);
+  }
+  if (overflow && capped.length) {
     const first = formatStartTime(capped[0]?.dtime);
     const last = formatStartTime(capped[capped.length - 1]?.dtime);
     ElMessage.warning(
-      `区间内 K 线超过 ${MAX_REAL_BARS} 根上限，已保留末段 ${first} ~ ${last}，更早部分请缩小日期或改用更大周期`,
+      `区间内 K 线超过 ${MAX_REAL_BARS} 根上限，已只显示最后 ${capped.length} 根（${first} ~ ${last}），更早部分请缩小日期或改用更大周期`,
     );
   }
   realKlines.value = capped;
@@ -718,6 +726,7 @@ async function reloadCurve() {
           startTime: `${startDay} 00:00:00`,
           endTime: `${endDay} 23:59:59`,
           barType: barType.value,
+          limit: MAX_REAL_BARS,
         },
       });
       const detail = res?.result === false ? null : (res?.data ?? null);
@@ -753,6 +762,7 @@ async function fetchManualOpenOrders() {
   const instId = selectedInstId.value;
   if (!instId || rallyHighlightMode.value) {
     manualOrders.value = [];
+    overlayTradeFills.value = [];
     return;
   }
   try {
@@ -763,18 +773,22 @@ async function fetchManualOpenOrders() {
           side?: string;
           status?: string;
           openPrice?: number;
+          closePrice?: number;
           tpPrice?: number;
           slPrice?: number;
           leverage?: number;
           notional?: number;
+          openTime?: string | number;
+          closeTime?: string | number;
         }>
       >
     >({
       url: '/okx/okxManualCurveOrders',
-      data: { instId, status: 'ACTIVE' },
+      data: { instId },
     });
     if (res?.result === false) {
       manualOrders.value = [];
+      overlayTradeFills.value = [];
       return;
     }
     const rows = Array.isArray(res?.data) ? res.data : [];
@@ -787,29 +801,44 @@ async function fetchManualOpenOrders() {
       status: 'PENDING' | 'OPEN';
       leverage: number;
     };
-    manualOrders.value = rows
-      .map((r): RowOrder | null => {
-        const side = String(r.side ?? '').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG';
-        const openPrice = Number(r.openPrice);
-        const tpPrice = Number(r.tpPrice);
-        const slPrice = Number(r.slPrice);
-        const st = String(r.status ?? '').toUpperCase();
-        const status = st === 'PENDING' ? 'PENDING' : 'OPEN';
-        if (!(openPrice > 0) || !(tpPrice > 0) || !(slPrice > 0) || !r.id) return null;
-        if (st !== 'PENDING' && st !== 'OPEN') return null;
-        return {
-          id: String(r.id),
+    const fills: OverlayTradeFill[] = [];
+    const active: RowOrder[] = [];
+    for (const r of rows) {
+      const id = String(r.id ?? '').trim();
+      if (!id) continue;
+      const side = String(r.side ?? '').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG';
+      const st = String(r.status ?? '').toUpperCase();
+      const openPrice = Number(r.openPrice);
+      const tpPrice = Number(r.tpPrice);
+      const slPrice = Number(r.slPrice);
+      if (st === 'OPEN' || st === 'CLOSED') {
+        fills.push({
+          id,
+          side,
+          status: st,
+          openTime: r.openTime ?? null,
+          openPrice: Number.isFinite(openPrice) ? openPrice : null,
+          closeTime: r.closeTime ?? null,
+          closePrice: r.closePrice ?? null,
+        });
+      }
+      if ((st === 'PENDING' || st === 'OPEN') && openPrice > 0 && tpPrice > 0 && slPrice > 0) {
+        active.push({
+          id,
           side,
           openPrice,
           tpPrice,
           slPrice,
-          status,
+          status: st === 'PENDING' ? 'PENDING' : 'OPEN',
           leverage: parseManualLeverage(r.leverage ?? r.notional),
-        };
-      })
-      .filter((x): x is RowOrder => x != null);
+        });
+      }
+    }
+    overlayTradeFills.value = fills;
+    manualOrders.value = active;
   } catch {
     manualOrders.value = [];
+    overlayTradeFills.value = [];
   }
 }
 
@@ -1179,10 +1208,14 @@ watch(
       padCount.value = 0;
       clearPreload();
       manualOrders.value = [];
+      overlayTradeFills.value = [];
       manualDraftOrders.value = [];
       return;
     }
     // 切换代币保留当前日期区间，只重载该币 K 线
+    overlayTradeFills.value = [];
+    manualOrders.value = [];
+    manualDraftOrders.value = [];
     void reloadCurve();
     if (!rallyHighlightMode.value) {
       void fetchManualOpenOrders();

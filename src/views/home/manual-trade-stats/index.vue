@@ -73,16 +73,18 @@
           <span class="mts-metric__sub">开仓+平仓</span>
         </div>
         <div class="mts-metric">
-          <span class="mts-metric__label">滑点</span>
-          <span class="mts-metric__value fall">{{ formatCost(summary.totalSlip) }}</span>
-          <span class="mts-metric__sub">开仓+平仓</span>
+          <span class="mts-metric__label">滑点（扣款）</span>
+          <span class="mts-metric__value fall">{{ formatCost(summary.totalSlipClose) }}</span>
+          <span class="mts-metric__sub">
+            开仓记账 {{ formatCost(summary.totalSlipOpen) }}（不扣余额）
+          </span>
         </div>
         <div class="mts-metric">
           <span class="mts-metric__label">扣费后净利</span>
           <span class="mts-metric__value" :class="pnlClass(summary.netProfit)">
             {{ formatPnl(summary.netProfit) }}
           </span>
-          <span class="mts-metric__sub">盈亏 − 手续费 − 滑点</span>
+          <span class="mts-metric__sub">盈亏 − 手续费 − 平仓滑点</span>
         </div>
         <div class="mts-metric">
           <span class="mts-metric__label">胜率</span>
@@ -120,7 +122,7 @@
                   价差 {{ formatPnl(summary.totalPnl) }}
                 </span>
                 <span class="mts-chip is-loss">手续费 {{ formatCost(summary.totalFee) }}</span>
-                <span class="mts-chip is-loss">滑点 {{ formatCost(summary.totalSlip) }}</span>
+                <span class="mts-chip is-loss">平仓滑点 {{ formatCost(summary.totalSlipClose) }}</span>
                 <span class="mts-chip" :class="pnlClass(summary.netProfit)">
                   净利 {{ formatPnl(summary.netProfit) }}
                 </span>
@@ -179,7 +181,7 @@
                 <span class="mts-chip is-profit">盈 {{ summary.wins }}</span>
                 <span class="mts-chip is-loss">亏 {{ summary.losses }}</span>
                 <span class="mts-chip is-loss">手续费 {{ formatCost(summary.totalFee) }}</span>
-                <span class="mts-chip is-loss">滑点 {{ formatCost(summary.totalSlip) }}</span>
+                <span class="mts-chip is-loss">平仓滑点 {{ formatCost(summary.totalSlipClose) }}</span>
                 <span class="mts-chip" :class="pnlClass(summary.netProfit)">
                   净利 {{ formatPnl(summary.netProfit) }}
                 </span>
@@ -228,9 +230,14 @@
                   <span class="fall">{{ formatCost(rowFee(row)) }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="滑点" width="100" align="right">
+              <el-table-column label="开仓滑点" width="100" align="right">
                 <template #default="{ row }">
-                  <span class="fall">{{ formatCost(rowSlip(row)) }}</span>
+                  <span class="fall">{{ formatCost(row.slipOpen) }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="平仓滑点" width="100" align="right">
+                <template #default="{ row }">
+                  <span class="fall">{{ formatCost(row.slipClose) }}</span>
                 </template>
               </el-table-column>
               <el-table-column label="盈亏%" width="90" align="right">
@@ -397,10 +404,6 @@ function rowFee(row: ManualOrderRow): number {
   return toNum(row.feeOpen) + toNum(row.feeClose);
 }
 
-function rowSlip(row: ManualOrderRow): number {
-  return toNum(row.slipOpen) + toNum(row.slipClose);
-}
-
 function formatTime(v: unknown): string {
   if (!v) return '—';
   const d = dayjs(String(v));
@@ -493,7 +496,8 @@ const summary = computed(() => {
   let flats = 0;
   let totalPnl = 0;
   let totalFee = 0;
-  let totalSlip = 0;
+  let totalSlipOpen = 0;
+  let totalSlipClose = 0;
   let closedLong = 0;
   let closedShort = 0;
   for (const o of rows) {
@@ -505,7 +509,8 @@ const summary = computed(() => {
       const pnl = toNum(o.pnl);
       totalPnl += pnl;
       totalFee += rowFee(o);
-      totalSlip += rowSlip(o);
+      totalSlipOpen += toNum(o.slipOpen);
+      totalSlipClose += toNum(o.slipClose);
       if (pnl > 0) wins += 1;
       else if (pnl < 0) losses += 1;
       else flats += 1;
@@ -515,7 +520,9 @@ const summary = computed(() => {
     } else if (st === 'CANCELLED') cancelled += 1;
   }
   const decided = wins + losses;
-  const netProfit = totalPnl - totalFee - totalSlip;
+  // 与后端钱包一致：开仓扣 feeOpen；平仓回笼 margin+pnl-feeClose-slipClose
+  // slipOpen 仅记账，不进净利
+  const netProfit = totalPnl - totalFee - totalSlipClose;
   return {
     total: rows.length,
     pending,
@@ -528,7 +535,9 @@ const summary = computed(() => {
     winRate: decided > 0 ? (wins / decided) * 100 : 0,
     totalPnl,
     totalFee,
-    totalSlip,
+    totalSlipOpen,
+    totalSlipClose,
+    totalSlip: totalSlipOpen + totalSlipClose,
     netProfit,
     closedLong,
     closedShort,

@@ -163,6 +163,23 @@ const DEFAULT_SIGNAL_WINDOW_BARS = 201;
 
 type ChartBarType = '1d' | '1h' | '15m' | '5m';
 type DrawSrMode = 'off' | 'support' | 'resistance';
+
+/** 模拟交易开/平仓叠层（HISTORY_MANUAL） */
+export type OverlayTradeFill = {
+  id: string;
+  side: 'LONG' | 'SHORT';
+  openTime?: string | number | null;
+  openPrice?: number | string | null;
+  closeTime?: string | number | null;
+  closePrice?: number | string | null;
+  status?: string;
+};
+
+type OverlayHit = {
+  kind: 'open' | 'close';
+  side: 'LONG' | 'SHORT';
+  price: number;
+};
 /** 三格布局：K 线 60% / 成交量 20% / 量价比 20%（仅 showVolumePriceRatioChart 时） */
 const CHART_GRID_LEFT = 56;
 const CHART_GRID_RIGHT = 28;
@@ -285,6 +302,11 @@ const props = withDefaults(
     manualConfirming?: boolean;
     /** 全量重载时递增，用于复位手势/手动画 */
     gestureSession?: number;
+    /**
+     * 模拟交易：在当前这段 K 线上标出开/平仓点。
+     * 仅当订单时刻落在已加载真 K 的周期内才绘制。
+     */
+    overlayTradeFills?: OverlayTradeFill[];
   }>(),
   {
     chartTitle: '',
@@ -305,6 +327,7 @@ const props = withDefaults(
     manualDraftOrders: () => [],
     manualConfirming: false,
     gestureSession: 0,
+    overlayTradeFills: () => [],
   },
 );
 
@@ -368,7 +391,7 @@ const legendItems = computed<LegendItem[]>(() => {
       { key: 'vpr-mean', label: '量价比均值', cssClass: 'vpr-mean', seriesNames: ['量价比均值'] },
     );
   }
-  if (!props.hideOpenCloseMarkers) {
+  if (!props.hideOpenCloseMarkers || (props.overlayTradeFills?.length ?? 0) > 0) {
     items.push(
       {
         key: 'open',
@@ -1884,6 +1907,7 @@ function buildKlineTooltipHtml(
   }[],
   dataIndex: number,
   vprMean?: number | null,
+  overlayHits?: OverlayHit[],
 ): string {
   if (dataIndex < 0 || dataIndex >= bars.length) return '';
   const bar = bars[dataIndex];
@@ -1929,8 +1953,26 @@ function buildKlineTooltipHtml(
     );
   }
 
+  if (overlayHits?.length) {
+    for (const hit of overlayHits) {
+      const sideText = hit.side === 'SHORT' ? '空' : '多';
+      const kindText = hit.kind === 'close' ? '平' : '开';
+      const css = hit.kind === 'close' ? 'kline-tip__rise-down' : 'kline-tip__rise-up';
+      parts.push(
+        `<p class="kline-tip__row"><span class="kline-tip__label">${sideText}${kindText}</span><span class="${css}">${formatPrice(hit.price)}</span></p>`,
+      );
+    }
+  }
+
   parts.push('</div>');
   return parts.join('');
+}
+
+function barStepMs(bt: ChartBarType): number {
+  if (bt === '5m') return 5 * 60 * 1000;
+  if (bt === '1h') return 60 * 60 * 1000;
+  if (bt === '1d') return 24 * 60 * 60 * 1000;
+  return 15 * 60 * 1000;
 }
 
 function toAxisTime(value?: string | number | null): string {
@@ -2019,6 +2061,106 @@ function snapToNearestAxisTime(targetTime: string, axis: AxisTimeIndex): string 
     if (d < minDiff) best = lo + 1;
   }
   return dates[best];
+}
+
+/** 订单时刻落在哪根 K：开盘 <= t < 开盘+周期；超出这段 K 线则不标 */
+function indexOfContainingBar(targetMs: number, axis: AxisTimeIndex, stepMs: number): number {
+  const { ms } = axis;
+  if (!ms.length || !(stepMs > 0) || !Number.isFinite(targetMs)) return -1;
+  let lo = 0;
+  let hi = ms.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (ms[mid] <= targetMs) lo = mid;
+    else hi = mid - 1;
+  }
+  if (ms[lo] > targetMs) return -1;
+  if (targetMs >= ms[lo] + stepMs) return -1;
+  return lo;
+}
+
+type OverlayMarkPoint = {
+  value: [string, number];
+  label: {
+    show: boolean;
+    position: 'top' | 'bottom';
+    color: string;
+    fontSize: number;
+    fontWeight: number;
+    formatter: string;
+  };
+};
+
+function collectOverlayMarks(
+  fills: OverlayTradeFill[],
+  axis: AxisTimeIndex,
+  bars: { empty?: boolean; date: string }[],
+  stepMs: number,
+): { openMark: OverlayMarkPoint[]; closeMark: OverlayMarkPoint[]; hitsByDate: Map<string, OverlayHit[]> } {
+  const openMark: OverlayMarkPoint[] = [];
+  const closeMark: OverlayMarkPoint[] = [];
+  const hitsByDate = new Map<string, OverlayHit[]>();
+
+  const pushHit = (date: string, hit: OverlayHit) => {
+    const list = hitsByDate.get(date);
+    if (list) list.push(hit);
+    else hitsByDate.set(date, [hit]);
+  };
+
+  const snap = (raw: string | number | null | undefined): number => {
+    const t = toAxisTime(raw ?? '');
+    if (!t) return -1;
+    const ms = dayjs(t).valueOf();
+    if (!Number.isFinite(ms)) return -1;
+    const idx = indexOfContainingBar(ms, axis, stepMs);
+    if (idx < 0 || bars[idx]?.empty) return -1;
+    return idx;
+  };
+
+  for (const fill of fills) {
+    const status = String(fill.status ?? '').toUpperCase();
+    if (status !== 'OPEN' && status !== 'CLOSED') continue;
+    const side = fill.side === 'SHORT' ? 'SHORT' : 'LONG';
+
+    const openPrice = normalizeNumber(fill.openPrice);
+    const openIdx = snap(fill.openTime);
+    if (openIdx >= 0 && openPrice != null) {
+      const date = bars[openIdx].date;
+      openMark.push({
+        value: [date, openPrice],
+        label: {
+          show: true,
+          position: 'top',
+          color: '#0a5c40',
+          fontSize: 12,
+          fontWeight: 800,
+          formatter: '开',
+        },
+      });
+      pushHit(date, { kind: 'open', side, price: openPrice });
+    }
+
+    if (status !== 'CLOSED') continue;
+    const closePrice = normalizeNumber(fill.closePrice);
+    const closeIdx = snap(fill.closeTime);
+    if (closeIdx >= 0 && closePrice != null) {
+      const date = bars[closeIdx].date;
+      closeMark.push({
+        value: [date, closePrice],
+        label: {
+          show: true,
+          position: 'bottom',
+          color: '#8f1f2b',
+          fontSize: 12,
+          fontWeight: 800,
+          formatter: '平',
+        },
+      });
+      pushHit(date, { kind: 'close', side, price: closePrice });
+    }
+  }
+
+  return { openMark, closeMark, hitsByDate };
 }
 
 interface PeakLinePoint {
@@ -2425,14 +2567,19 @@ function buildOption(detail: TradeDetail | null) {
   const openPrice = normalizeNumber(detail?.openPrice);
   const closePrice = normalizeNumber(detail?.closePrice);
 
-  const openMark =
-    showOrderMarks && openTime && openPrice !== null
+  const overlayPack = !showOrderMarks
+    ? collectOverlayMarks(props.overlayTradeFills ?? [], axis, bars, barStepMs(props.barType))
+    : { openMark: [] as OverlayMarkPoint[], closeMark: [] as OverlayMarkPoint[], hitsByDate: new Map<string, OverlayHit[]>() };
+  const overlayMode = !showOrderMarks && (overlayPack.openMark.length > 0 || overlayPack.closeMark.length > 0);
+
+  const openMark = showOrderMarks
+    ? openTime && openPrice !== null
       ? [
           {
             value: [openTime, openPrice],
             label: {
               show: true,
-              position: 'top',
+              position: 'top' as const,
               color: '#121214',
               fontSize: 40,
               fontWeight: 800,
@@ -2440,15 +2587,16 @@ function buildOption(detail: TradeDetail | null) {
             },
           },
         ]
-      : [];
-  const closeMark =
-    showOrderMarks && closeTime && closePrice !== null
+      : []
+    : overlayPack.openMark;
+  const closeMark = showOrderMarks
+    ? closeTime && closePrice !== null
       ? [
           {
             value: [closeTime, closePrice],
             label: {
               show: true,
-              position: 'bottom',
+              position: 'bottom' as const,
               color: '#121214',
               fontSize: 40,
               fontWeight: 800,
@@ -2456,7 +2604,8 @@ function buildOption(detail: TradeDetail | null) {
             },
           },
         ]
-      : [];
+      : []
+    : overlayPack.closeMark;
   const openCloseLinkData =
     showOrderMarks && openTime && closeTime && openPrice !== null && closePrice !== null
       ? [
@@ -2724,12 +2873,12 @@ function buildOption(detail: TradeDetail | null) {
       yAxisIndex: 0,
       data: openMark,
       symbol: 'triangle',
-      symbolSize: 26,
+      symbolSize: overlayMode ? 16 : 26,
       label: {
         show: true,
         position: 'top',
-        color: '#121214',
-        fontSize: 40,
+        color: overlayMode ? '#0a5c40' : '#121214',
+        fontSize: overlayMode ? 12 : 40,
         fontWeight: 800,
       },
       itemStyle: { color: OKX_RISE, borderColor: '#0a5c40', borderWidth: 1 },
@@ -2743,12 +2892,12 @@ function buildOption(detail: TradeDetail | null) {
       data: closeMark,
       symbol: 'triangle',
       symbolRotate: 180,
-      symbolSize: 26,
+      symbolSize: overlayMode ? 16 : 26,
       label: {
         show: true,
         position: 'bottom',
-        color: '#121214',
-        fontSize: 40,
+        color: overlayMode ? '#8f1f2b' : '#121214',
+        fontSize: overlayMode ? 12 : 40,
         fontWeight: 800,
       },
       itemStyle: { color: OKX_FALL, borderColor: '#8f1f2b', borderWidth: 1 },
@@ -2842,7 +2991,7 @@ function buildOption(detail: TradeDetail | null) {
             : typeof volParam?.dataIndex === 'number' && volParam.dataIndex >= 0
               ? volParam.dataIndex
               : -1;
-        return buildKlineTooltipHtml(bars, dataIndex, vprMean);
+        return buildKlineTooltipHtml(bars, dataIndex, vprMean, overlayPack.hitsByDate.get(bars[dataIndex]?.date));
       },
     },
     legend: {
@@ -3093,6 +3242,14 @@ watch(
   () => {
     scheduleRender();
   },
+);
+
+watch(
+  () => props.overlayTradeFills,
+  () => {
+    scheduleRender();
+  },
+  { deep: true },
 );
 
 watch(
