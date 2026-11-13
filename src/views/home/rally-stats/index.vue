@@ -906,7 +906,7 @@ onBeforeUnmount(() => {
   padding: 8px;
   overflow-x: hidden;
   overflow-y: auto;
-  background: #fff;
+  background: transparent;
   display: flex;
   flex-direction: column;
   gap: 8px;

@@ -1039,17 +1039,14 @@ onBeforeUnmount(() => {
   padding: 12px 14px;
   box-sizing: border-box;
   overflow: hidden;
-  background:
-    radial-gradient(1200px 420px at 8% -10%, rgba(14, 203, 129, 0.10), transparent 55%),
-    radial-gradient(900px 380px at 92% 0%, rgba(59, 130, 246, 0.08), transparent 50%),
-    linear-gradient(180deg, #f8fafc 0%, #eef2f7 100%);
+  background: transparent;
 }
 
 .mts-hero {
   flex-shrink: 0;
   border: 1px solid rgba(148, 163, 184, 0.28);
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.86);
+  background: rgba(255, 255, 255, 0.46);
   backdrop-filter: blur(8px);
   :deep(.el-card__body) {
     padding: 16px 18px 14px;
@@ -1146,7 +1143,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
   border: 1px solid rgba(148, 163, 184, 0.28);
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.5);
   :deep(.el-card__body) {
     padding: 4px 14px 12px;
     flex: 1;
@@ -1233,7 +1230,7 @@ onBeforeUnmount(() => {
   font-size: 12px;
   font-weight: 650;
   color: #334155;
-  background: #f1f5f9;
+  background: rgba(255, 248, 240, 0.45);
   border: 1px solid #e2e8f0;
   font-variant-numeric: tabular-nums;
 }
@@ -1267,7 +1264,7 @@ onBeforeUnmount(() => {
   padding: 12px 14px 10px;
   border: 1px solid rgba(148, 163, 184, 0.24);
   border-radius: 12px;
-  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  background: rgba(255, 255, 255, 0.46);
   overflow: hidden;
 }
 

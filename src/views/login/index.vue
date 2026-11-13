@@ -34,8 +34,8 @@
     height: 100vh;
 
     .banner {
-      width: 550px;
-      background: linear-gradient(163.85deg, #1d2129 0%, #00308f 100%);
+      width: 420px;
+      background: transparent;
     }
 
     .content {
@@ -45,6 +45,17 @@
       align-items: center;
       justify-content: center;
       padding-bottom: 40px;
+    }
+
+    .content-inner {
+      padding: 36px 40px;
+      border-radius: 32px;
+      background: rgba(255, 252, 248, 0.78);
+      backdrop-filter: blur(28px) saturate(1.2);
+      -webkit-backdrop-filter: blur(28px) saturate(1.2);
+      border: 1px solid rgba(255, 255, 255, 0.7);
+      box-shadow: 0 24px 60px rgba(92, 58, 32, 0.12);
+      color: #3A2C24;
     }
 
     .footer {

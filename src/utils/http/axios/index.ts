@@ -10,6 +10,14 @@ import { ElMessage } from 'element-plus';
 import { notifyAxiosError, showMessage } from './status';
 import { getToken } from '@/utils/auth';
 
+
+declare module "axios" {
+  interface AxiosRequestConfig {
+    /** 调用方自己提示错误时，跳过拦截器的 ElMessage.error */
+    skipErrorNotify?: boolean;
+  }
+}
+
 /** 默认超时：后端未启动时尽快失败，避免页面一直 loading */
 const DEFAULT_TIMEOUT_MS = 15_000;
 
@@ -35,11 +43,16 @@ service.interceptors.response.use(
       return response;
     }
     const msg = showMessage(response.status);
-    ElMessage.error(msg);
+    if (!(response.config as AxiosRequestConfig)?.skipErrorNotify) {
+      ElMessage.error(msg);
+    }
     return Promise.reject(new Error(msg));
   },
   (error: AxiosError) => {
-    notifyAxiosError(error);
+    const silent = Boolean((error.config as AxiosRequestConfig | undefined)?.skipErrorNotify);
+    if (!silent) {
+      notifyAxiosError(error);
+    }
     return Promise.reject(error);
   },
 );

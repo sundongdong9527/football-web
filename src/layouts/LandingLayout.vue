@@ -21,6 +21,7 @@ import Header from '@/components/Header/index.vue';
   min-height: 100%;
   box-sizing: border-box;
   overflow: hidden;
+  background: transparent;
 }
 
 .landing-layout__header {
@@ -28,6 +29,10 @@ import Header from '@/components/Header/index.vue';
   padding: 0;
   height: 64px !important;
   box-sizing: border-box;
+  background: rgba(255, 252, 248, 0.66);
+  backdrop-filter: blur(20px) saturate(1.15);
+  -webkit-backdrop-filter: blur(20px) saturate(1.15);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.55);
 }
 
 .landing-layout__body {

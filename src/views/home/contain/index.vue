@@ -349,7 +349,7 @@ onMounted(() => {
 <style scoped>
 .user-list-container {
   padding: 20px;
-  background-color: #f5f7fa;
+  background-color: transparent;
   width: 100%;
   height: 100%;
   overflow-y: auto;

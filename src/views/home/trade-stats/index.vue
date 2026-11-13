@@ -1253,7 +1253,7 @@ onBeforeUnmount(() => {
   padding: 8px;
   display: grid;
   gap: 8px;
-  background: #f4f6fa;
+  background: transparent;
   box-sizing: border-box;
   width: 100%;
   flex: 1;
@@ -1354,7 +1354,7 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: 12px 14px;
   border-radius: 8px;
-  background: #f5f7fa;
+  background: rgba(255, 255, 255, 0.4);
   font-size: 13px;
   line-height: 1.55;
   color: #303133;
