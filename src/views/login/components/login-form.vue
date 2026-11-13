@@ -82,14 +82,14 @@
     }
 
     &-title {
-      color: var(--color-text-1);
+      color: #3c322b;
       font-weight: 500;
       font-size: 24px;
       line-height: 32px;
     }
 
     &-sub-title {
-      color: var(--color-text-3);
+      color: #8a7c72;
       font-size: 16px;
       line-height: 24px;
     }
@@ -106,7 +106,7 @@
     }
 
     &-register-btn {
-      color: var(--color-text-3) !important;
+      color: #8a7c72 !important;
     }
   }
 

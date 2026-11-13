@@ -17,11 +17,11 @@ const elementLocaleZh = zhCn;
   }
 
   #app {
-    font-family: Avenir, Helvetica, Arial, sans-serif;
+    font-family: "Avenir Next", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    color: #2c3e50;
-    background-color: var(--color-bg-1);
+    color: var(--lp-ink, #3c322b);
+    background-color: transparent;
     height: 100%;
   }
 </style>

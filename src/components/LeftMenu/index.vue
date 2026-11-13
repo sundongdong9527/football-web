@@ -7,9 +7,9 @@
       @open="handleOpen"
       @close="handleClose"
       router
-      :background-color="theme === 'dark' ? 'black' : 'white'"
-      :text-color="theme === 'dark' ? 'white' : 'black'"
-      active-text-color="#ffd04b"
+      background-color="transparent"
+      text-color="#3A2C24"
+      active-text-color="#F07D58"
     >
       <SubAside
         :is-collapse="isCollapse"
@@ -48,13 +48,45 @@ const handleClose = (key: string, keyPath: string[]) => {
 <style lang="less" scoped>
 .el-menu-vertical-demo {
   height: 100%;
-  border-right: solid 1px var(--el-menu-border-color);
+  border-right: 0 !important;
+  background: transparent !important;
 }
 
 .left-menu {
-  width: 180px;
+  width: 200px;
   height: 100%;
   flex-shrink: 0;
-  background: var(--el-bg-color);
+  background: rgba(255, 252, 248, 0.62);
+  backdrop-filter: blur(22px) saturate(1.2);
+  -webkit-backdrop-filter: blur(22px) saturate(1.2);
+  border-right: 1px solid rgba(255, 255, 255, 0.55);
+  box-sizing: border-box;
+}
+
+.left-menu :deep(.el-menu) {
+  background: transparent !important;
+  border-right: none !important;
+}
+
+.left-menu :deep(.el-menu-item),
+.left-menu :deep(.el-sub-menu__title) {
+  margin: 4px 10px;
+  border-radius: 999px;
+  height: 42px;
+  line-height: 42px;
+  color: #5a4e45;
+}
+
+.left-menu :deep(.el-menu-item:hover),
+.left-menu :deep(.el-sub-menu__title:hover) {
+  background: rgba(255, 255, 255, 0.45) !important;
+  color: #3A2C24;
+}
+
+.left-menu :deep(.el-menu-item.is-active) {
+  background: rgba(255, 255, 255, 0.78) !important;
+  color: #F07D58 !important;
+  font-weight: 650;
+  box-shadow: 0 2px 8px rgba(90, 58, 36, 0.08);
 }
 </style>

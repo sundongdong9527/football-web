@@ -287,13 +287,13 @@ watch(
 <style scoped lang="less">
 .trade-record-page {
   /* 白底 + OKX 常用二级色（与 App/Web 图表「绿涨红跌」一致） */
-  --tr-bg: #ffffff;
-  --tr-surface: #f7f8fa;
-  --tr-border: #ebedf0;
-  --tr-text: #121214;
-  --tr-muted: #707a8a;
-  --okx-rise: #0ecb81;
-  --okx-fall: #f5465c;
+  --tr-bg: transparent;
+  --tr-surface: rgba(255, 255, 255, 0.46);
+  --tr-border: rgba(224, 200, 176, 0.4);
+  --tr-text: #3c322b;
+  --tr-muted: #8a7c72;
+  --okx-rise: #3d8b7a;
+  --okx-fall: #d4746a;
   --okx-path: #576178;
 
   display: flex;

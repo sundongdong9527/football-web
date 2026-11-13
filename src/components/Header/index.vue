@@ -70,13 +70,8 @@ const toggleTheme = useToggle(isDark);
   flex-shrink: 0;
   width: 100%;
   box-sizing: border-box;
-  background: #ffffff;
-  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
-}
-
-:global(html.dark) .app-header {
-  background: #ffffff;
-  border-bottom-color: rgba(15, 23, 42, 0.1);
+  background: transparent;
+  border-bottom: 0;
 }
 
 .app-header__inner {
@@ -119,21 +114,21 @@ const toggleTheme = useToggle(isDark);
   font-size: 1.25rem;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: #0f172a;
+  color: #3A2C24;
 }
 
 :global(html.dark) .app-header__title {
-  color: #f1f5f9;
+  color: #3A2C24;
 }
 
 .app-header__subtitle {
   display: none;
   font-size: 12px;
   font-weight: 500;
-  color: #64748b;
+  color: #8B6A55;
   padding-left: 12px;
   margin-left: 12px;
-  border-left: 1px solid #e2e8f0;
+  border-left: 1px solid rgba(224, 200, 176, 0.55);
 }
 
 @media (min-width: 900px) {
@@ -143,8 +138,8 @@ const toggleTheme = useToggle(isDark);
 }
 
 :global(html.dark) .app-header__subtitle {
-  color: #94a3b8;
-  border-left-color: #334155;
+  color: #8B6A55;
+  border-left-color: rgba(224, 200, 176, 0.55);
 }
 
 .app-header__nav {
@@ -155,10 +150,10 @@ const toggleTheme = useToggle(isDark);
 
 .app-header__link {
   padding: 8px 18px;
-  border-radius: 10px;
+  border-radius: 999px;
   font-size: 14px;
   font-weight: 600;
-  color: #475569;
+  color: #8B6A55;
   text-decoration: none;
   transition:
     color 0.2s,
@@ -166,27 +161,28 @@ const toggleTheme = useToggle(isDark);
 }
 
 .app-header__link:hover {
-  color: #0f766e;
-  background: rgba(13, 148, 136, 0.08);
+  color: #3A2C24;
+  background: rgba(255, 255, 255, 0.72);
 }
 
 .app-header__link.is-active {
-  color: #0d9488;
-  background: rgba(13, 148, 136, 0.12);
+  color: #3A2C24;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 2px 8px rgba(90, 58, 36, 0.08);
 }
 
 :global(html.dark) .app-header__link {
-  color: #cbd5e1;
+  color: #8B6A55;
 }
 
 :global(html.dark) .app-header__link:hover {
-  color: #2dd4bf;
-  background: rgba(45, 212, 191, 0.1);
+  color: #3A2C24;
+  background: rgba(255, 255, 255, 0.72);
 }
 
 :global(html.dark) .app-header__link.is-active {
-  color: #5eead4;
-  background: rgba(45, 212, 191, 0.15);
+  color: #3A2C24;
+  background: rgba(255, 255, 255, 0.72);
 }
 
 .app-header__theme-btn {
@@ -202,23 +198,23 @@ const toggleTheme = useToggle(isDark);
   height: 36px;
   flex-shrink: 0;
   border-radius: 10px;
-  color: #64748b;
+  color: #8B6A55;
   transition:
     color 0.2s,
     background 0.2s;
 }
 
 .app-header__github:hover {
-  color: #0f172a;
-  background: rgba(15, 23, 42, 0.06);
+  color: #3A2C24;
+  background: rgba(255, 255, 255, 0.72);
 }
 
 :global(html.dark) .app-header__github {
-  color: #94a3b8;
+  color: #8B6A55;
 }
 
 :global(html.dark) .app-header__github:hover {
-  color: #f1f5f9;
-  background: rgba(255, 255, 255, 0.08);
+  color: #3A2C24;
+  background: rgba(255, 255, 255, 0.72);
 }
 </style>

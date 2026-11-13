@@ -1,0 +1,829 @@
+<template>
+  <el-dialog
+    :model-value="modelValue"
+    width="980px"
+    top="4vh"
+    append-to-body
+    destroy-on-close
+    :class="['atr-orders-dialog', 'lp-scan-dialog', 'lp-glass-dialog']"
+    @update:model-value="emit('update:modelValue', $event)"
+    @opened="emit('opened')"
+    @closed="emit('closed')"
+  >
+    <template #header>
+      <div class="lp-scan-dialog__title">
+        <div class="lp-scan-dialog__title-main">
+          <span>扫描信息</span>
+          <span v-if="data?.generatedAt" class="lp-scan-dialog__gen">
+            {{ data.generatedAt }}（Asia/Shanghai）
+          </span>
+        </div>
+        <el-button size="small" :loading="loading" @click="emit('refresh')">刷新</el-button>
+      </div>
+    </template>
+
+    <div v-loading="loading" class="lp-scan">
+      <div v-if="error" class="lp-scan-banner lp-scan-banner--error">{{ error }}</div>
+      <template v-else-if="data">
+        <p v-if="data.note" class="lp-scan-note">{{ data.note }}</p>
+
+        <div class="lp-scan-status">
+          <div class="lp-scan-stat">
+            <span class="lp-scan-stat__label">循环</span>
+            <span class="lp-scan-stat__value">
+              <el-tag size="small" :type="loopTagType" effect="plain">{{ loopLabel }}</el-tag>
+            </span>
+          </div>
+          <div class="lp-scan-stat">
+            <span class="lp-scan-stat__label">最近一轮</span>
+            <span class="lp-scan-stat__value">
+              {{ header.lastLoopAt || '—' }}
+              <em v-if="header.lastLoopAgeSec != null">{{ scanAge(header.lastLoopAgeSec) }}</em>
+            </span>
+          </div>
+          <div class="lp-scan-stat">
+            <span class="lp-scan-stat__label">间隔</span>
+            <span class="lp-scan-stat__value">
+              {{ header.loopIntervalSec ? `约 ${header.loopIntervalSec} 秒` : '—' }}
+            </span>
+          </div>
+          <div class="lp-scan-stat">
+            <span class="lp-scan-stat__label">策略</span>
+            <span class="lp-scan-stat__value lp-scan-stat__value--ellipsis" :title="header.strategyId || ''">
+              {{ strategyLabel }}
+            </span>
+          </div>
+          <div class="lp-scan-stat">
+            <span class="lp-scan-stat__label">现金 / 权益</span>
+            <span class="lp-scan-stat__value lp-scan-stat__value--num">
+              {{ formatMoney(header.cash) }} / {{ formatMoney(header.equity) }}
+            </span>
+          </div>
+          <div class="lp-scan-stat">
+            <span class="lp-scan-stat__label">持仓 / 挂单</span>
+            <span class="lp-scan-stat__value lp-scan-stat__value--num">
+              {{ header.openSleeves ?? 0 }} / {{ header.pendingCount ?? 0 }}
+            </span>
+          </div>
+        </div>
+
+        <div class="lp-scan-kline">
+          <div class="lp-scan-kline__card">
+            <div class="lp-scan-kline__head">
+              <strong>已收盘 4h</strong>
+              <el-tag v-if="klines.anyStale4h" size="small" type="danger" effect="plain">偏旧</el-tag>
+              <el-tag v-else size="small" type="success" effect="plain">新鲜</el-tag>
+            </div>
+            <div class="lp-scan-kline__body">
+              {{ klines.lastClosed4hOpen || '—' }} 开
+              <span class="lp-scan-kline__sep">→</span>
+              {{ klines.lastClosed4hClose || '—' }} 收
+              <span class="lp-scan-kline__next">下一根 {{ klines.next4hClose || '—' }} 收盘</span>
+            </div>
+          </div>
+          <div class="lp-scan-kline__card">
+            <div class="lp-scan-kline__head">
+              <strong>已收盘 5m</strong>
+              <el-tag v-if="klines.anyStale5m" size="small" type="danger" effect="plain">偏旧</el-tag>
+              <el-tag v-else size="small" type="success" effect="plain">新鲜</el-tag>
+            </div>
+            <div class="lp-scan-kline__body">
+              {{ klines.lastClosed5mOpen || '—' }} 开
+              <span class="lp-scan-kline__sep">→</span>
+              {{ klines.lastClosed5mClose || '—' }} 收
+              <span class="lp-scan-kline__next">下一根 {{ klines.next5mClose || '—' }} 收盘</span>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="header.lastError" class="lp-scan-banner lp-scan-banner--error">错误：{{ header.lastError }}</div>
+        <div v-else-if="header.lastEvent && header.lastEvent !== 'ok'" class="lp-scan-banner">
+          上次事件：{{ header.lastEvent }}
+        </div>
+
+        <section class="lp-scan-sec">
+          <div class="lp-scan-sec__head">
+            <h3>4h 收盘评估</h3>
+            <p>只在已收盘的 4h 上判断开多规则，按收盘时间从近到远。</p>
+          </div>
+          <div v-if="!closes.length" class="lp-scan-empty">暂无 4h 评估记录</div>
+          <article v-for="c in closes" :key="c.asOf" class="lp-scan-close">
+            <div class="lp-scan-close__head">
+              <div class="lp-scan-close__when">
+                <strong>{{ c.asOf || '—' }} 收盘</strong>
+                <span v-if="c.barOpen">K线 {{ c.barOpen }}–{{ c.asOf }}</span>
+              </div>
+              <div class="lp-scan-close__chips">
+                <el-tag size="small" effect="plain" :type="c.matchCount ? 'success' : 'info'">
+                  符合 {{ c.matchCount ?? 0 }}
+                </el-tag>
+                <el-tag size="small" effect="plain" type="danger">不符合 {{ c.noMatchCount ?? 0 }}</el-tag>
+                <el-tag v-if="c.skipCount" size="small" effect="plain" type="warning">跳过 {{ c.skipCount }}</el-tag>
+                <el-tag v-if="c.missingCount" size="small" effect="plain" type="warning">缺失 {{ c.missingCount }}</el-tag>
+              </div>
+              <span v-if="c.scannedAtFrom" class="lp-scan-close__scanned">
+                扫描于 {{ c.scannedAtFrom }}<template v-if="c.scannedAtTo && c.scannedAtTo !== c.scannedAtFrom">–{{ String(c.scannedAtTo).slice(11) }}</template>
+              </span>
+            </div>
+            <div v-if="!(c.coins || []).length" class="lp-scan-empty lp-scan-empty--tight">这一根没有币种结果</div>
+            <ul v-else class="lp-scan-coins">
+              <li v-for="row in c.coins" :key="(row.instId || row.symbol) + (row.result || '')" class="lp-scan-coin" :class="'is-' + scanResultKind(row.result)">
+                <div class="lp-scan-coin__top">
+                  <span class="lp-scan-coin__sym">{{ row.symbol || shortInst(row.instId) }}</span>
+                  <span class="lp-scan-chip" :class="'is-' + scanResultKind(row.result)">{{ row.resultText || resultFallback(row.result) }}</span>
+                </div>
+                <p class="lp-scan-coin__reason">{{ tidyReason(row.reason) }}</p>
+              </li>
+            </ul>
+          </article>
+        </section>
+
+        <section class="lp-scan-sec">
+          <div class="lp-scan-sec__head">
+            <h3>挂单中的 Y15 限价</h3>
+          </div>
+          <div v-if="!pending.length" class="lp-scan-empty">当前没有挂着的限价单</div>
+          <div v-else class="lp-scan-cards">
+            <article v-for="row in pending" :key="(row.instId || row.symbol) + String(row.limitPx)" class="lp-scan-card">
+              <div class="lp-scan-card__top">
+                <strong>{{ row.symbol || shortInst(row.instId) }}</strong>
+                <span class="lp-scan-chip is-info">{{ row.sleeve || 'Y15' }}</span>
+                <el-tag
+                  size="small"
+                  effect="plain"
+                  :type="row.touchedLimit ? 'success' : (row.approachedLimit ? 'warning' : 'info')"
+                >
+                  {{ row.touchedLimit ? '已触及限价' : (row.approachedLimit ? '已接近限价' : '尚未接近') }}
+                </el-tag>
+              </div>
+              <div class="lp-scan-metrics">
+                <div><span>限价</span><b>{{ formatPx(row.limitPx) }}</b></div>
+                <div><span>现价</span><b>{{ formatPx(row.lastPx) }}</b></div>
+                <div><span>距限价</span><b>{{ row.distanceText || '—' }}</b></div>
+                <div><span>到期</span><b>{{ row.windowEnd || '—' }}</b></div>
+                <div><span>还剩</span><b>{{ scanRemain(row) }}</b></div>
+              </div>
+              <p v-if="row.note" class="lp-scan-card__note">{{ row.note }}</p>
+            </article>
+          </div>
+        </section>
+
+        <section class="lp-scan-sec">
+          <div class="lp-scan-sec__head">
+            <h3>持仓出场监控</h3>
+          </div>
+          <div v-if="!opens.length" class="lp-scan-empty">
+            当前没有持仓在监控止损/止盈。
+            <span v-if="lastCloseAction">最近平仓：{{ lastCloseAction.ts }} {{ lastCloseAction.reason }}</span>
+          </div>
+          <div v-else class="lp-scan-cards">
+            <article v-for="row in opens" :key="(row.instId || row.symbol) + String(row.sleeve)" class="lp-scan-card">
+              <div class="lp-scan-card__top">
+                <strong>{{ row.symbol || shortInst(row.instId) }}</strong>
+                <span class="lp-scan-chip is-info">{{ row.sleeve || '—' }}</span>
+                <el-tag size="small" effect="plain" :type="row.touched ? 'danger' : 'info'">
+                  {{ row.touched ? '已触及出场价' : '未触及止损/止盈' }}
+                </el-tag>
+              </div>
+              <div class="lp-scan-metrics">
+                <div><span>开仓价</span><b>{{ formatPx(row.openPrice) }}</b></div>
+                <div><span>现价</span><b>{{ formatPx(row.lastPx) }}</b></div>
+                <div><span>止损</span><b>{{ formatPx(row.stop) }}</b></div>
+                <div><span>止盈</span><b>{{ row.tp != null ? formatPx(row.tp) : '无固定止盈' }}</b></div>
+              </div>
+              <p v-if="row.note" class="lp-scan-card__note">{{ row.note }}</p>
+            </article>
+          </div>
+        </section>
+
+        <section class="lp-scan-sec">
+          <div class="lp-scan-sec__head">
+            <h3>近期成交 / 放弃 / 异常</h3>
+          </div>
+          <div v-if="!recentActions.length" class="lp-scan-empty lp-scan-empty--compact">窗口内没有成交、放弃或告警</div>
+          <ol v-else class="lp-scan-timeline">
+            <li v-for="(a, i) in recentActions" :key="i" :class="'is-' + scanActionKind(a.kind)">
+              <span class="lp-scan-timeline__time">{{ a.ts }}</span>
+              <el-tag size="small" effect="plain" :type="scanActionType(a.kind)">{{ scanActionLabel(a.kind) }}</el-tag>
+              <span class="lp-scan-timeline__text">
+                {{ a.instId ? shortInst(a.instId) : '' }}
+                {{ a.sleeve || '' }}
+                {{ a.reason }}
+              </span>
+            </li>
+          </ol>
+        </section>
+
+        <section class="lp-scan-sec">
+          <div class="lp-scan-sec__head">
+            <h3>近几轮扫描</h3>
+            <p class="lp-scan-sec__hint">每条约 1 分钟一轮，用来确认循环还在跑。多数轮次只巡检持仓、挂单和 5m 触及。</p>
+          </div>
+          <div v-if="!loops.length" class="lp-scan-empty">还没有巡检记录</div>
+          <ol v-else class="lp-scan-timeline lp-scan-timeline--loops">
+            <li v-for="(a, i) in loops" :key="i">
+              <span class="lp-scan-timeline__time">{{ a.ts }}</span>
+              <span class="lp-scan-timeline__text">{{ a.summary }}</span>
+            </li>
+          </ol>
+        </section>
+      </template>
+      <div v-else class="lp-scan-empty">暂无扫描数据</div>
+    </div>
+  </el-dialog>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue';
+
+type ScanAction = {
+  ts?: string;
+  kind?: string;
+  instId?: string | null;
+  sleeve?: string | null;
+  reason?: string;
+};
+
+const props = defineProps<{
+  modelValue: boolean;
+  data?: any;
+  loading?: boolean;
+  error?: string;
+  variant?: string;
+}>();
+
+const emit = defineEmits<{
+  'update:modelValue': [boolean];
+  refresh: [];
+  opened: [];
+  closed: [];
+}>();
+
+const header = computed(() => props.data?.header || {});
+const klines = computed(() => props.data?.klines || {});
+const closes = computed(() => props.data?.closes || []);
+const pending = computed(() => props.data?.pending || []);
+const opens = computed(() => props.data?.opens || []);
+const LOOP_DISPLAY_LIMIT = 5;
+const loops = computed(() => {
+  const rows = Array.isArray(props.data?.loops) ? props.data.loops : [];
+  return rows.slice(0, LOOP_DISPLAY_LIMIT);
+});
+
+const recentActions = computed(() => {
+  const rows = (props.data?.actions ?? []) as ScanAction[];
+  return rows.filter((a) =>
+    ['open', 'close', 'abandon', 'warn', 'skip', 'arm_nc', 'arm_y15'].includes(String(a.kind || '')),
+  );
+});
+
+const lastCloseAction = computed(() => recentActions.value.find((a) => a.kind === 'close') || null);
+
+const loopLabel = computed(() => {
+  if (header.value.loopAlive) return '循环正常';
+  if (header.value.running) return '循环可能卡住';
+  return '未运行';
+});
+
+const loopTagType = computed(() => {
+  if (header.value.loopAlive) return 'success';
+  if (header.value.running) return 'warning';
+  return 'info';
+});
+
+const strategyLabel = computed(() => {
+  const id = String(header.value.strategyId || '');
+  if (!id) return '—';
+  if (id.includes('NC_Y15') || id.includes('SHARE100')) return 'NC+Y15 合仓';
+  return id.length > 28 ? `${id.slice(0, 26)}…` : id;
+});
+
+function formatMoney(v: unknown): string {
+  const n = Number(v);
+  if (v == null || v === '' || !Number.isFinite(n)) return '—';
+  return n.toFixed(2);
+}
+
+function formatPx(v: unknown): string {
+  const n = Number(v);
+  if (v == null || v === '' || !Number.isFinite(n)) return '—';
+  if (Math.abs(n) >= 1) return n.toFixed(4).replace(/\.?0+$/, '') || '0';
+  return n.toFixed(6).replace(/\.?0+$/, '') || '0';
+}
+
+function shortInst(instId: unknown): string {
+  return String(instId ?? '').replace(/-USDT-SWAP$/i, '') || '—';
+}
+
+function scanAge(sec: number | null | undefined): string {
+  if (sec == null || !Number.isFinite(Number(sec))) return '';
+  const s = Math.max(0, Math.floor(Number(sec)));
+  if (s < 60) return `${s} 秒前`;
+  if (s < 3600) return `${Math.floor(s / 60)} 分${s % 60 ? s % 60 + ' 秒' : ''}前`;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return `${h} 小时${m ? m + ' 分' : ''}前`;
+}
+
+function scanRemain(row: any): string {
+  if (row?.remainSec == null) return '—';
+  const s = Math.max(0, Number(row.remainSec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const bars = row.remain4hBars;
+  const t = h ? `${h} 小时${m ? m + ' 分' : ''}` : `${m} 分`;
+  return bars != null ? `${t}（约 ${bars} 根 4h）` : t;
+}
+
+function scanResultKind(result?: string): string {
+  if (result === 'signal_long' || result === 'arm_nc' || result === 'arm_y15') return 'good';
+  if (result === 'no_long') return 'bad';
+  if (result === 'margin' || result === 'cash') return 'danger';
+  if (result === 'missing') return 'warn';
+  return 'warn';
+}
+
+function resultFallback(result?: string): string {
+  const map: Record<string, string> = {
+    signal_long: '符合开多',
+    no_long: '不符合',
+    margin: '保证金不足',
+    cash: '保证金不足',
+    missing: '数据不足',
+    skip: '已处理跳过',
+    overlap: '重叠减仓或跳过',
+    arm_nc: '已挂 NC',
+    arm_y15: '已挂 Y15',
+  };
+  return map[String(result || '')] || '其他';
+}
+
+function scanActionType(kind?: string): 'success' | 'info' | 'warning' | 'danger' {
+  if (kind === 'open' || kind === 'arm_nc' || kind === 'arm_y15') return 'success';
+  if (kind === 'close') return 'warning';
+  if (kind === 'abandon' || kind === 'warn' || kind === 'skip') return 'danger';
+  return 'info';
+}
+
+function scanActionKind(kind?: string): string {
+  if (kind === 'open' || kind === 'arm_nc' || kind === 'arm_y15') return 'good';
+  if (kind === 'close') return 'warn';
+  if (kind === 'abandon' || kind === 'warn' || kind === 'skip') return 'danger';
+  return 'info';
+}
+
+function scanActionLabel(kind?: string): string {
+  const map: Record<string, string> = {
+    open: '成交开仓',
+    close: '平仓',
+    abandon: '放弃',
+    warn: '告警',
+    skip: '跳过',
+    arm_nc: '挂 NC',
+    arm_y15: '挂 Y15',
+    lifecycle: '启停',
+  };
+  return map[String(kind || '')] || String(kind || '事件');
+}
+
+function tidyReason(reason?: string): string {
+  const raw = String(reason || '').trim();
+  if (!raw) return '—';
+  const parts = raw
+    .split(/[；;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const p of parts) {
+    if (seen.has(p)) continue;
+    seen.add(p);
+    unique.push(p);
+  }
+  return unique.join('；') || '—';
+}
+</script>
+
+<style scoped>
+.lp-scan-dialog__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding-right: 28px;
+}
+.lp-scan-dialog__title-main {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+.lp-scan-dialog__gen {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lp-scan {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--el-text-color-regular);
+  --okx-rise: #0ecb81;
+  --okx-fall: #f5465c;
+}
+.lp-scan-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--el-text-color-secondary);
+}
+.lp-scan-status {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 14px 16px;
+  padding: 16px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.55);
+  box-shadow: 0 8px 20px rgba(90, 58, 36, 0.06);
+}
+.lp-scan-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.lp-scan-stat__label {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.lp-scan-stat__value {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+  line-height: 1.5;
+}
+.lp-scan-stat__value em {
+  margin-left: 4px;
+  font-style: normal;
+  font-weight: 400;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.lp-scan-stat__value--num {
+  font-variant-numeric: tabular-nums;
+}
+.lp-scan-stat__value--ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lp-scan-kline {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.lp-scan-kline__card {
+  padding: 14px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.55);
+  box-shadow: 0 8px 20px rgba(90, 58, 36, 0.06);
+  min-width: 0;
+}
+.lp-scan-kline__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.lp-scan-kline__head strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+.lp-scan-kline__body {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--el-text-color-regular);
+  line-height: 1.65;
+}
+.lp-scan-kline__sep {
+  margin: 0 8px;
+  color: var(--el-text-color-secondary);
+}
+.lp-scan-kline__next {
+  display: inline-block;
+  margin-left: 12px;
+  color: var(--el-text-color-secondary);
+}
+.lp-scan-banner {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  line-height: 1.6;
+  word-break: break-word;
+}
+.lp-scan-banner--error {
+  color: var(--okx-fall);
+  background: color-mix(in srgb, var(--okx-fall) 10%, transparent);
+}
+.lp-scan-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.lp-scan-sec__head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+.lp-scan-sec__head p {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  line-height: 1.65;
+}
+.lp-scan-sec__hint {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--el-text-color-secondary);
+}
+.lp-scan-empty {
+  padding: 8px 14px;
+  text-align: center;
+  color: var(--el-text-color-secondary);
+  background: rgba(255, 255, 255, 0.45);
+  border: 1px dashed rgba(224, 200, 176, 0.45);
+  border-radius: 12px;
+  line-height: 1.5;
+  font-size: 12px;
+}
+.lp-scan-empty--tight {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+.lp-scan-empty--compact {
+  padding: 6px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.lp-scan-close {
+  padding: 16px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.5);
+  box-shadow: 0 8px 20px rgba(90, 58, 36, 0.06);
+}
+.lp-scan-close + .lp-scan-close {
+  margin-top: 0;
+}
+.lp-scan-close__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-bottom: 14px;
+}
+.lp-scan-close__when {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.lp-scan-close__when strong {
+  font-size: 13px;
+  color: var(--el-text-color-primary);
+}
+.lp-scan-close__when span,
+.lp-scan-close__scanned {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.lp-scan-close__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+.lp-scan-coins {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.lp-scan-coin {
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  background: var(--el-fill-color-blank);
+  border-left-width: 3px;
+}
+.lp-scan-coin.is-good {
+  border-left-color: var(--okx-rise);
+  background: color-mix(in srgb, var(--okx-rise) 8%, var(--el-bg-color));
+}
+.lp-scan-coin.is-bad {
+  border-left-color: var(--okx-fall);
+}
+.lp-scan-coin.is-danger {
+  border-left-color: var(--okx-fall);
+  background: color-mix(in srgb, var(--okx-fall) 8%, var(--el-bg-color));
+}
+.lp-scan-coin.is-warn {
+  border-left-color: #e6a23c;
+}
+.lp-scan-coin__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.lp-scan-coin__sym {
+  font-weight: 700;
+  color: var(--el-text-color-primary);
+  letter-spacing: 0.02em;
+}
+.lp-scan-coin__reason {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+  word-break: break-word;
+}
+.lp-scan-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--el-fill-color);
+  color: var(--el-text-color-regular);
+}
+.lp-scan-chip.is-good {
+  background: color-mix(in srgb, var(--okx-rise) 16%, transparent);
+  color: var(--okx-rise);
+}
+.lp-scan-chip.is-bad {
+  background: color-mix(in srgb, var(--okx-fall) 14%, transparent);
+  color: var(--okx-fall);
+}
+.lp-scan-chip.is-danger {
+  background: color-mix(in srgb, var(--okx-fall) 18%, transparent);
+  color: var(--okx-fall);
+}
+.lp-scan-chip.is-warn {
+  background: color-mix(in srgb, #e6a23c 18%, transparent);
+  color: #e6a23c;
+}
+.lp-scan-chip.is-info {
+  background: var(--el-fill-color);
+  color: var(--el-text-color-regular);
+}
+.lp-scan-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.lp-scan-card {
+  padding: 16px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.55);
+  box-shadow: 0 8px 20px rgba(90, 58, 36, 0.06);
+}
+.lp-scan-card__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.lp-scan-card__top strong {
+  font-size: 14px;
+  color: var(--el-text-color-primary);
+}
+.lp-scan-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px 28px;
+}
+.lp-scan-metrics div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.lp-scan-metrics span {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.lp-scan-metrics b {
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--el-text-color-primary);
+  word-break: break-word;
+}
+.lp-scan-card__note {
+  margin: 12px 0 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--el-text-color-secondary);
+}
+.lp-scan-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  /* No inner scrollbar: only the dialog body may scroll. Five scan rows fit without a bar. */
+  max-height: none;
+  overflow: visible;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.5);
+}
+.lp-scan-timeline li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 14px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--el-border-color-extra-light);
+  line-height: 1.6;
+}
+.lp-scan-timeline li:last-child {
+  border-bottom: 0;
+}
+.lp-scan-timeline__time {
+  flex: 0 0 150px;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.lp-scan-timeline__text {
+  flex: 1 1 220px;
+  min-width: 0;
+  word-break: break-word;
+}
+.lp-scan-timeline--loops li {
+  padding: 12px 16px;
+}
+
+@media (max-width: 900px) {
+  .lp-scan-status {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lp-scan-kline,
+  .lp-scan-coins {
+    grid-template-columns: 1fr;
+  }
+  .lp-scan-close__chips {
+    margin-left: 0;
+  }
+}
+</style>
+
+<style>
+.lp-scan-dialog {
+  width: min(980px, 94vw) !important;
+  max-width: 94vw;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  /* Glass chrome (frost, blur, border, shadow) is applied globally in glass-theme.less */
+}
+.lp-scan-dialog .el-dialog__body {
+  padding: 12px 24px 24px;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow: auto;
+}
+.lp-scan-dialog .el-dialog__header {
+  margin-right: 0;
+  padding: 18px 24px 14px;
+  flex: 0 0 auto;
+}
+</style>
