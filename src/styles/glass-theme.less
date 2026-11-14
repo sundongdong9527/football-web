@@ -1,0 +1,1043 @@
+/* Global frosted-glass workbench theme. Loaded for the whole app. */
+
+:root {
+  --lp-coral: #3AAF9A;
+  --lp-peach: #7DCEC0;
+  --lp-teal: #3FBFAB;
+  --lp-ink: #3A2C24;
+  --lp-muted: #8B6A55;
+  --lp-line: rgba(255, 255, 255, 0.66);
+  --lp-glass: rgba(255, 250, 245, 0.40);
+  --lp-glass-shell: rgba(255, 250, 245, 0.46);
+  --lp-glass-strong: rgba(255, 250, 245, 0.70);
+  --lp-warm-fallback: #e8d0b4;
+  --okx-rise: #2EAE96;
+  --okx-fall: #EE7C68;
+
+  --el-color-primary: #3AAF9A;
+  --el-color-primary-light-3: #6bc4b3;
+  --el-color-primary-light-5: #8ed4c6;
+  --el-color-primary-light-7: #b6e5db;
+  --el-color-primary-light-8: #d0eee8;
+  --el-color-primary-light-9: #e8f7f4;
+  --el-color-primary-dark-2: #2e8f7c;
+  --el-color-success: #2EAE96;
+  --el-color-warning: #F07D58;
+  --el-color-danger: #EE7C68;
+  --el-text-color-primary: #3A2C24;
+  --el-text-color-regular: #5a4e45;
+  --el-text-color-secondary: #8B6A55;
+  --el-text-color-placeholder: #a8988c;
+  --el-border-color: rgba(224, 200, 176, 0.45);
+  --el-border-color-light: rgba(224, 200, 176, 0.35);
+  --el-border-color-lighter: rgba(224, 200, 176, 0.25);
+  --el-fill-color-blank: rgba(255, 252, 248, 0.50);
+  --el-fill-color-light: rgba(255, 250, 244, 0.50);
+  --el-fill-color-lighter: rgba(255, 250, 244, 0.42);
+  --el-fill-color-extra-light: rgba(255, 250, 244, 0.36);
+  --el-bg-color: transparent;
+  --el-bg-color-overlay: rgba(255, 250, 245, 0.72);
+  --el-mask-color: rgba(60, 40, 28, 0.28);
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  color: var(--lp-ink);
+  background-color: var(--lp-warm-fallback) !important;
+  font-family: "Avenir Next", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  overflow: hidden; /* one inner scroller only; no fat page-level bar */
+}
+
+/* Viewport-fixed warm interior: stays put when any page scrolls. */
+#app::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(255, 244, 230, 0.16) 0%, rgba(232, 196, 160, 0.10) 100%),
+    url('@/assets/images/warm-interior.jpg') center / cover no-repeat;
+}
+
+#app > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* ---------- Cards ---------- */
+.el-card {
+  --el-card-bg-color: transparent;
+  position: relative;
+  isolation: isolate;
+  background: transparent !important;
+  border: 1px solid var(--lp-line) !important;
+  border-radius: 24px !important;
+  box-shadow: 0 10px 28px rgba(90, 58, 36, 0.08);
+  overflow: hidden;
+}
+
+/* Frost lives on a pseudo, not on the overflow:hidden box. Chromium
+   drops backdrop-filter when both are on the same element. */
+.el-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--lp-glass);
+  backdrop-filter: blur(18px) saturate(1.15);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+}
+
+.el-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+.el-card__header {
+  border-bottom-color: rgba(255, 255, 255, 0.45);
+  color: var(--lp-ink);
+}
+
+/* ---------- Dialogs / message boxes (teleported to body) ---------- */
+/* Overlay is only a light veil. Do not put backdrop-filter here: the dialog
+   is a child of the overlay, and a filter on the parent would hide the
+   wallpaper from the dialog frost. overflow:hidden keeps a single scroller
+   on the dialog body (Element Plus defaults overflow:auto on both overlay
+   and overlay-dialog, which stacked with the body and inner lists). */
+.el-overlay {
+  background-color: rgba(60, 40, 28, 0.28) !important;
+  overflow: hidden !important;
+}
+
+.el-overlay-dialog {
+  overflow: hidden !important;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 4vh 16px;
+  box-sizing: border-box;
+}
+
+.el-dialog,
+.el-overlay-dialog .el-dialog,
+.el-dialog.lp-glass-dialog,
+.el-dialog.lp-scan-dialog,
+.el-dialog.atr-orders-dialog,
+.el-dialog.atr-chart-dialog,
+.el-dialog.atr-help-dialog,
+.el-dialog.rally-progress-dialog,
+.el-message-box {
+  --el-dialog-bg-color: transparent;
+  position: relative;
+  isolation: isolate;
+  background: transparent !important;
+  border-radius: 28px !important;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow:
+    0 28px 72px rgba(80, 50, 30, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  margin: 0 auto !important;
+  max-height: 100%;
+}
+
+/* Frost lives on a pseudo, not on the overflow:hidden box. Chromium
+   drops backdrop-filter when both are on the same element. */
+.el-dialog::before,
+.el-overlay-dialog .el-dialog::before,
+.el-dialog.lp-glass-dialog::before,
+.el-dialog.lp-scan-dialog::before,
+.el-dialog.atr-orders-dialog::before,
+.el-dialog.atr-chart-dialog::before,
+.el-dialog.atr-help-dialog::before,
+.el-dialog.rally-progress-dialog::before,
+.el-message-box::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--lp-glass-strong);
+  backdrop-filter: blur(28px) saturate(1.2);
+  -webkit-backdrop-filter: blur(28px) saturate(1.2);
+}
+
+.el-dialog > *,
+.el-message-box > * {
+  position: relative;
+  z-index: 1;
+}
+
+.el-dialog__header,
+.el-dialog__body,
+.el-dialog__footer,
+.el-message-box__header,
+.el-message-box__content,
+.el-message-box__btns {
+  background: transparent;
+}
+
+.el-dialog__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.el-dialog__title,
+.el-message-box__title {
+  color: var(--lp-ink) !important;
+  font-weight: 650;
+}
+
+.el-dialog__headerbtn .el-dialog__close {
+  color: var(--lp-muted);
+}
+
+.el-drawer {
+  background: var(--lp-glass-strong) !important;
+  backdrop-filter: blur(28px) saturate(1.2);
+  -webkit-backdrop-filter: blur(28px) saturate(1.2);
+}
+
+/* ---------- Poppers, pickers, dropdowns ---------- */
+.el-popper,
+.el-picker-panel,
+.el-select-dropdown,
+.el-dropdown-menu,
+.el-autocomplete-suggestion,
+.el-popconfirm,
+.el-tooltip__popper {
+  background: rgba(255, 253, 250, 0.97) !important;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.7) !important;
+  border-radius: 14px !important;
+  color: var(--lp-ink);
+  box-shadow: 0 12px 32px rgba(90, 58, 36, 0.12);
+}
+
+/* Table/header overflow tips must stay readable and unclipped.
+   Glass theme sets --el-bg-color: transparent, so Element's dark tooltip
+   text (color: var(--el-bg-color)) was invisible on the forced light panel. */
+.el-popper.is-dark,
+.el-popper.is-light,
+.el-tooltip__popper,
+.el-popper.lp-overflow-tooltip,
+.lp-overflow-tooltip {
+  z-index: 6000 !important;
+  max-width: min(520px, calc(100vw - 24px)) !important;
+  overflow: visible !important;
+  background: rgba(255, 253, 250, 0.98) !important;
+  color: #3A2C24 !important;
+  white-space: normal !important;
+  word-break: break-word !important;
+  line-height: 1.5 !important;
+  padding: 8px 12px !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  pointer-events: auto;
+}
+
+.el-popper.is-dark .el-popper__arrow::before,
+.el-popper.is-light .el-popper__arrow::before,
+.el-popper.lp-overflow-tooltip .el-popper__arrow::before,
+.lp-overflow-tooltip .el-popper__arrow::before {
+  background: rgba(255, 253, 250, 0.98) !important;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+}
+
+.el-table .lp-overflow-tip,
+.el-table .cell .lp-overflow-tip {
+  display: block;
+  width: 100%;
+}
+
+/* Let OverflowTip own the ellipsis; inner links/buttons must not clip first
+   or the tip cannot detect overflow. */
+.lp-overflow-tip .okx-inst-link,
+.lp-overflow-tip .okx-book-name-link,
+.lp-overflow-tip .app-header__title,
+.lp-overflow-tip .app-header__subtitle,
+.lp-overflow-tip .app-header__link {
+  max-width: 100%;
+  overflow: visible;
+  text-overflow: unset;
+}
+
+
+.el-picker-panel__footer {
+  background: transparent !important;
+}
+
+.el-date-range-picker__content,
+.el-picker-panel__body,
+.el-picker-panel__content {
+  background: transparent;
+}
+
+/* ---------- Tables ---------- */
+.el-table {
+  --el-table-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  --el-table-header-bg-color: rgba(255, 252, 248, 0.82);
+  --el-table-row-hover-bg-color: rgba(255, 244, 234, 0.7);
+  --el-table-border-color: rgba(224, 200, 176, 0.35);
+  --el-table-text-color: var(--lp-ink);
+  background: transparent !important;
+}
+
+.el-table th.el-table__cell {
+  color: var(--lp-muted);
+  font-weight: 600;
+  background: rgba(255, 252, 248, 0.82) !important;
+  white-space: nowrap;
+}
+
+.el-table th.el-table__cell .cell {
+  white-space: nowrap;
+  word-break: keep-all;
+}
+
+.el-table td.el-table__cell {
+  background: transparent !important;
+}
+
+.el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell {
+  background: rgba(255, 250, 244, 0.55) !important;
+}
+
+/* ---------- Tabs, tags, pagination, inputs ---------- */
+.el-tabs__item {
+  color: var(--lp-muted);
+}
+
+.el-tabs__item.is-active {
+  color: var(--lp-ink);
+}
+
+.el-tabs__active-bar {
+  background-color: var(--lp-coral);
+}
+
+.el-pagination.is-background .el-pager li.is-active {
+  background-color: var(--lp-coral) !important;
+}
+
+.el-input__wrapper,
+.el-select__wrapper,
+.el-textarea__inner,
+.el-range-editor.el-input__wrapper {
+  background-color: rgba(255, 255, 255, 0.82) !important;
+  box-shadow: 0 0 0 1px rgba(224, 200, 176, 0.45) inset !important;
+}
+
+.el-button--primary {
+  --el-button-bg-color: var(--lp-coral);
+  --el-button-border-color: var(--lp-coral);
+  --el-button-hover-bg-color: #e9a08c;
+  --el-button-hover-border-color: #e9a08c;
+}
+
+.el-button.is-plain,
+.el-button:not(.el-button--primary):not(.el-button--success):not(.el-button--danger):not(.el-button--warning) {
+  --el-button-bg-color: rgba(255, 255, 255, 0.75);
+}
+
+.el-tag {
+  --el-tag-bg-color: rgba(255, 255, 255, 0.75);
+  border-radius: 999px;
+}
+
+.el-loading-mask {
+  background-color: rgba(255, 250, 244, 0.55) !important;
+  backdrop-filter: blur(6px);
+}
+
+.el-message {
+  background: var(--lp-glass-strong) !important;
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 14px !important;
+}
+
+/* ---------- App shell helpers ---------- */
+.lp-app-shell,
+.landing-layout {
+  background: transparent !important;
+}
+
+/* Frost lives on ::before so backdrop-filter is not dropped by overflow. */
+.lp-app-shell {
+  --lp-frame-gap: 12px;
+}
+
+.lp-app-shell .layout-header,
+.landing-layout__header {
+  position: relative;
+  isolation: isolate;
+  margin: var(--lp-frame-gap, 12px) var(--lp-frame-gap, 12px) 0 var(--lp-frame-gap, 12px);
+  border-radius: 22px;
+  background: transparent !important;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 10px 28px rgba(90, 58, 36, 0.08);
+  overflow: visible;
+}
+
+.lp-app-shell .layout-header::before,
+.landing-layout__header::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--lp-glass);
+  backdrop-filter: blur(18px) saturate(1.15);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+}
+
+.lp-app-shell .layout-header > *,
+.landing-layout__header > * {
+  position: relative;
+  z-index: 1;
+}
+
+.lp-app-shell .left-menu {
+  position: relative;
+  isolation: isolate;
+  width: 228px;
+  margin: var(--lp-frame-gap, 12px) 0 var(--lp-frame-gap, 12px) var(--lp-frame-gap, 12px);
+  height: auto !important;
+  align-self: stretch;
+  padding: 8px 0;
+  border-radius: 24px;
+  background: transparent !important;
+  border: 1px solid rgba(255, 255, 255, 0.72) !important;
+  box-shadow: 0 10px 28px rgba(90, 58, 36, 0.08);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  box-sizing: border-box;
+}
+
+.lp-app-shell .left-menu::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--lp-glass);
+  backdrop-filter: blur(18px) saturate(1.15);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+}
+
+.lp-app-shell .left-menu > * {
+  position: relative;
+  z-index: 1;
+}
+
+.lp-app-shell .main-content {
+  background: transparent;
+  padding: var(--lp-frame-gap, 12px) !important;
+  box-sizing: border-box;
+}
+
+
+/* Thin, glass-matched scrollbars (Firefox + Chromium). */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(138, 124, 114, 0.55) rgba(255, 248, 240, 0.2);
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-track {
+  background: rgba(255, 248, 240, 0.2);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: rgba(138, 124, 114, 0.45);
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(224, 122, 95, 0.7);
+}
+
+.el-scrollbar__bar.is-vertical,
+.el-scrollbar__bar.is-horizontal {
+  width: 6px;
+}
+
+.el-scrollbar__bar.is-horizontal {
+  height: 6px;
+  width: auto;
+}
+
+.el-scrollbar__thumb {
+  background-color: rgba(138, 124, 114, 0.45) !important;
+  border-radius: 999px;
+}
+
+.el-scrollbar__thumb:hover {
+  background-color: rgba(224, 122, 95, 0.7) !important;
+}
+
+.el-table__body-wrapper,
+.el-dialog__body,
+.el-drawer__body,
+.el-overlay-dialog,
+.el-message-box {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(138, 124, 114, 0.55) rgba(255, 248, 240, 0.2);
+}
+
+/* Shared glass dashboard building blocks (本地盘 / 实盘 / 回测对照) */
+.lp-glass-page {
+  color: var(--lp-ink);
+}
+
+.lp-glass-shell {
+  position: relative;
+  isolation: isolate;
+  border-radius: 36px;
+  padding: 26px 26px 22px;
+  background: transparent;
+  border: 1px solid var(--lp-line);
+  box-shadow:
+    0 24px 60px rgba(92, 58, 32, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+.lp-glass-shell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--lp-glass-shell);
+  backdrop-filter: blur(28px) saturate(1.25);
+  -webkit-backdrop-filter: blur(28px) saturate(1.25);
+}
+
+.lp-glass-shell > * {
+  position: relative;
+  z-index: 1;
+}
+
+.lp-glass-shell--lower {
+  border-radius: 32px;
+  padding: 18px 20px 16px;
+  min-height: 0;
+  flex: 0 0 auto;
+}
+
+.lp-glass-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 22px;
+}
+
+.lp-glass-head__titles {
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.lp-glass-head__title {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 620;
+  letter-spacing: -0.03em;
+  color: var(--lp-ink);
+  line-height: 1.15;
+}
+
+.lp-glass-head__sub {
+  margin: 8px 0 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  color: var(--lp-muted);
+  font-size: 13px;
+}
+
+.lp-glass-head__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lp-pill-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  background: linear-gradient(180deg, #6ec9b8 0%, #2EAE96 100%);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 8px 18px;
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(46, 174, 150, 0.28);
+}
+
+.lp-pill-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.lp-pill-btn--ghost {
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--lp-ink);
+  box-shadow: none;
+}
+
+.lp-pill-btn--ghost:hover {
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.lp-pill-btn--danger {
+  background: linear-gradient(180deg, #e8a090 0%, #EE7C68 100%);
+  box-shadow: 0 6px 16px rgba(212, 116, 106, 0.28);
+}
+
+.lp-top-row {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.9fr) minmax(280px, 1.3fr) minmax(240px, 0.95fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.lp-card {
+  position: relative;
+  isolation: isolate;
+  border-radius: 28px;
+  padding: 22px 22px 18px;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 10px 28px rgba(90, 58, 36, 0.08);
+  min-width: 0;
+}
+
+.lp-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--lp-glass);
+  backdrop-filter: blur(18px) saturate(1.15);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+}
+
+.lp-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+.lp-card--hero,
+.lp-card--equity {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.lp-hero-refresh {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid rgba(58, 175, 154, 0.35);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  color: #3AAF9A;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(58, 175, 154, 0.12);
+}
+
+.lp-hero-refresh:hover:not(:disabled) {
+  background: rgba(58, 175, 154, 0.16);
+  border-color: #3AAF9A;
+}
+
+.lp-hero-refresh:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.lp-hero-refresh__icon {
+  display: block;
+  width: 15px;
+  height: 15px;
+}
+
+.lp-hero-refresh__icon.is-spin {
+  animation: lp-hero-refresh-spin 0.8s linear infinite;
+}
+
+@keyframes lp-hero-refresh-spin {
+  to { transform: rotate(360deg); }
+}
+
+.lp-equity-actions {
+  display: flex;
+  flex-direction: column;
+  margin-top: auto;
+  padding-top: 16px;
+}
+
+.lp-equity-actions .lp-pill-btn {
+  width: 100%;
+}
+
+.lp-card--chart {
+  display: flex;
+  flex-direction: column;
+  min-height: 280px;
+}
+
+.lp-card-kicker {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lp-ink);
+}
+
+.lp-card-hint {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--lp-muted);
+  line-height: 1.4;
+}
+
+.lp-hero-label {
+  font-size: 13px;
+  color: var(--lp-muted);
+  font-weight: 500;
+}
+
+.lp-hero-num {
+  margin-top: 6px;
+  font-size: 52px;
+  font-weight: 650;
+  letter-spacing: -0.045em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--lp-ink);
+}
+
+.lp-hero-meta {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--lp-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.lp-seg {
+  margin-top: 22px;
+  display: grid;
+  grid-template-rows: repeat(2, 18px);
+  grid-template-columns: repeat(var(--lp-seg-cols, 8), 1fr);
+  grid-auto-flow: row;
+  gap: 5px;
+  height: auto;
+}
+
+.lp-seg__tick {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: rgba(255, 244, 234, 0.85);
+  box-shadow: inset 0 0 0 1px rgba(224, 180, 150, 0.25);
+}
+
+.lp-seg__tick.is-on {
+  background: linear-gradient(180deg, #7DCEC0 0%, var(--lp-coral) 100%);
+  box-shadow: none;
+}
+
+.lp-seg-caption {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--lp-muted);
+}
+
+.lp-hero-chart {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 200px;
+  height: auto;
+  margin-top: 10px;
+}
+
+.lp-ctrl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 12px;
+}
+
+.lp-ctrl-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.45);
+}
+
+.lp-ctrl-row:last-child {
+  border-bottom: 0;
+}
+
+.lp-ctrl-row__label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lp-ink);
+}
+
+.lp-ctrl-row__value {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--lp-muted);
+}
+
+.lp-switch {
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+  background: rgba(200, 184, 170, 0.55);
+  position: relative;
+  flex-shrink: 0;
+  pointer-events: none;
+  box-shadow: inset 0 1px 2px rgba(80, 50, 30, 0.12);
+}
+
+.lp-switch > i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(80, 50, 30, 0.2);
+}
+
+.lp-switch.is-on {
+  background: linear-gradient(180deg, #7DCEC0 0%, var(--lp-coral) 100%);
+}
+
+.lp-switch.is-on > i {
+  left: auto;
+  right: 2px;
+}
+
+.lp-switch--clickable {
+  pointer-events: auto;
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  font: inherit;
+  color: inherit;
+}
+
+.lp-switch--clickable:disabled,
+.lp-switch--clickable.is-busy {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.lp-switch--clickable:focus-visible {
+  outline: 2px solid rgba(58, 175, 154, 0.7);
+  outline-offset: 2px;
+}
+
+.lp-ctrl-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--lp-muted);
+  line-height: 1.45;
+}
+
+.lp-ctrl-note--err {
+  color: var(--okx-fall, #EE7C68);
+}
+
+.lp-ctrl-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.lp-metric-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.lp-metric {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 18px 14px 16px;
+  border-radius: 26px;
+}
+
+.lp-donut {
+  width: 86px;
+  height: 86px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 4px 14px rgba(90, 58, 36, 0.08);
+}
+
+.lp-donut__hole {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: rgba(255, 252, 248, 0.92);
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--lp-ink);
+  letter-spacing: -0.03em;
+}
+
+.lp-metric__body {
+  margin-top: 12px;
+}
+
+.lp-metric__title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--lp-ink);
+}
+
+.lp-metric__caption {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--lp-muted);
+}
+
+.lp-metric__amount {
+  margin-top: 6px;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--lp-ink);
+}
+
+.lp-pill-bar {
+  align-self: center;
+  display: inline-flex;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 999px;
+  background: rgba(255, 252, 248, 0.78);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  box-shadow: 0 10px 28px rgba(90, 58, 36, 0.1);
+}
+
+.lp-pill-bar__btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--lp-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 18px;
+  border-radius: 999px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lp-pill-bar__btn.is-on {
+  background: rgba(255, 255, 255, 0.86);
+  color: var(--lp-ink);
+  box-shadow: 0 2px 8px rgba(90, 58, 36, 0.08);
+}
+
+.lp-pill-bar__badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--lp-coral);
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.okx-stats-card--wide {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 1200px) {
+  .lp-top-row,
+  .lp-metric-row {
+    grid-template-columns: 1fr;
+  }
+  .lp-hero-num {
+    font-size: 36px;
+  }
+  .lp-card--chart {
+    min-height: 240px;
+  }
+  .okx-stats-card--wide {
+    grid-column: auto;
+  }
+}

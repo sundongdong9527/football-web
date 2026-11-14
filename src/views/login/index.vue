@@ -1,73 +1,53 @@
 <template>
-  <div class="container">
-    <div class="logo">
-      <img :src="logo" width="240" />
-    </div>
-    <LoginBanner />
-    <div class="content">
-      <div class="content-inner">
-        <LoginForm />
-      </div>
-    </div>
+  <div class="login-page">
+    <section class="login-card">
+      <LoginForm />
+    </section>
   </div>
 </template>
 
 <script setup lang="ts">
-  import LoginBanner from './components/banner.vue';
-  import LoginForm from './components/login-form.vue';
-  import logo from '@/assets/icons/svg/logo.svg';
-
-  const theme = localStorage.getItem('theme');
-
-  if (theme == 'dark') {
-    document.documentElement.classList.add('dark');
-    document.body.setAttribute('arco-theme', 'dark');
-  } else {
-    document.documentElement.classList.remove('dark');
-    document.body.removeAttribute('arco-theme');
-  }
+import LoginForm from './components/login-form.vue';
 </script>
 
 <style lang="less" scoped>
-  .container {
-    display: flex;
-    height: 100vh;
+.login-page {
+  min-height: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 20px;
+  box-sizing: border-box;
+}
 
-    .banner {
-      width: 550px;
-      background: linear-gradient(163.85deg, #1d2129 0%, #00308f 100%);
-    }
+.login-card {
+  position: relative;
+  isolation: isolate;
+  width: min(420px, 100%);
+  padding: 36px 36px 32px;
+  border-radius: 32px;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  box-shadow:
+    0 24px 60px rgba(92, 58, 32, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
 
-    .content {
-      position: relative;
-      display: flex;
-      flex: 1;
-      align-items: center;
-      justify-content: center;
-      padding-bottom: 40px;
-    }
+.login-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--lp-glass-shell, rgba(255, 250, 245, 0.46));
+  backdrop-filter: blur(28px) saturate(1.25);
+  -webkit-backdrop-filter: blur(28px) saturate(1.25);
+}
 
-    .footer {
-      position: absolute;
-      right: 0;
-      bottom: 0;
-      width: 100%;
-    }
-  }
-
-  .logo {
-    position: fixed;
-    top: 24px;
-    left: 22px;
-    z-index: 1;
-    display: inline-flex;
-    align-items: center;
-
-    &-text {
-      margin-right: 4px;
-      margin-left: 4px;
-      color: var(--color-fill-1);
-      font-size: 20px;
-    }
-  }
+.login-card > :deep(*) {
+  position: relative;
+  z-index: 1;
+}
 </style>

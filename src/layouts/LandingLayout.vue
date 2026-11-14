@@ -21,13 +21,17 @@ import Header from '@/components/Header/index.vue';
   min-height: 100%;
   box-sizing: border-box;
   overflow: hidden;
+  background: transparent;
 }
 
 .landing-layout__header {
   flex-shrink: 0;
   padding: 0;
   height: 64px !important;
+  min-width: 0;
+  overflow: visible;
   box-sizing: border-box;
+  background: transparent;
 }
 
 .landing-layout__body {

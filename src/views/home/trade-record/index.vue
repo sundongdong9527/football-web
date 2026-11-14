@@ -1,5 +1,5 @@
 <template>
-  <div class="trade-record-page">
+  <div class="trade-record-page lp-glass-page">
     <!-- 详情只由下方 watch(selectedId) 拉取，避免与 @select 重复请求 -->
     <OrderListPanel
       v-model="selectedId"
@@ -7,13 +7,13 @@
       v-loading="listLoading"
       :orders="orders"
       element-loading-text="加载订单列表…"
-      element-loading-background="rgba(255,255,255,0.65)"
+      element-loading-background="rgba(255, 250, 245, 0.55)"
     />
     <div
       class="trade-record-page__chart"
       v-loading="detailLoading"
       element-loading-text="绘制 K 线…"
-      element-loading-background="rgba(255,255,255,0.55)"
+      element-loading-background="rgba(255, 250, 245, 0.55)"
     >
       <TradeKlinePanel
         v-model:bar-type="barType"
@@ -286,14 +286,13 @@ watch(
 
 <style scoped lang="less">
 .trade-record-page {
-  /* 白底 + OKX 常用二级色（与 App/Web 图表「绿涨红跌」一致） */
-  --tr-bg: #ffffff;
-  --tr-surface: #f7f8fa;
-  --tr-border: #ebedf0;
-  --tr-text: #121214;
-  --tr-muted: #707a8a;
-  --okx-rise: #0ecb81;
-  --okx-fall: #f5465c;
+  --tr-bg: transparent;
+  --tr-surface: rgba(255, 255, 255, 0.46);
+  --tr-border: rgba(224, 200, 176, 0.4);
+  --tr-text: #3c322b;
+  --tr-muted: #8a7c72;
+  --okx-rise: #3d8b7a;
+  --okx-fall: #d4746a;
   --okx-path: #576178;
 
   display: flex;
@@ -303,11 +302,14 @@ watch(
   overflow: hidden;
   background: var(--tr-bg);
   color: var(--tr-text);
+  gap: 12px;
 }
 
 .trade-record-page > :first-child {
   flex: 0 0 320px;
   max-width: 380px;
+  min-width: 0;
+  min-height: 0;
 }
 
 .trade-record-page__chart {

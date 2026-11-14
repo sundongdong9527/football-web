@@ -44,12 +44,13 @@ export default [
       title: '全部功能',
     },
     component: () => import('@/views/home/index.vue'),
-    redirect: '/app/contain',
+    redirect: '/app/okx-account',
     children: [
       {
         path: 'contain',
         name: 'contain',
         meta: {
+          hidden: true,
           title: '测试',
         },
         component: () => import('@/views/home/contain/index.vue'),
@@ -106,9 +107,17 @@ export default [
         path: 'okx-account',
         name: 'okx-account',
         meta: {
-          title: 'OKX账户',
+          title: '实盘',
         },
         component: () => import('@/views/home/okx-account/index.vue'),
+      },
+      {
+        path: 'local-paper',
+        name: 'local-paper',
+        meta: {
+          title: '本地盘',
+        },
+        component: () => import('@/views/home/local-paper/index.vue'),
       },
       {
         path: 'okx-history-sync',
@@ -117,6 +126,24 @@ export default [
           title: 'K线拉取',
         },
         component: () => import('@/views/home/okx-history-sync/index.vue'),
+      },
+      {
+        path: 'okx-history-sync/pull',
+        meta: { hidden: true, title: 'K线拉取' },
+        redirect: '/app/okx-history-sync',
+      },
+      {
+        path: 'okx-history-sync/logs',
+        meta: { hidden: true, title: 'K线拉取' },
+        redirect: '/app/okx-history-sync',
+      },
+      {
+        path: 'atr-compare',
+        name: 'atr-compare',
+        meta: {
+          title: '回测对照',
+        },
+        component: () => import('@/views/home/atr-compare/index.vue'),
       },
     ],
   },

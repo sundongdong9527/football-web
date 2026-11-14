@@ -1,5 +1,13 @@
 import { defineStore } from 'pinia';
-import { login as userLogin, logout as userLogout, getUserProfile, LoginData } from '@/api/user/index';
+import {
+  login as userLogin,
+  logout as userLogout,
+  getUserProfile,
+  setupAccount,
+  unwrapToken,
+  LoginData,
+  SetupData,
+} from '@/api/user/index';
 import { setToken, clearToken } from '@/utils/auth';
 import { UserState } from './types';
 
@@ -23,41 +31,60 @@ export const useUserStore = defineStore('user', {
     },
   },
   actions: {
-    switchRoles() {
-      return new Promise((resolve) => {
-        this.role = this.role === 'user' ? 'user' : 'admin';
-        resolve(this.role);
-      });
-    },
-    // 设置用户的信息
     setInfo(partial: Partial<UserState>) {
       this.$patch(partial);
     },
-    // 重置用户信息
     resetInfo() {
       this.$reset();
     },
-    // 获取用户信息
     async info() {
-      const result = await getUserProfile();
-      this.setInfo(result);
+      try {
+        const result: any = await getUserProfile();
+        const data = result?.data ?? result;
+        if (data) {
+          this.setInfo({
+            user_name: data.user_name || data.username,
+          });
+        }
+      } catch {
+        // 资料接口失败不影响已登录状态
+      }
     },
-    // 异步登录并存储token
+    applyAuthResult(result: any) {
+      if (result && result.result === false) {
+        const err: any = new Error(result.msg || '登录失败');
+        err.authMsg = result.msg;
+        throw err;
+      }
+      const payload = unwrapToken(result);
+      const token = payload?.token;
+      if (!token) {
+        const err: any = new Error(result?.msg || '登录失败');
+        err.authMsg = result?.msg;
+        throw err;
+      }
+      setToken(token);
+      if (payload.username) {
+        this.setInfo({ user_name: payload.username });
+      }
+      return payload;
+    },
     async login(loginForm: LoginData) {
       const result = await userLogin(loginForm);
-      const token = result?.token;
-      if (token) {
-        setToken(token);
-      }
-      return result;
+      return this.applyAuthResult(result);
     },
-    // Logout
+    async setup(form: SetupData) {
+      const result = await setupAccount(form);
+      return this.applyAuthResult(result);
+    },
     async logout() {
-      await userLogout();
+      try {
+        await userLogout();
+      } catch {
+        // ignore
+      }
       this.resetInfo();
       clearToken();
-      // 路由表重置
-      // location.reload();
     },
   },
 });

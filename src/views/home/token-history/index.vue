@@ -1,15 +1,15 @@
 <template>
   <div
     v-loading="pageLoading"
-    class="token-history-page"
+    class="token-history-page lp-glass-page"
     element-loading-text="数据加载中..."
-    element-loading-background="rgba(255,255,255,0.72)"
+    element-loading-background="rgba(255, 250, 245, 0.55)"
   >
     <div
       class="token-history-page__list"
       v-loading="listLoading"
       :element-loading-text="catalogLoadingText"
-      element-loading-background="rgba(255,255,255,0.65)"
+      element-loading-background="rgba(255, 250, 245, 0.55)"
     >
       <OrderListPanel
         v-model="selectedId"
@@ -1247,11 +1247,11 @@ void fetchManualOpenOrders();
 
 <style scoped lang="less">
 .token-history-page {
-  --tr-bg: #ffffff;
-  --tr-surface: #f7f8fa;
-  --tr-border: #ebedf0;
-  --tr-text: #121214;
-  --tr-muted: #707a8a;
+  --tr-bg: transparent;
+  --tr-surface: rgba(255, 255, 255, 0.46);
+  --tr-border: rgba(224, 200, 176, 0.4);
+  --tr-text: #3c322b;
+  --tr-muted: #8a7c72;
 
   display: flex;
   width: 100%;
@@ -1260,6 +1260,7 @@ void fetchManualOpenOrders();
   overflow: hidden;
   background: var(--tr-bg);
   color: var(--tr-text);
+  gap: 12px;
 }
 
 .token-history-page__list {
@@ -1270,6 +1271,11 @@ void fetchManualOpenOrders();
   display: flex;
   flex-direction: column;
   position: relative;
+}
+
+.token-history-page__list :deep(.order-panel) {
+  flex: 1 1 auto;
+  height: 100%;
 }
 
 .token-history-page__empty {

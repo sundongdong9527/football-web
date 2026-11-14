@@ -1,22 +1,45 @@
-// 权限问题后期增加
+// 登录 / 首次设置账号
 import { get, post } from '@/utils/http/axios';
-import { UserState } from '@/store/modules/user/types';
-// import axios from 'axios';
-enum URL {
-  login = '/user/login',
-  logout = '/user/logout',
-  profile = '/user/profile',
-}
-interface LoginRes {
-  token: string;
-}
 
 export interface LoginData {
   username: string;
   password: string;
 }
 
-const getUserProfile = async () => get<UserState>({ url: URL.profile });
-const login = async (data: LoginData) => post<any>({ url: URL.login, data });
-const logout = async () => post<LoginRes>({ url: URL.logout });
-export { getUserProfile, logout, login };
+export interface SetupData {
+  username: string;
+  password: string;
+}
+
+export interface AuthTokenRes {
+  token?: string;
+  username?: string;
+  result?: boolean;
+  data?: AuthTokenRes;
+  msg?: string;
+}
+
+function unwrapToken(res: AuthTokenRes | undefined): AuthTokenRes {
+  if (!res) return {};
+  if (res.token) return res;
+  if (res.data && res.data.token) return res.data;
+  return res;
+}
+
+const getSetupStatus = async () =>
+  get<{ result?: boolean; data?: { needsSetup?: boolean } }>({
+    url: '/user/setup-status',
+    skipErrorNotify: true,
+  });
+
+const setupAccount = async (data: SetupData) =>
+  post<AuthTokenRes>({ url: '/user/setup', data, skipErrorNotify: true });
+
+const login = async (data: LoginData) =>
+  post<AuthTokenRes>({ url: '/user/login', data, skipErrorNotify: true });
+
+const logout = async () => post({ url: '/user/logout', skipErrorNotify: true });
+
+const getUserProfile = async () => get({ url: '/user/profile', skipErrorNotify: true });
+
+export { getSetupStatus, setupAccount, login, logout, getUserProfile, unwrapToken };

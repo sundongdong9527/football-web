@@ -263,9 +263,32 @@ function handleDateChange(date: string | null) {
   flex-direction: column;
   height: 100%;
   min-width: 0;
-  border-right: 1px solid var(--tr-border);
-  /* 左侧整块白底，与顶栏一致 */
-  background: #ffffff;
+  min-height: 0;
+  position: relative;
+  isolation: isolate;
+  border-right: none;
+  border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 10px 28px rgba(90, 58, 36, 0.08);
+  background: transparent;
+  overflow: hidden;
+}
+
+.order-panel::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--lp-glass, rgba(255, 250, 245, 0.58));
+  backdrop-filter: blur(18px) saturate(1.15);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+}
+
+.order-panel > * {
+  position: relative;
+  z-index: 1;
 }
 
 .order-panel__head {
@@ -273,7 +296,8 @@ function handleDateChange(date: string | null) {
   display: grid;
   gap: 10px;
   padding: 16px 18px 12px;
-  border-bottom: 1px solid var(--tr-border);
+  border-bottom: 1px solid rgba(224, 200, 176, 0.35);
+  background: transparent;
 }
 
 .order-panel__filters {
@@ -302,19 +326,19 @@ function handleDateChange(date: string | null) {
   font-size: 12px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  color: #1a7f4e;
-  background: rgba(14, 203, 129, 0.14);
+  color: #2a8f7c;
+  background: rgba(58, 175, 154, 0.16);
   letter-spacing: 0.02em;
 }
 
 /* —— 历史曲线：合约列表专属样式 —— */
 .order-panel--history {
-  background: linear-gradient(180deg, #f6f8fb 0%, #ffffff 48px);
+  background: transparent;
 
   .order-panel__head {
     gap: 12px;
     padding: 14px 14px 12px;
-    border-bottom-color: #e6ebf2;
+    border-bottom-color: rgba(224, 200, 176, 0.35);
     background: transparent;
   }
 
@@ -338,9 +362,9 @@ function handleDateChange(date: string | null) {
     position: relative;
     margin-bottom: 4px;
     padding: 10px 12px 10px 14px;
-    border-radius: 10px;
-    border: 1px solid transparent;
-    background: transparent;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.55);
+    background: rgba(255, 255, 255, 0.42);
     box-shadow: none;
     overflow: hidden;
 
@@ -357,24 +381,22 @@ function handleDateChange(date: string | null) {
     }
 
     &:hover {
-      background: rgba(255, 255, 255, 0.92);
-      border-color: #e4e9f0;
-      box-shadow: 0 1px 2px rgba(18, 18, 20, 0.04);
+      background: rgba(255, 255, 255, 0.7);
+      border-color: rgba(58, 175, 154, 0.28);
+      box-shadow: 0 1px 2px rgba(90, 58, 36, 0.06);
     }
 
     &.is-active {
-      background: #fff;
-      border-color: rgba(14, 203, 129, 0.35);
-      box-shadow:
-        0 0 0 1px rgba(14, 203, 129, 0.08),
-        0 4px 12px rgba(14, 203, 129, 0.08);
+      background: rgba(58, 175, 154, 0.14);
+      border-color: rgba(58, 175, 154, 0.45);
+      box-shadow: 0 0 0 1px rgba(58, 175, 154, 0.1);
 
       &::before {
-        background: #0ecb81;
+        background: #3AAF9A;
       }
 
       .order-item__hist-symbol {
-        color: #0a9b5c;
+        color: #2a8f7c;
       }
     }
   }
@@ -413,10 +435,10 @@ function handleDateChange(date: string | null) {
     font-size: 10px;
     font-weight: 600;
     letter-spacing: 0.04em;
-    color: #9aa3b2;
+    color: #8a7c72;
     padding: 1px 5px;
     border-radius: 4px;
-    background: #eef1f6;
+    background: rgba(255, 255, 255, 0.55);
   }
 
   .order-item__hist-meta-time {
@@ -427,19 +449,19 @@ function handleDateChange(date: string | null) {
 
   :deep(.order-panel__history-search .el-input__wrapper) {
     border-radius: 10px;
-    box-shadow: 0 0 0 1px #dce2eb inset;
-    background: #fff;
+    box-shadow: 0 0 0 1px rgba(224, 200, 176, 0.45) inset;
+    background: rgba(255, 255, 255, 0.72);
     min-height: 34px;
     transition:
       box-shadow 0.18s ease,
       background 0.18s ease;
 
     &:hover {
-      box-shadow: 0 0 0 1px #c5cedb inset;
+      box-shadow: 0 0 0 1px rgba(196, 168, 144, 0.7) inset;
     }
 
     &.is-focus {
-      box-shadow: 0 0 0 1px rgba(14, 203, 129, 0.55) inset, 0 0 0 3px rgba(14, 203, 129, 0.12);
+      box-shadow: 0 0 0 1px rgba(58, 175, 154, 0.55) inset, 0 0 0 3px rgba(58, 175, 154, 0.12);
     }
   }
 }
@@ -474,13 +496,13 @@ function handleDateChange(date: string | null) {
   height: 30px;
   width: 140px;
   min-width: 140px;
-  border: 1px solid #d7dce5;
-  border-radius: 8px;
+  border: 1px solid rgba(224, 200, 176, 0.5);
+  border-radius: 10px;
   padding: 0 10px;
   font-size: 12px;
   font-weight: 700;
   color: var(--tr-text);
-  background: linear-gradient(180deg, #fff 0%, #fbfcfe 100%);
+  background: rgba(255, 255, 255, 0.72);
   font-variant-numeric: tabular-nums;
   transition:
     border-color 0.2s ease,
@@ -495,9 +517,9 @@ function handleDateChange(date: string | null) {
 
   &:focus {
     outline: none;
-    border-color: rgba(14, 203, 129, 0.55);
-    box-shadow: 0 0 0 3px rgba(14, 203, 129, 0.14);
-    background: #fff;
+    border-color: rgba(58, 175, 154, 0.55);
+    box-shadow: 0 0 0 3px rgba(58, 175, 154, 0.14);
+    background: rgba(255, 255, 255, 0.9);
   }
 }
 
@@ -508,9 +530,9 @@ function handleDateChange(date: string | null) {
 
 :deep(.order-panel__date .el-input__wrapper) {
   box-shadow: none;
-  border: 1px solid #d7dce5;
-  border-radius: 8px;
-  background: linear-gradient(180deg, #fff 0%, #fbfcfe 100%);
+  border: 1px solid rgba(224, 200, 176, 0.5);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.72);
   min-height: 30px;
   padding-right: 8px;
 }
@@ -536,12 +558,12 @@ function handleDateChange(date: string | null) {
   height: 30px;
   min-width: 100px;
   padding: 0 10px;
-  border: 1px solid #d7dce5;
-  border-radius: 8px;
+  border: 1px solid rgba(224, 200, 176, 0.5);
+  border-radius: 10px;
   font-size: 12px;
   font-weight: 700;
   color: var(--tr-text);
-  background: linear-gradient(180deg, #fff 0%, #fbfcfe 100%);
+  background: rgba(255, 255, 255, 0.72);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
@@ -556,11 +578,11 @@ function handleDateChange(date: string | null) {
 .order-panel__filter {
   width: 100%;
   height: 30px;
-  border: 1px solid var(--tr-border);
-  border-radius: 6px;
+  border: 1px solid rgba(224, 200, 176, 0.5);
+  border-radius: 10px;
   font-size: 12px;
   color: var(--tr-text);
-  background: #fff;
+  background: rgba(255, 255, 255, 0.72);
   padding: 0 30px 0 8px;
   outline: none;
   appearance: none;
@@ -580,17 +602,17 @@ function handleDateChange(date: string | null) {
   padding: 10px 8px 16px;
   overflow-y: auto;
   list-style: none;
-  background: #ffffff;
+  background: transparent;
 }
 
 .order-item {
   margin-bottom: 6px;
   padding: 12px 14px;
-  border-radius: 8px;
+  border-radius: 12px;
   cursor: pointer;
-  border: 1px solid transparent;
-  background: #fff;
-  box-shadow: 0 1px 0 rgba(18, 18, 20, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.42);
+  box-shadow: none;
   transition:
     background 0.18s ease,
     border-color 0.18s ease,
@@ -598,14 +620,14 @@ function handleDateChange(date: string | null) {
     box-shadow 0.18s ease;
 
   &:hover {
-    background: #fafbfc;
-    border-color: rgba(14, 203, 129, 0.22);
+    background: rgba(255, 255, 255, 0.7);
+    border-color: rgba(58, 175, 154, 0.28);
   }
 
   &.is-active {
-    background: rgba(14, 203, 129, 0.08);
-    border-color: rgba(14, 203, 129, 0.45);
-    box-shadow: 0 0 0 1px rgba(14, 203, 129, 0.12);
+    background: rgba(58, 175, 154, 0.14);
+    border-color: rgba(58, 175, 154, 0.5);
+    box-shadow: 0 0 0 1px rgba(58, 175, 154, 0.12);
   }
 
   &:active {

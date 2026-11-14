@@ -3,16 +3,30 @@
     <div class="app-header__inner">
       <router-link to="/home" class="app-header__brand">
         <span class="app-header__logo">⚽</span>
-        <span class="app-header__title">Football Web</span>
-        <span class="app-header__subtitle">交易与数据工作台</span>
+        <OverflowTip content="Football Web">
+          <span class="app-header__title">Football Web</span>
+        </OverflowTip>
+        <OverflowTip content="交易与数据工作台">
+          <span class="app-header__subtitle">交易与数据工作台</span>
+        </OverflowTip>
       </router-link>
 
       <div class="app-header__right">
         <nav class="app-header__nav" aria-label="主导航">
-          <router-link to="/home" class="app-header__link" :class="{ 'is-active': isHome }">首页</router-link>
-          <router-link to="/app/contain" class="app-header__link" :class="{ 'is-active': isApp }">全部功能</router-link>
+          <OverflowTip content="首页">
+            <router-link to="/home" class="app-header__link" :class="{ 'is-active': isHome }">首页</router-link>
+          </OverflowTip>
+          <OverflowTip content="全部功能">
+            <router-link to="/app/okx-account" class="app-header__link" :class="{ 'is-active': isApp }">全部功能</router-link>
+          </OverflowTip>
         </nav>
-        <el-tooltip :content="theme === 'light' ? '切换深色' : '切换浅色'">
+        <el-tooltip
+          :content="theme === 'light' ? '切换深色' : '切换浅色'"
+          placement="top"
+          effect="light"
+          teleported
+          popper-class="lp-overflow-tooltip"
+        >
           <el-button
             class="app-header__theme-btn"
             type="info"
@@ -23,6 +37,9 @@
             @click="toggleTheme()"
           />
         </el-tooltip>
+        <span class="app-header__route-spin" :class="{ 'is-on': routeLoading }" aria-hidden="true">
+          <span class="app-header__route-spin-icon"></span>
+        </span>
         <a
           href="https://github.com/MaleWeb/football-web"
           target="_blank"
@@ -38,14 +55,31 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
-import { useRoute } from 'vue-router';
+import { computed, onBeforeUnmount, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import SvgIcon from '../SvgIcon/index.vue';
+import OverflowTip from '@/components/OverflowTip/index.vue';
 import { useDark, useToggle } from '@vueuse/core';
 import { useAppStore } from '@/store';
 import { Sunny, Moon } from '@element-plus/icons-vue';
 
 const route = useRoute();
+const router = useRouter();
+const routeLoading = ref(false);
+const stopBefore = router.beforeEach(() => {
+  routeLoading.value = true;
+});
+const stopAfter = router.afterEach(() => {
+  routeLoading.value = false;
+});
+const stopError = router.onError(() => {
+  routeLoading.value = false;
+});
+onBeforeUnmount(() => {
+  stopBefore();
+  stopAfter();
+  stopError();
+});
 const appStore = useAppStore();
 const theme = computed(() => appStore.theme);
 
@@ -70,13 +104,8 @@ const toggleTheme = useToggle(isDark);
   flex-shrink: 0;
   width: 100%;
   box-sizing: border-box;
-  background: #ffffff;
-  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
-}
-
-:global(html.dark) .app-header {
-  background: #ffffff;
-  border-bottom-color: rgba(15, 23, 42, 0.1);
+  background: transparent;
+  border-bottom: 0;
 }
 
 .app-header__inner {
@@ -86,6 +115,7 @@ const toggleTheme = useToggle(isDark);
   gap: 16px;
   width: 100%;
   height: 100%;
+  min-width: 0;
   min-height: 0;
   padding: 0 20px;
   box-sizing: border-box;
@@ -95,16 +125,18 @@ const toggleTheme = useToggle(isDark);
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 10px 14px;
   margin-left: auto;
+  min-width: 0;
 }
 
 .app-header__brand {
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-shrink: 0;
+  flex: 1 1 auto;
+  min-width: 0;
   text-decoration: none;
   color: inherit;
 }
@@ -116,24 +148,36 @@ const toggleTheme = useToggle(isDark);
 }
 
 .app-header__title {
+  display: block;
   font-size: 1.25rem;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: #0f172a;
+  color: #3A2C24;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 :global(html.dark) .app-header__title {
-  color: #f1f5f9;
+  color: #3A2C24;
+}
+
+.app-header__brand :deep(.lp-overflow-tip) {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .app-header__subtitle {
   display: none;
   font-size: 12px;
   font-weight: 500;
-  color: #64748b;
+  color: #8B6A55;
   padding-left: 12px;
   margin-left: 12px;
-  border-left: 1px solid #e2e8f0;
+  border-left: 1px solid rgba(224, 200, 176, 0.55);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @media (min-width: 900px) {
@@ -143,55 +187,94 @@ const toggleTheme = useToggle(isDark);
 }
 
 :global(html.dark) .app-header__subtitle {
-  color: #94a3b8;
-  border-left-color: #334155;
+  color: #8B6A55;
+  border-left-color: rgba(224, 200, 176, 0.55);
 }
 
 .app-header__nav {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 
 .app-header__link {
+  display: block;
+  max-width: 100%;
   padding: 8px 18px;
-  border-radius: 10px;
+  border-radius: 999px;
   font-size: 14px;
   font-weight: 600;
-  color: #475569;
+  color: #8B6A55;
   text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   transition:
     color 0.2s,
     background 0.2s;
 }
 
 .app-header__link:hover {
-  color: #0f766e;
-  background: rgba(13, 148, 136, 0.08);
+  color: #3A2C24;
+  background: rgba(255, 255, 255, 0.72);
 }
 
 .app-header__link.is-active {
-  color: #0d9488;
-  background: rgba(13, 148, 136, 0.12);
+  color: #2e8f7c;
+  background: rgba(58, 175, 154, 0.16);
+  box-shadow: 0 2px 8px rgba(90, 58, 36, 0.08);
 }
 
 :global(html.dark) .app-header__link {
-  color: #cbd5e1;
+  color: #8B6A55;
 }
 
 :global(html.dark) .app-header__link:hover {
-  color: #2dd4bf;
-  background: rgba(45, 212, 191, 0.1);
+  color: #3A2C24;
+  background: rgba(255, 255, 255, 0.72);
 }
 
 :global(html.dark) .app-header__link.is-active {
-  color: #5eead4;
-  background: rgba(45, 212, 191, 0.15);
+  color: #3A2C24;
+  background: rgba(255, 255, 255, 0.72);
 }
 
 .app-header__theme-btn {
   border-radius: 50%;
   flex-shrink: 0;
+}
+
+.app-header__route-spin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-left: 8px;
+  margin-right: 10px;
+  flex-shrink: 0;
+  visibility: hidden;
+}
+
+.app-header__route-spin.is-on {
+  visibility: visible;
+}
+
+.app-header__route-spin-icon {
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border: solid 2px transparent;
+  border-top-color: #3AAF9A;
+  border-left-color: #3AAF9A;
+  border-radius: 50%;
+  animation: app-header-route-spin 0.6s linear infinite;
+}
+
+@keyframes app-header-route-spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
 }
 
 .app-header__github {
@@ -202,23 +285,23 @@ const toggleTheme = useToggle(isDark);
   height: 36px;
   flex-shrink: 0;
   border-radius: 10px;
-  color: #64748b;
+  color: #8B6A55;
   transition:
     color 0.2s,
     background 0.2s;
 }
 
 .app-header__github:hover {
-  color: #0f172a;
-  background: rgba(15, 23, 42, 0.06);
+  color: #3A2C24;
+  background: rgba(255, 255, 255, 0.72);
 }
 
 :global(html.dark) .app-header__github {
-  color: #94a3b8;
+  color: #8B6A55;
 }
 
 :global(html.dark) .app-header__github:hover {
-  color: #f1f5f9;
-  background: rgba(255, 255, 255, 0.08);
+  color: #3A2C24;
+  background: rgba(255, 255, 255, 0.72);
 }
 </style>

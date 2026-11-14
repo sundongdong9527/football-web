@@ -32,6 +32,7 @@
           @update:model-value="onBarTypeChange"
         >
           <el-radio-button value="1d">1D</el-radio-button>
+          <el-radio-button value="4h">4h</el-radio-button>
           <el-radio-button value="1h">1h</el-radio-button>
           <el-radio-button value="15m">15m</el-radio-button>
           <el-radio-button value="5m">5m</el-radio-button>
@@ -154,14 +155,14 @@ import ManualBracketOverlay, {
 } from './ManualBracketOverlay.vue';
 
 /** OKX 默认 K 线语义：绿涨 / 红跌（与 Web/App 常见默认一致） */
-const OKX_RISE = '#0ECB81';
-const OKX_FALL = '#F5465C';
+const OKX_RISE = '#3FBFAB';
+const OKX_FALL = '#EE7C68';
 /** 量价比 = |成交量 / ((高−低)/低)| / 该除数 */
 const VOLUME_PRICE_RATIO_DIVISOR = 1000;
 /** 默认信号窗口长度（15m 详情）；实际以详情 signalBarCount 为准 */
 const DEFAULT_SIGNAL_WINDOW_BARS = 201;
 
-type ChartBarType = '1d' | '1h' | '15m' | '5m';
+type ChartBarType = '1d' | '4h' | '1h' | '15m' | '5m';
 type DrawSrMode = 'off' | 'support' | 'resistance';
 
 /** 模拟交易开/平仓叠层（HISTORY_MANUAL） */
@@ -186,13 +187,16 @@ const CHART_GRID_RIGHT = 28;
 const CHART_HEAD_TOP = 44;
 /** 底部滑块 + 时间轴标签预留，避免 X 轴被 dataZoom 挡住 */
 const CHART_SLIDER_BOTTOM = 56;
-const VPR_BAR_COLOR = '#7c5cfc';
-const OPEN_CLOSE_LINK = '#fcaf17';
-const PEAK_HIGH_LINE_COLOR = '#f6465d';
-const PEAK_LOW_LINE_COLOR = '#0ecb81';
+const VPR_BAR_COLOR = '#B399E0';
+/** 开仓点前成交量均值窗口（不含开仓棒，与 NC_V15 一致） */
+const VOLUME_MA_PERIOD = 15;
+const VOLUME_MA_COLOR = '#2EAE96';
+const OPEN_CLOSE_LINK = '#3AAF9A';
+const PEAK_HIGH_LINE_COLOR = '#EE7C68';
+const PEAK_LOW_LINE_COLOR = '#3FBFAB';
 /** 峰用高价、谷用低价的混合峰谷线 */
-const PEAK_MIX_LINE_COLOR = '#8b5cf6';
-const HIGH_SPREAD_PEAK_COLOR = '#e6a23c';
+const PEAK_MIX_LINE_COLOR = '#A888C8';
+const HIGH_SPREAD_PEAK_COLOR = '#e0a05a';
 /** 前端峰谷折线摆动窗口（左右各 N 根） */
 const PEAK_ZIGZAG_SWING = 3;
 /** 默认展示更宽区间，避免进入页面时K线过于放大 */
@@ -277,7 +281,7 @@ const props = withDefaults(
     showLargePeakLine?: boolean;
     /** 起止点标注文案：trade=开/平，rally=起/终 */
     markerLabelMode?: 'trade' | 'rally';
-    /** 交易记录：展示 1d/1h/15m/5m 切换 */
+    /** 交易记录：展示 1d/4h/1h/15m/5m 切换 */
     showBarTypeSwitcher?: boolean;
     /** 当前 K 线周期 */
     barType?: ChartBarType;
@@ -307,6 +311,10 @@ const props = withDefaults(
      * 仅当订单时刻落在已加载真 K 的周期内才绘制。
      */
     overlayTradeFills?: OverlayTradeFill[];
+    /**
+     * atr-compare 等：打开时默认最小缩放（铺满已加载 K，看更广历史）。
+     */
+    fitTradeWindowZoom?: boolean;
   }>(),
   {
     chartTitle: '',
@@ -328,6 +336,7 @@ const props = withDefaults(
     manualConfirming: false,
     gestureSession: 0,
     overlayTradeFills: () => [],
+    fitTradeWindowZoom: false,
   },
 );
 
@@ -578,7 +587,7 @@ let pendingDataZoom: ZoomLock | null = null;
 
 function onBarTypeChange(v: string | number | boolean | undefined) {
   const next = String(v ?? '');
-  if (next === '1d' || next === '1h' || next === '15m' || next === '5m') {
+  if (next === '1d' || next === '4h' || next === '1h' || next === '15m' || next === '5m') {
     emit('update:barType', next);
   }
 }
@@ -1894,6 +1903,27 @@ function formatVolumePriceRatio(value: number): string {
   return formatVolumeCompact(value);
 }
 
+
+/** 开仓棒之前 period 根有效成交量的算术平均（不含开仓棒；与 NC_V15 一致）。 */
+function computePriorVolMeanBeforeOpen(
+  bars: { date: string; volume: number; empty?: boolean }[],
+  openTime: string | null | undefined,
+  period: number = VOLUME_MA_PERIOD,
+): number | null {
+  if (!openTime) return null;
+  const openIdx = bars.findIndex((b) => b.date === openTime);
+  if (openIdx < period) return null;
+  let sum = 0;
+  for (let k = 1; k <= period; k++) {
+    const b = bars[openIdx - k];
+    if (!b || b.empty || !(b.volume > 0) || !Number.isFinite(b.volume)) {
+      return null;
+    }
+    sum += b.volume;
+  }
+  return sum / period;
+}
+
 /** K 线 / 成交量共用的 HTML tooltip（须配合 tooltip.renderMode=html） */
 function buildKlineTooltipHtml(
   bars: {
@@ -1908,6 +1938,8 @@ function buildKlineTooltipHtml(
   dataIndex: number,
   vprMean?: number | null,
   overlayHits?: OverlayHit[],
+  openPriorVolMean?: number | null,
+  openAxisTime?: string | null,
 ): string {
   if (dataIndex < 0 || dataIndex >= bars.length) return '';
   const bar = bars[dataIndex];
@@ -1922,6 +1954,17 @@ function buildKlineTooltipHtml(
   parts.push(
     `<p class="kline-tip__row"><span class="kline-tip__label">成交量</span><span class="kline-tip__val">${formatVolumeCompact(vol)}</span></p>`,
   );
+  // 仅在开仓棒 tip 上展示「开仓前近15根」均量（不含开仓棒）
+  if (
+    openPriorVolMean != null &&
+    Number.isFinite(openPriorVolMean) &&
+    openAxisTime &&
+    bar.date === openAxisTime
+  ) {
+    parts.push(
+      `<p class="kline-tip__row"><span class="kline-tip__label">开前量均${VOLUME_MA_PERIOD}</span><span class="kline-tip__val">${formatVolumeCompact(openPriorVolMean)}</span><span class="kline-tip__hint">开仓棒之前${VOLUME_MA_PERIOD}根（不含开仓棒）</span></p>`,
+    );
+  }
 
   if (op !== 0 && Number.isFinite(op) && Number.isFinite(cl)) {
     const risePct = (cl - op) / op;
@@ -1971,6 +2014,7 @@ function buildKlineTooltipHtml(
 function barStepMs(bt: ChartBarType): number {
   if (bt === '5m') return 5 * 60 * 1000;
   if (bt === '1h') return 60 * 60 * 1000;
+  if (bt === '4h') return 4 * 60 * 60 * 1000;
   if (bt === '1d') return 24 * 60 * 60 * 1000;
   return 15 * 60 * 1000;
 }
@@ -2079,6 +2123,21 @@ function indexOfContainingBar(targetMs: number, axis: AxisTimeIndex, stepMs: num
   return lo;
 }
 
+/** 开/平仓标记落在包含该时刻的那根 K（开盘 <= t < 开盘+周期），避免 4h 用“最近开盘”把收盘附近的平仓吸到下一根。 */
+function snapToContainingBarTime(
+  targetTime: string,
+  axis: AxisTimeIndex,
+  stepMs: number,
+  bars?: { empty?: boolean }[],
+): string {
+  if (!targetTime || !axis.dates.length || !(stepMs > 0)) return '';
+  const target = dayjs(targetTime).valueOf();
+  if (!Number.isFinite(target)) return '';
+  const idx = indexOfContainingBar(target, axis, stepMs);
+  if (idx < 0 || bars?.[idx]?.empty) return '';
+  return axis.dates[idx];
+}
+
 type OverlayMarkPoint = {
   value: [string, number];
   label: {
@@ -2131,7 +2190,7 @@ function collectOverlayMarks(
         label: {
           show: true,
           position: 'top',
-          color: '#0a5c40',
+          color: '#1F7A6A',
           fontSize: 12,
           fontWeight: 800,
           formatter: '开',
@@ -2150,7 +2209,7 @@ function collectOverlayMarks(
         label: {
           show: true,
           position: 'bottom',
-          color: '#8f1f2b',
+          color: '#C45A4A',
           fontSize: 12,
           fontWeight: 800,
           formatter: '平',
@@ -2389,7 +2448,7 @@ function formatLargePeakTip(pt: PeakLinePoint | undefined): string {
   if (avg != null && Number.isFinite(avg)) {
     parts.push(`均峰 ${formatPrice(avg)}`);
   }
-  return parts.length ? `<br/><span style="color:#707a8a">${parts.join(' · ')}</span>` : '';
+  return parts.length ? `<br/><span style="color:#8B6A55">${parts.join(' · ')}</span>` : '';
 }
 
 function pickVolume(row: DetailKlineItem): number {
@@ -2562,10 +2621,13 @@ function buildOption(detail: TradeDetail | null) {
   const isRallyMarkers = props.markerLabelMode === 'rally';
   const openTag = isRallyMarkers ? '起' : '开';
   const closeTag = isRallyMarkers ? '终' : '平';
-  const openTime = snapToNearestAxisTime(toAxisTime(detail?.openTime ?? ''), axis);
-  const closeTime = snapToNearestAxisTime(toAxisTime(detail?.closeTime ?? ''), axis);
+  const markStepMs = barStepMs(props.barType);
+  const openTime = snapToContainingBarTime(toAxisTime(detail?.openTime ?? ''), axis, markStepMs, bars);
+  const closeTime = snapToContainingBarTime(toAxisTime(detail?.closeTime ?? ''), axis, markStepMs, bars);
   const openPrice = normalizeNumber(detail?.openPrice);
   const closePrice = normalizeNumber(detail?.closePrice);
+  // 仅开仓点：开仓棒之前 15 根成交量均值（不含开仓棒）
+  const openPriorVolMean = computePriorVolMeanBeforeOpen(bars, openTime, VOLUME_MA_PERIOD);
 
   const overlayPack = !showOrderMarks
     ? collectOverlayMarks(props.overlayTradeFills ?? [], axis, bars, barStepMs(props.barType))
@@ -2580,7 +2642,7 @@ function buildOption(detail: TradeDetail | null) {
             label: {
               show: true,
               position: 'top' as const,
-              color: '#121214',
+              color: '#3A2C24',
               fontSize: 40,
               fontWeight: 800,
               formatter: `${openTag} ${formatPrice(openPrice)}`,
@@ -2597,7 +2659,7 @@ function buildOption(detail: TradeDetail | null) {
             label: {
               show: true,
               position: 'bottom' as const,
-              color: '#121214',
+              color: '#3A2C24',
               fontSize: 40,
               fontWeight: 800,
               formatter: `${closeTag} ${formatPrice(closePrice)}`,
@@ -2631,7 +2693,7 @@ function buildOption(detail: TradeDetail | null) {
       gridIndex: 0,
       data: dates,
       boundaryGap: true,
-      axisLine: { lineStyle: { color: '#ebedf0' } },
+      axisLine: { lineStyle: { color: 'rgba(200, 150, 110, 0.18)' } },
       axisLabel: { show: false },
       splitLine: { show: false },
     },
@@ -2640,8 +2702,8 @@ function buildOption(detail: TradeDetail | null) {
       gridIndex: 1,
       data: dates,
       boundaryGap: true,
-      axisLine: { lineStyle: { color: '#ebedf0' } },
-      axisLabel: showVpr ? { show: false } : { color: '#707a8a', fontSize: 11, margin: 10 },
+      axisLine: { lineStyle: { color: 'rgba(200, 150, 110, 0.18)' } },
+      axisLabel: showVpr ? { show: false } : { color: '#8B6A55', fontSize: 11, margin: 10 },
       splitLine: { show: false },
     },
   ];
@@ -2651,8 +2713,8 @@ function buildOption(detail: TradeDetail | null) {
       gridIndex: 2,
       data: dates,
       boundaryGap: true,
-      axisLine: { lineStyle: { color: '#ebedf0' } },
-      axisLabel: { color: '#707a8a', fontSize: 11, margin: 10 },
+      axisLine: { lineStyle: { color: 'rgba(200, 150, 110, 0.18)' } },
+      axisLabel: { color: '#8B6A55', fontSize: 11, margin: 10 },
       splitLine: { show: false },
     });
   }
@@ -2673,17 +2735,17 @@ function buildOption(detail: TradeDetail | null) {
           })()
         : {}),
       axisLine: { show: false },
-      splitLine: { lineStyle: { color: '#ebedf0', type: 'dashed' } },
-      axisLabel: { color: '#707a8a', fontSize: 11 },
+      splitLine: { lineStyle: { color: 'rgba(200, 150, 110, 0.18)', type: 'dashed' } },
+      axisLabel: { color: '#8B6A55', fontSize: 11 },
     },
     {
       gridIndex: 1,
       scale: true,
       splitNumber: 2,
       axisLine: { show: false },
-      splitLine: { lineStyle: { color: '#ebedf0', type: 'dashed' } },
+      splitLine: { lineStyle: { color: 'rgba(200, 150, 110, 0.18)', type: 'dashed' } },
       axisLabel: {
-        color: '#707a8a',
+        color: '#8B6A55',
         fontSize: 10,
         formatter: (v: string | number) => formatVolumeCompact(Number(v)),
       },
@@ -2695,7 +2757,7 @@ function buildOption(detail: TradeDetail | null) {
       scale: true,
       splitNumber: 2,
       axisLine: { show: false },
-      splitLine: { lineStyle: { color: '#ebedf0', type: 'dashed' } },
+      splitLine: { lineStyle: { color: 'rgba(200, 150, 110, 0.18)', type: 'dashed' } },
       axisLabel: {
         color: VPR_BAR_COLOR,
         fontSize: 10,
@@ -2717,11 +2779,11 @@ function buildOption(detail: TradeDetail | null) {
           label: {
             show: true,
             formatter: '选中',
-            color: '#409eff',
+            color: '#2EAE96',
             fontSize: 11,
             position: 'insideEndTop' as const,
           },
-          lineStyle: { color: '#409eff', width: 1.5, type: 'dashed' as const },
+          lineStyle: { color: '#2EAE96', width: 1.5, type: 'dashed' as const },
           data: [{ xAxis: selectedAxisTime }],
         }
       : undefined;
@@ -2829,9 +2891,9 @@ function buildOption(detail: TradeDetail | null) {
             tooltip: {
               show: true,
               trigger: 'item',
-              backgroundColor: 'rgba(255, 255, 255, 0.96)',
+              backgroundColor: 'rgba(255, 253, 250, 0.97)',
               borderColor: '#ebedf0',
-              textStyle: { color: '#121214', fontSize: 12 },
+              textStyle: { color: '#3A2C24', fontSize: 12 },
               extraCssText: 'box-shadow:0 4px 16px rgba(18,18,20,0.08);',
               formatter(params: { dataIndex?: number; value?: unknown }) {
                 let idx =
@@ -2877,11 +2939,11 @@ function buildOption(detail: TradeDetail | null) {
       label: {
         show: true,
         position: 'top',
-        color: overlayMode ? '#0a5c40' : '#121214',
+        color: overlayMode ? '#1F7A6A' : '#3A2C24',
         fontSize: overlayMode ? 12 : 40,
         fontWeight: 800,
       },
-      itemStyle: { color: OKX_RISE, borderColor: '#0a5c40', borderWidth: 1 },
+      itemStyle: { color: OKX_RISE, borderColor: '#1F7A6A', borderWidth: 1 },
       z: 10,
     },
     {
@@ -2896,11 +2958,11 @@ function buildOption(detail: TradeDetail | null) {
       label: {
         show: true,
         position: 'bottom',
-        color: overlayMode ? '#8f1f2b' : '#121214',
+        color: overlayMode ? '#C45A4A' : '#3A2C24',
         fontSize: overlayMode ? 12 : 40,
         fontWeight: 800,
       },
-      itemStyle: { color: OKX_FALL, borderColor: '#8f1f2b', borderWidth: 1 },
+      itemStyle: { color: OKX_FALL, borderColor: '#C45A4A', borderWidth: 1 },
       z: 10,
     },
     {
@@ -2912,6 +2974,28 @@ function buildOption(detail: TradeDetail | null) {
       barMaxWidth: 14,
       emphasis: { focus: 'series' },
       tooltip: { show: false },
+      markLine:
+        openPriorVolMean != null && Number.isFinite(openPriorVolMean)
+          ? {
+              symbol: 'none',
+              animation: false,
+              label: {
+                show: true,
+                position: 'insideEndTop',
+                formatter: `开前量均${VOLUME_MA_PERIOD} ${formatVolumeCompact(openPriorVolMean)}`,
+                color: VOLUME_MA_COLOR,
+                fontSize: 11,
+                fontWeight: 600,
+              },
+              lineStyle: {
+                color: VOLUME_MA_COLOR,
+                type: 'dashed',
+                width: 1.5,
+                opacity: 0.95,
+              },
+              data: [{ yAxis: openPriorVolMean, name: '开前量均' }],
+            }
+          : undefined,
     },
   ];
   if (showVpr) {
@@ -2965,15 +3049,15 @@ function buildOption(detail: TradeDetail | null) {
     axisPointer: {
       link: [{ xAxisIndex: 'all' }],
       type: 'cross',
-      lineStyle: { color: '#c9cdd4', width: 1, type: 'dashed' },
-      crossStyle: { color: '#c9cdd4' },
+      lineStyle: { color: 'rgba(200, 150, 110, 0.25)', width: 1, type: 'dashed' },
+      crossStyle: { color: 'rgba(200, 150, 110, 0.35)' },
     },
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'cross' },
       renderMode: 'html',
       className: 'kline-chart-tooltip',
-      backgroundColor: 'rgba(255, 255, 255, 0.98)',
+      backgroundColor: 'rgba(255, 253, 250, 0.98)',
       borderColor: '#ebedf0',
       textStyle: { fontSize: 12 },
       extraCssText: 'box-shadow:0 4px 16px rgba(18,18,20,0.08);padding:10px 12px;',
@@ -2991,7 +3075,7 @@ function buildOption(detail: TradeDetail | null) {
             : typeof volParam?.dataIndex === 'number' && volParam.dataIndex >= 0
               ? volParam.dataIndex
               : -1;
-        return buildKlineTooltipHtml(bars, dataIndex, vprMean, overlayPack.hitsByDate.get(bars[dataIndex]?.date));
+        return buildKlineTooltipHtml(bars, dataIndex, vprMean, overlayPack.hitsByDate.get(bars[dataIndex]?.date), openPriorVolMean, openTime);
       },
     },
     legend: {
@@ -3022,10 +3106,10 @@ function buildOption(detail: TradeDetail | null) {
         bottom: 8,
         height: 18,
         borderColor: '#ebedf0',
-        backgroundColor: '#f2f3f5',
+        backgroundColor: 'rgba(255, 244, 234, 0.85)',
         fillerColor: 'rgba(14, 203, 129, 0.22)',
-        handleStyle: { color: '#fff', borderColor: '#c9cdd4' },
-        textStyle: { color: '#707a8a', fontSize: 10 },
+        handleStyle: { color: '#fff', borderColor: 'rgba(224, 200, 176, 0.7)' },
+        textStyle: { color: '#8B6A55', fontSize: 10 },
         showDetail: false,
         ...(dataZoomRange
           ? { start: dataZoomRange.start, end: dataZoomRange.end }
@@ -3063,13 +3147,34 @@ function focusBarByTime(targetTime?: string | null) {
     return;
   }
 
-  if (!targetTime) return;
   const source = Array.isArray(props.detail?.klineData) ? props.detail!.klineData : [];
   const dates = source.map((row) => toAxisTime(row.dtime));
   if (!dates.length) return;
+  const axis = buildAxisTimeIndex(dates);
+
+  if (props.fitTradeWindowZoom) {
+    // 最小缩放：整段已加载 K 铺满视口，开仓附近仅 tip 提示
+    const openRaw = toAxisTime(props.detail?.openTime ?? targetTime ?? '');
+    const openSnap = openRaw ? snapToNearestAxisTime(openRaw, axis) : '';
+    const tipIdx = openSnap ? Math.max(0, dates.indexOf(openSnap)) : 0;
+    c.dispatchAction({
+      type: 'dataZoom',
+      startValue: dates[0],
+      endValue: dates[dates.length - 1],
+    });
+    c.dispatchAction({
+      type: 'showTip',
+      seriesIndex: 0,
+      dataIndex: tipIdx >= 0 ? tipIdx : 0,
+    });
+    return;
+  }
+
+  if (!targetTime) return;
 
   const target = toAxisTime(targetTime);
-  const barIndex = dates.findIndex((d) => d === target);
+  const snapped = snapToNearestAxisTime(target, axis) || target;
+  const barIndex = dates.findIndex((d) => d === snapped);
   if (barIndex < 0) return;
   const span = Math.max(24, Math.floor(dates.length * DEFAULT_VISIBLE_RATIO));
   const startIdx = Math.max(0, barIndex - Math.floor(span / 2));
@@ -3268,7 +3373,7 @@ watch(
   flex-direction: column;
   min-width: 0;
   height: 100%;
-  background: #fff;
+  background: transparent;
 }
 
 .kline-panel__head {
@@ -3311,7 +3416,7 @@ watch(
 
 .kline-panel__gesture-tip {
   font-size: 12px;
-  color: #8a919f;
+  color: #8B6A55;
   line-height: 1.4;
   white-space: nowrap;
 }
@@ -3375,7 +3480,7 @@ watch(
   }
 
   &.kline::before {
-    background: #9aa1ae;
+    background: #3AAF9A;
   }
 
   &.open::before {
@@ -3389,33 +3494,33 @@ watch(
   }
 
   &.sr-support::before {
-    background: rgba(14, 203, 129, 0.55);
+    background: rgba(63, 191, 171, 0.55);
     width: 12px;
     height: 8px;
     border-radius: 2px;
   }
 
   &.sr-resistance::before {
-    background: rgba(246, 70, 93, 0.55);
+    background: rgba(238, 124, 104, 0.55);
     width: 12px;
     height: 8px;
     border-radius: 2px;
   }
 
   &.peak-high::before {
-    background: #f6465d;
+    background: #EE7C68;
     height: 3px;
     border-radius: 1px;
   }
 
   &.peak-low::before {
-    background: #0ecb81;
+    background: #3FBFAB;
     height: 3px;
     border-radius: 1px;
   }
 
   &.peak-mix::before {
-    background: #8b5cf6;
+    background: #A888C8;
     height: 3px;
     border-radius: 1px;
   }
@@ -3436,6 +3541,14 @@ watch(
     border-radius: 2px;
   }
 
+  &.vol-ma::before {
+    background: transparent;
+    border: 1.5px solid #f5a623;
+    border-radius: 0;
+    height: 0;
+    width: 12px;
+  }
+
   &.rise-up::before {
     background: var(--okx-rise);
     border-radius: 2px;
@@ -3447,13 +3560,13 @@ watch(
   }
 
   &.vpr::before {
-    background: #7c5cfc;
+    background: #B399E0;
     border-radius: 2px;
   }
 
   &.vpr-mean::before {
     background: transparent;
-    border: 1.5px dashed #7c5cfc;
+    border: 1.5px dashed #B399E0;
     border-radius: 0;
     height: 0;
     width: 14px;
@@ -3506,12 +3619,12 @@ watch(
 
   &.is-support {
     background: rgba(14, 203, 129, 0.18);
-    border-color: #0ecb81;
+    border-color: #3FBFAB;
   }
 
   &.is-resistance {
     background: rgba(246, 70, 93, 0.18);
-    border-color: #f6465d;
+    border-color: #EE7C68;
   }
 }
 
@@ -3543,7 +3656,7 @@ watch(
   min-width: 148px;
   padding: 6px;
   border-radius: 8px;
-  background: #fff;
+  background: transparent;
   border: 1px solid #ebedf0;
   box-shadow: 0 8px 24px rgba(18, 18, 20, 0.12);
   display: flex;
@@ -3557,7 +3670,7 @@ watch(
     padding: 7px 10px;
     border-radius: 6px;
     font-size: 13px;
-    color: #121214;
+    color: #3A2C24;
     cursor: pointer;
 
     &:hover:not(:disabled) {
@@ -3584,7 +3697,7 @@ watch(
   .kline-tip {
     margin: 0;
     line-height: 1.5;
-    color: #121214;
+    color: #3A2C24;
   }
 
   .kline-tip__time {
@@ -3596,7 +3709,7 @@ watch(
   .kline-tip__ohlc {
     margin: 0 0 8px;
     font-size: 12px;
-    color: #121214;
+    color: #3A2C24;
   }
 
   .kline-tip__row {
@@ -3609,37 +3722,37 @@ watch(
   }
 
   .kline-tip__label {
-    color: #707a8a;
+    color: #8B6A55;
     min-width: 3em;
   }
 
   .kline-tip__val {
     font-weight: 600;
-    color: #121214;
+    color: #3A2C24;
   }
 
   .kline-tip__hint {
-    color: #707a8a;
+    color: #8B6A55;
     font-size: 11px;
   }
 
   .kline-tip__rise-up {
-    color: #0ecb81 !important;
+    color: #3FBFAB !important;
     font-weight: 700;
   }
 
   .kline-tip__rise-down {
-    color: #f5465c !important;
+    color: #EE7C68 !important;
     font-weight: 700;
   }
 
   .kline-tip__rise-flat {
-    color: #707a8a !important;
+    color: #8B6A55 !important;
     font-weight: 600;
   }
 
   .kline-tip__vpr {
-    color: #7c5cfc !important;
+    color: #B399E0 !important;
     font-weight: 700;
   }
 }
