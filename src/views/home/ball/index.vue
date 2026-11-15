@@ -5,7 +5,7 @@
         <div class="ball-card__head">
           <div class="ball-card__titles">
             <span>足球赛程</span>
-            <span class="ball-card__sub">竞彩欧赔 · 默认按开赛时间倒序</span>
+            <span class="ball-card__sub">竞彩欧赔 · 按开赛时间分为未开赛 / 已开赛</span>
           </div>
         </div>
       </template>
@@ -46,17 +46,23 @@
         </div>
       </div>
 
+      <el-tabs v-model="kickoffTab" class="ball-kickoff-tabs" @tab-change="onKickoffTabChange">
+        <el-tab-pane label="未开赛" name="upcoming" />
+        <el-tab-pane label="已开赛" name="started" />
+      </el-tabs>
+
       <div v-if="errorMessage" class="ball-banner ball-banner--error">{{ errorMessage }}</div>
       <div v-else-if="legacyHint" class="ball-banner">{{ legacyHint }}</div>
 
       <div class="ball-table-wrap">
         <el-table
+          :key="'ball-table-' + kickoffTab"
           :data="matches"
           stripe
           class="ball-table"
           :empty-text="emptyText"
           style="width: 100%"
-          :default-sort="{ prop: 'dtime', order: 'descending' }"
+          :default-sort="tableSort"
         >
           <el-table-column prop="name" label="联赛 / 赛事" min-width="150" show-overflow-tooltip />
           <el-table-column prop="dtime" label="开赛时间" min-width="170" sortable>
@@ -245,6 +251,7 @@ type HistoryResponse = {
 };
 
 const loading = ref(false);
+const kickoffTab = ref<'upcoming' | 'started'>('upcoming');
 const matches = ref<MatchRow[]>([]);
 const dateRange = ref<[string, string] | ''>('');
 const nameDraft = ref('');
@@ -280,11 +287,14 @@ const h2hTabLabel = computed(() => {
 });
 const historyTitle = computed(() => '历史对战');
 
+const tableSort = computed(() =>
+  ({ prop: 'dtime' as const, order: 'descending' as const }),
+);
+
 const emptyText = computed(() => {
   if (loading.value) return '加载中…';
   if (errorMessage.value) return '赛程加载失败';
-  if (legacyApi.value) return '暂无未开赛比赛';
-  return '暂无比赛';
+  return kickoffTab.value === 'started' ? '暂无已开赛比赛' : '暂无未开赛比赛';
 });
 
 function formatTime(value: string | number | undefined) {
@@ -365,6 +375,18 @@ function sortByTimeDesc(rows: MatchRow[]) {
   return rows.slice().sort((a, b) => timeValue(b.dtime) - timeValue(a.dtime));
 }
 
+function sortByTimeAsc(rows: MatchRow[]) {
+  return rows.slice().sort((a, b) => timeValue(a.dtime) - timeValue(b.dtime));
+}
+
+function filterByKickoff(rows: MatchRow[]) {
+  const now = Date.now();
+  if (kickoffTab.value === 'started') {
+    return sortByTimeDesc(rows.filter((row) => timeValue(row.dtime) > 0 && timeValue(row.dtime) < now));
+  }
+  return sortByTimeDesc(rows.filter((row) => timeValue(row.dtime) >= now));
+}
+
 function buildQueryPayload() {
   const payload: Record<string, string | number> = {
     page: page.current,
@@ -383,6 +405,7 @@ function buildQueryPayload() {
   if (teamQuery.value.trim()) {
     payload.team = teamQuery.value.trim();
   }
+  payload.kickoffTab = kickoffTab.value;
   return payload;
 }
 
@@ -393,9 +416,9 @@ function interpretBallsResponse(res: BallsResponse | null | undefined) {
     const hint = rows.length === 0
       ? '当前列表接口格式异常，已按时间倒序展示已返回的赛程。'
       : '当前列表接口格式异常，已按时间倒序展示已返回的赛程。';
-    return { rows: sortByTimeDesc(rows), total: rows.length, legacy: true, hint };
+    return { rows: filterByKickoff(rows), total: filterByKickoff(rows).length, legacy: true, hint };
   }
-  return { rows: sortByTimeDesc(rows), total: res?.total ?? 0, legacy: false, hint: '' };
+  return { rows, total: res?.total ?? 0, legacy: false, hint: '' };
 }
 
 async function fetchMatches() {
@@ -452,6 +475,11 @@ async function refreshList() {
 }
 
 function onSizeChange() {
+  page.current = 1;
+  fetchMatches();
+}
+
+function onKickoffTabChange() {
   page.current = 1;
   fetchMatches();
 }

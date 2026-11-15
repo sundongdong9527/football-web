@@ -93,7 +93,7 @@
           <div class="lp-hero-label">账面权益</div>
           <div class="lp-hero-num">{{ formatMoney(usdtTotalEq) }}</div>
           <div class="lp-hero-meta">
-            <span>现金 {{ formatMoney(overview.cash) }}</span>
+            <span>账本现金 {{ formatMoney(overview.cash) }}</span>
             <span :class="pnlClass(localClosedSummary.totalPnl)">
               已实现 {{ formatPnl(localClosedSummary.totalPnl) }}
             </span>
@@ -116,6 +116,9 @@
           </div>
           <div class="lp-seg-caption">持仓占用 {{ positionSummary.count }}/{{ maxOpenPositions }}</div>
           <div class="lp-equity-actions">
+            <button type="button" class="lp-pill-btn" @click="openTrendDialog">
+              大盘趋势
+            </button>
             <button type="button" class="lp-pill-btn" @click="openScanDialog">
               扫描信息
             </button>
@@ -731,6 +734,8 @@
         <TradeKlinePanel
           v-if="chartVisible && chartDetail"
           v-model:bar-type="chartBarType"
+          show-realtime-tab
+          :realtime-inst-id="String(chartInstId || chartOrder?.instId || '')"
           :orders="chartSource === 'order' ? chartTradeOrders : []"
           :selected-order-id="chartSource === 'order' ? chartOrderId : null"
           :hide-open-close-markers="chartSource !== 'order'"
@@ -745,6 +750,15 @@
         <div v-else-if="!chartLoading" class="atr-chart-empty">暂无 K 线数据</div>
       </div>
     </el-dialog>
+
+    <MarketTrendDialog
+      v-model="trendVisible"
+      :data="trendData"
+      :loading="trendLoading"
+      :error="trendError"
+      @refresh="loadMarketTrend"
+      @open-curve="openTrendCoinChart"
+    />
 
     <ScanInfoDialog
       @open-curve="openScanCoinChart"
@@ -769,6 +783,7 @@ import echarts from '@/common/echarts';
 import { post } from '@/utils/http/axios';
 import { getToken } from '@/utils/auth';
 import TradeKlinePanel from '../trade-record/components/TradeKlinePanel.vue';
+import MarketTrendDialog from '../components/MarketTrendDialog.vue';
 import ScanInfoDialog from '../components/ScanInfoDialog.vue';
 import OverflowTip from '@/components/OverflowTip/index.vue';
 import type { TradeOrder } from '../trade-record/mockData';
@@ -1112,11 +1127,19 @@ const liveSleeveMarginCap = computed(() => configuredLimit(overview.sleeveMargin
 
 const capitalBookLabel = computed(() => `${formatMoney(initialCapital.value)}U 书 · 1477`);
 
-const usdtTotalEq = computed(() => {
+/** 本地 100U 书盯市权益（现金+保证金+未实现），给余额曲线 / 快照 / 现金占比用，不覆盖下单资金。 */
+const bookEquityMtm = computed(() => {
   const mtm = parseOptionalNum(overview.equityMtm ?? overview.usdtEq ?? overview.totalEq);
   if (mtm != null) return mtm;
   const eq = parseOptionalNum(overview.equity);
   return eq != null ? eq : initialCapital.value;
+});
+
+/** 实盘英雄数字：优先展示交易所 USDT 权益（liveUsdtEq / totalEq），没有同步值时退回本地书。 */
+const usdtTotalEq = computed(() => {
+  const live = parseOptionalNum(overview.liveUsdtEq);
+  if (live != null) return live;
+  return bookEquityMtm.value;
 });
 
 const klineRows = computed<KlineRow[]>(() => overview.klines?.symbols ?? []);
@@ -1404,7 +1427,7 @@ const glassMetrics = computed<GlassMetric[]>(() => {
   const longPct = side.longTotal ? (side.longWin / side.longTotal) * 100 : null;
   const shortPct = side.shortTotal ? (side.shortWin / side.shortTotal) * 100 : null;
   const cash = parseOptionalNum(overview.cash);
-  const eq = parseOptionalNum(usdtTotalEq.value);
+  const eq = parseOptionalNum(bookEquityMtm.value);
   const cashPct = cash != null && eq != null && eq !== 0 ? (cash / eq) * 100 : null;
   const fmtPct = (v: number | null) => (v == null ? '—' : `${Math.round(v)}%`);
   return [
@@ -1438,7 +1461,7 @@ const glassMetrics = computed<GlassMetric[]>(() => {
     {
       key: 'cash',
       title: '现金占比',
-      caption: '现金 / 账面权益',
+      caption: '现金 / 账本权益',
       amount: formatMoney(overview.cash),
       percentText: fmtPct(cashPct),
       ring: donutRing(cashPct, '#5BB8A8', track),
@@ -1712,7 +1735,7 @@ function buildEquityCurve() {
   }
   if (!seeded) {
     labels.push(dayjs().format('MM-DD HH:mm'));
-    values.push(Number((parseOptionalNum(usdtTotalEq.value) ?? initialCapital.value).toFixed(2)));
+    values.push(Number((parseOptionalNum(bookEquityMtm.value) ?? initialCapital.value).toFixed(2)));
   }
   return { labels, values, hasEq: true };
 }
@@ -2050,7 +2073,7 @@ watch(activeTab, async (tab) => {
 });
 
 watch(
-  () => [localClosedRows.value, usdtTotalEq.value] as const,
+  () => [localClosedRows.value, bookEquityMtm.value] as const,
   () => {
     renderHeroEquityChart();
     if (activeTab.value === 'stats') renderStatsCharts();
@@ -2283,7 +2306,7 @@ function buildOvEquityCurve() {
     const pts = [...equitySnaps.value]
       .filter((p) => Number(p.t) > 0 && snapEquity(p) != null)
       .sort((a, b) => a.t - b.t);
-    const nowEq = parseOptionalNum(usdtTotalEq.value);
+    const nowEq = parseOptionalNum(bookEquityMtm.value);
     if (nowEq != null) pts.push({ t: Date.now(), equityMtm: nowEq });
     if (overviewGrain.value === 'day') {
       return {
@@ -2340,7 +2363,7 @@ const overviewStats = computed(() => {
   const upl = filteredOpenRows.value.reduce((acc, r) => acc + (r.upl ?? 0), 0);
   const allBook = !overviewSymbol.value;
   const finalCapital = allBook
-    ? (parseOptionalNum(usdtTotalEq.value) ?? init + realized + upl)
+    ? (parseOptionalNum(bookEquityMtm.value) ?? init + realized + upl)
     : init + realized + upl;
   const curve = buildOvEquityCurve();
   let peak = init;
@@ -2778,7 +2801,7 @@ watch(chartBarType, () => {
   } else if (chartOrderId.value) void fetchChartDetail();
 });
 
-watch(usdtTotalEq, () => {
+watch(bookEquityMtm, () => {
   if (dialogVisible.value && dialogTab.value === 'overview') renderOverviewCharts();
 });
 
@@ -2822,6 +2845,47 @@ type ScanPayload = {
   actions?: ScanAction[];
   loops?: { ts?: string; summary?: string }[];
 };
+
+const trendVisible = ref(false);
+const trendLoading = ref(false);
+const trendError = ref('');
+const trendData = ref<{ asOf?: string; items?: unknown[]; summary?: Record<string, unknown> } | null>(null);
+
+async function loadMarketTrend() {
+  trendLoading.value = true;
+  trendError.value = '';
+  try {
+    const res = await post<{ result?: boolean; msg?: string; data?: any }>({
+      url: '/okx/okxMarketTrend',
+      data: {},
+    });
+    if ((res as any)?.result === false) {
+      trendData.value = null;
+      trendError.value = String((res as any)?.msg || '拉取大盘趋势失败');
+      return;
+    }
+    trendData.value = ((res as any)?.data || null) as any;
+  } catch (e: any) {
+    trendData.value = null;
+    trendError.value = `拉取大盘趋势失败：${e?.message || e}`;
+  } finally {
+    trendLoading.value = false;
+  }
+}
+
+function openTrendDialog() {
+  trendVisible.value = true;
+  void loadMarketTrend();
+}
+
+function openTrendCoinChart(row: { instId?: string; symbol?: string; asOf?: string }) {
+  void openScanCoinChart({
+    instId: row?.instId ?? null,
+    symbol: row?.symbol ?? null,
+    asOf: row?.asOf ?? trendData.value?.asOf ?? null,
+    barOpen: null,
+  });
+}
 
 const scanVisible = ref(false);
 const scanLoading = ref(false);
