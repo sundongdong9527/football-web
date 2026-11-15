@@ -1,5 +1,12 @@
 <template>
   <div class="login-form-wrapper">
+    <div class="login-brand">
+      <span class="login-brand-mark" aria-hidden="true">⚽</span>
+      <div class="login-brand-text">
+        <div class="login-brand-name">Football Web</div>
+        <div class="login-brand-sub">交易与数据工作台</div>
+      </div>
+    </div>
     <h1 class="login-form-title">{{ needsSetup ? '设置登录账号' : '登录' }}</h1>
     <p class="login-form-sub">
       <template v-if="authPending">正在检查登录状态…</template>
@@ -181,34 +188,124 @@ onMounted(() => {
   width: 100%;
 }
 
-.login-form-title {
-  margin: 0;
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 22px;
+}
+
+.login-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 16px;
+  font-size: 22px;
+  line-height: 1;
+  background: rgba(58, 175, 154, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.login-brand-name {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   color: var(--lp-ink, #3a2c24);
-  font-weight: 650;
-  font-size: 28px;
-  letter-spacing: -0.03em;
   line-height: 1.2;
 }
 
+.login-brand-sub {
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--lp-muted, #8b6a55);
+  line-height: 1.3;
+}
+
+.login-form-title {
+  margin: 0;
+  color: var(--lp-ink, #3a2c24);
+  font-weight: 700;
+  font-size: 30px;
+  letter-spacing: -0.04em;
+  line-height: 1.15;
+}
+
 .login-form-sub {
-  margin: 10px 0 18px;
+  margin: 10px 0 22px;
   color: var(--lp-muted, #8b6a55);
   font-size: 14px;
-  line-height: 1.55;
+  line-height: 1.6;
 }
 
 .login-form-error {
-  margin: 0 0 14px;
+  margin: -6px 0 16px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(238, 124, 104, 0.12);
   color: var(--okx-fall, #ee7c68);
   font-size: 13px;
-  line-height: 1.4;
+  line-height: 1.45;
+}
+
+.login-form {
+  :deep(.el-form-item) {
+    margin-bottom: 16px;
+  }
+
+  :deep(.el-input__wrapper) {
+    height: 48px;
+    padding: 0 16px;
+    border-radius: 16px;
+    background-color: rgba(255, 252, 248, 0.62) !important;
+    box-shadow:
+      0 0 0 1px rgba(255, 255, 255, 0.7) inset,
+      0 0 0 1px rgba(224, 200, 176, 0.28) !important;
+    transition:
+      box-shadow 0.2s ease,
+      background-color 0.2s ease;
+  }
+
+  :deep(.el-input__wrapper:hover) {
+    background-color: rgba(255, 252, 248, 0.78) !important;
+  }
+
+  :deep(.el-input__wrapper.is-focus) {
+    background-color: rgba(255, 252, 248, 0.88) !important;
+    box-shadow:
+      0 0 0 1px rgba(58, 175, 154, 0.85) inset,
+      0 0 0 4px rgba(58, 175, 154, 0.16) !important;
+  }
+
+  :deep(.el-input__inner) {
+    height: 48px;
+    color: var(--lp-ink, #3a2c24);
+    font-size: 15px;
+  }
+
+  :deep(.el-input__inner::placeholder) {
+    color: #b09a8c;
+  }
 }
 
 .login-submit {
   width: 100%;
-  margin-top: 8px;
-  height: 42px;
+  margin-top: 6px;
+  height: 48px;
+  border: 0;
   border-radius: 999px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  box-shadow: 0 10px 24px rgba(58, 175, 154, 0.28);
+  --el-button-bg-color: #3aaf9a;
+  --el-button-border-color: #3aaf9a;
+  --el-button-hover-bg-color: #2e8f7c;
+  --el-button-hover-border-color: #2e8f7c;
+  --el-button-active-bg-color: #287a6b;
+  --el-button-active-border-color: #287a6b;
 }
 </style>

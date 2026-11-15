@@ -1,208 +1,235 @@
-
-// 基础样式
-.app {
-  width: 100%;
+.ball-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0;
   height: 100%;
-  background-color: transparent;
-  color: #374151;
-  overflow-y: auto;
-}
-
-.container {
-  max-width: 1000px;
-  margin: 0 auto;
-  padding: 0 16px;
-  display: flex;
-  flex-direction: column;
-  .title-panel{
-    width: 100%;
-    height: 40px;
-    display: flex;
-    align-items: center;
-
-    .el-button{
-      margin-left: 20px;
-    }
-  }
-}
-
-// 头部样式
-.header {
-  width: 100%;
-  background-color: rgba(255, 255, 255, 0.5);
-  padding: 20px 0;
-  border-bottom: 1px solid #e5e7eb;
-  
-  .title {
-    font-size: 24px;
-    font-weight: bold;
-    margin: 0;
-    text-align: center;
-    color: #059669;
-  }
-}
-
-// 最新对局记录样式
-.latest-matches {
-  padding: 30px 0;
-  
-  .section-title {
-    font-size: 20px;
-    font-weight: bold;
-    border-bottom: 2px solid #e5e7eb;
-  }
-  
-  .match-list {
-    display: flex;
-    flex-direction: column;
-    gap: 15px;
-  }
-  
-  .match-card {
-    width: 100%;
-    background-color: rgba(255, 255, 255, 0.5);
-    border-radius: 6px;
-    padding: 15px;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
-    box-sizing: border-box;
-    
-    .match-basic {
-      display: flex;
-      justify-content: space-between;
-      margin-bottom: 15px;
-      font-size: 14px;
-      color: #6b7280;
-      
-      .match-league {
-        font-weight: 500;
-      }
-    }
-    
-    .match-teams {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 15px;
-      margin-bottom: 15px;
-      
-      .team {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        flex: 1;
-      }
-      
-      .home {
-        justify-content: flex-end;
-      }
-      
-      .away {
-        justify-content: flex-start;
-      }
-      
-      .team-logo {
-        width: 40px;
-        height: 40px;
-        object-fit: contain;
-      }
-      
-      .team-name {
-        font-weight: 500;
-        white-space: nowrap;
-        font-size: 16px;
-      }
-      
-      .match-result {
-        display: flex;
-        align-items: center;
-        gap: 15px;
-        min-width: 100px;
-        
-        .home-score, .away-score {
-          font-size: 20px;
-          font-weight: bold;
-          width: auto;
-          text-align: center;
-          border: 1px solid rgba(0, 0, 0, 0.1);
-          margin:0px 10px;
-          padding: 10px;
-        }
-        
-        .vs {
-          color: #9ca3af;
-          font-size: 14px;
-        }
-      }
-    }
-    
-    .match-actions {
-      text-align: center;
-      
-      .history-btn {
-        background-color: #059669;
-        color: #ffffff;
-        border: none;
-        border-radius: 6px;
-        padding: 6px 15px;
-        font-size: 14px;
-        cursor: pointer;
-        
-        &:hover {
-          opacity: 0.9;
-        }
-      }
-    }
-  }
-}
-
-// 历史对战模态框样式（仅对战页 modal-overlay，避免污染全局 el-dialog / MessageBox）
-.el-dialog.modal-overlay {
-  margin-top: 5vh !important;
-  width: min(920px, 92vw) !important;
-  max-height: 80vh;
-  display: flex;
-  flex-direction: column;
-  padding: 16px;
+  min-height: 0;
   box-sizing: border-box;
+  overflow: hidden;
+  color: var(--lp-ink, #3A2C24);
+}
 
-  .tabs{
-    width: 100%;
-    height: 50px;
-    display: flex;
-    align-items: center;
+.ball-card {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 
-    .tab{
-      width: 33.3%;
-      height: 100%;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      border: 1px solid rgba(0, 0, 0, 0.1);
-      cursor: pointer;
-    }
-    .active{
-      background-color: cornflowerblue;
-      color: #fff;
-    }
-  }
+.ball-card :deep(.el-card__body) {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
 
-  .box-card .el-card__body{
-    .item{
-      width: 100%;
-      height: 50px;
-      display: flex;
-      padding: 0px 10px;
-      label{
-        width: 33.3%;
-        height: 100%;
-        display: flex;
-        justify-content: center;
-        align-items: center;
-        font-size: 14px;
-        border: 1px solid rgba(0, 0, 0, 0.1);
-      }
-    }
+.ball-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ball-card__titles {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ball-card__sub {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--el-text-color-secondary);
+}
+
+.ball-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  flex-shrink: 0;
+}
+
+.ball-toolbar :deep(.el-date-editor.el-input__wrapper),
+.ball-toolbar :deep(.el-date-editor .el-input__wrapper),
+.ball-toolbar :deep(.el-input__wrapper) {
+  min-height: 36px;
+  height: 36px;
+  box-sizing: border-box;
+}
+
+.ball-toolbar .lp-pill-btn {
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.ball-toolbar__range {
+  width: 280px;
+  flex: 0 0 280px;
+}
+
+.ball-toolbar__range :deep(.el-date-editor) {
+  width: 280px !important;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.ball-toolbar__input {
+  width: 180px;
+}
+
+.ball-toolbar__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.ball-banner {
+  flex-shrink: 0;
+  margin: 10px 0 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--lp-ink, #3A2C24);
+  background: rgba(255, 250, 245, 0.62);
+  border: 1px solid rgba(224, 200, 176, 0.45);
+}
+
+.ball-banner--error {
+  color: #8a3b32;
+  background: rgba(238, 124, 104, 0.14);
+  border-color: rgba(238, 124, 104, 0.35);
+}
+
+.ball-table-wrap {
+  margin-top: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  overflow: auto;
+  padding: 8px;
+  box-sizing: border-box;
+  background: rgba(255, 250, 245, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+.ball-table {
+  width: 100% !important;
+  --el-table-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  --el-table-header-bg-color: rgba(255, 252, 248, 0.55);
+  --el-table-row-hover-bg-color: rgba(58, 175, 154, 0.10);
+  --el-table-border-color: rgba(224, 200, 176, 0.28);
+  background: transparent;
+}
+
+.ball-table :deep(.el-table__inner-wrapper),
+.ball-table :deep(.el-table__header-wrapper),
+.ball-table :deep(.el-table__body-wrapper),
+.ball-table :deep(.el-table__header),
+.ball-table :deep(.el-table__body),
+.ball-table :deep(table) {
+  width: 100% !important;
+  background: transparent;
+}
+
+.ball-table :deep(th.el-table__cell) {
+  font-weight: 650;
+  color: #3A2C24;
+  background: transparent !important;
+}
+
+.ball-table :deep(td.el-table__cell) {
+  font-size: 13px;
+  color: #5a4e45;
+}
+
+.ball-table :deep(.el-table__row--striped td.el-table__cell) {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.ball-table :deep(.el-table__empty-block) {
+  background: transparent;
+}
+
+.ball-vs {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-weight: 600;
+  color: var(--lp-ink, #3A2C24);
+
+  em {
+    font-style: normal;
+    font-weight: 600;
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
   }
 }
 
+.ball-odds {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 
+.ball-odd {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 64px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--lp-ink, #3A2C24);
+}
+
+.ball-odd__label {
+  font-size: 11px;
+  font-weight: 650;
+  color: #3AAF9A;
+}
+
+.ball-link-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: #2EAE96;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  padding: 0;
+}
+
+.ball-link-btn:hover {
+  color: #3AAF9A;
+  text-decoration: underline;
+}
+
+.hist-sync-pager,
+.ball-pager {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 10px 2px 0;
+}

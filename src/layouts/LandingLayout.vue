@@ -26,12 +26,19 @@ import Header from '@/components/Header/index.vue';
 
 .landing-layout__header {
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
   padding: 0;
   height: 64px !important;
   min-width: 0;
   overflow: visible;
   box-sizing: border-box;
   background: transparent;
+
+  :deep(.app-header) {
+    width: 100%;
+    height: 100%;
+  }
 }
 
 .landing-layout__body {

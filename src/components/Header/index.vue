@@ -1,17 +1,16 @@
 <template>
   <header class="app-header">
     <div class="app-header__inner">
-      <router-link to="/home" class="app-header__brand">
-        <span class="app-header__logo">⚽</span>
-        <OverflowTip content="Football Web">
-          <span class="app-header__title">Football Web</span>
-        </OverflowTip>
-        <OverflowTip content="交易与数据工作台">
-          <span class="app-header__subtitle">交易与数据工作台</span>
-        </OverflowTip>
-      </router-link>
-
-      <div class="app-header__right">
+      <div class="app-header__cluster">
+        <router-link to="/home" class="app-header__brand">
+          <span class="app-header__logo">⚽</span>
+          <OverflowTip content="Football Web">
+            <span class="app-header__title">Football Web</span>
+          </OverflowTip>
+          <OverflowTip content="交易与数据工作台">
+            <span class="app-header__subtitle">交易与数据工作台</span>
+          </OverflowTip>
+        </router-link>
         <nav class="app-header__nav" aria-label="主导航">
           <OverflowTip content="首页">
             <router-link to="/home" class="app-header__link" :class="{ 'is-active': isHome }">首页</router-link>
@@ -20,6 +19,9 @@
             <router-link to="/app/okx-account" class="app-header__link" :class="{ 'is-active': isApp }">全部功能</router-link>
           </OverflowTip>
         </nav>
+      </div>
+
+      <div class="app-header__right">
         <el-tooltip
           :content="theme === 'light' ? '切换深色' : '切换浅色'"
           placement="top"
@@ -103,6 +105,9 @@ const toggleTheme = useToggle(isDark);
 .app-header {
   flex-shrink: 0;
   width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
   box-sizing: border-box;
   background: transparent;
   border-bottom: 0;
@@ -121,6 +126,19 @@ const toggleTheme = useToggle(isDark);
   box-sizing: border-box;
 }
 
+.app-header__cluster {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+}
+
+.app-header__nav {
+  margin-left: auto;
+}
+
 .app-header__right {
   display: flex;
   align-items: center;
@@ -135,7 +153,7 @@ const toggleTheme = useToggle(isDark);
   display: flex;
   align-items: center;
   gap: 10px;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   text-decoration: none;
   color: inherit;
@@ -152,6 +170,7 @@ const toggleTheme = useToggle(isDark);
   font-size: 1.25rem;
   font-weight: 700;
   letter-spacing: -0.02em;
+  line-height: 1.2;
   color: #3A2C24;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -162,9 +181,13 @@ const toggleTheme = useToggle(isDark);
   color: #3A2C24;
 }
 
-.app-header__brand :deep(.lp-overflow-tip) {
+.app-header__brand :deep(.lp-overflow-tip),
+.app-header__nav :deep(.lp-overflow-tip) {
+  display: inline-flex;
+  align-items: center;
   min-width: 0;
   max-width: 100%;
+  height: 100%;
 }
 
 .app-header__subtitle {
@@ -178,11 +201,12 @@ const toggleTheme = useToggle(isDark);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: 1.2;
 }
 
 @media (min-width: 900px) {
   .app-header__subtitle {
-    display: inline;
+    display: inline-block;
   }
 }
 

@@ -48,7 +48,7 @@
           </div>
         </div>
         <div class="hist-sync-toolbar__hint">
-          显示 {{ displayLogRows.length }} / {{ logRows.length }} 条
+          显示 {{ logPageStart }}–{{ logPageEnd }} 条，共 {{ displayLogRows.length }} / {{ logRows.length }} 条
         </div>
       </div>
     </el-card>
@@ -254,14 +254,16 @@
       <div ref="logBoxRef" class="hist-sync-logs">
         <el-table
           ref="logTableRef"
-          :data="displayLogRows"
+          :data="pagedLogRows"
           stripe
           height="100%"
           class="hist-sync-log-table"
           empty-text="暂无日志"
           style="width: 100%"
+          :default-sort="{ prop: 'time', order: 'descending' }"
+          @sort-change="onLogSortChange"
         >
-          <el-table-column prop="time" label="时间" min-width="190" />
+          <el-table-column prop="time" label="时间" min-width="190" sortable="custom" />
           <el-table-column label="来源" min-width="100" align="center">
             <template #default="{ row }">
               <el-tag size="small" effect="plain" :type="row.source === 'scheduled' ? 'success' : 'info'">
@@ -300,6 +302,16 @@
           </el-table-column>
           <el-table-column prop="detail" label="说明" min-width="280" show-overflow-tooltip />
         </el-table>
+      </div>
+      <div class="hist-sync-pager">
+        <el-pagination
+          v-model:current-page="logPage.current"
+          v-model:page-size="logPage.size"
+          :total="displayLogRows.length"
+          :page-sizes="[20, 50, 100, 200]"
+          layout="total, sizes, prev, pager, next, jumper"
+          background
+        />
       </div>
     </el-card>
   </div>
@@ -390,6 +402,8 @@ const logQuery = ref({
 });
 const logActionOptions = ['开始', '拉取', '跳过', '进度', '完成', '失败', '停止'];
 const logBarOptions = ['1m', '5m', '15m', '1H', '4H', '1D'];
+const logPage = reactive({ current: 1, size: 20 });
+const logSortOrder = ref<'ascending' | 'descending'>('descending');
 
 const status = reactive<SyncStatus>({
   running: false,
@@ -492,7 +506,7 @@ const logRows = computed<LogView[]>(() => {
 
 const displayLogRows = computed(() => {
   const q = logQuery.value;
-  return logRows.value.filter((row) => {
+  const rows = logRows.value.filter((row) => {
     if (q.source && row.source !== q.source) return false;
     if (q.action && row.action !== q.action) return false;
     if (q.bar && row.bar !== q.bar) return false;
@@ -507,7 +521,37 @@ const displayLogRows = computed(() => {
     }
     return true;
   });
+  const ascending = logSortOrder.value === 'ascending';
+  return [...rows].sort((a, b) => compareLogRows(a, b, ascending));
 });
+
+const logPageStart = computed(() => {
+  if (!displayLogRows.value.length) return 0;
+  return (logPage.current - 1) * logPage.size + 1;
+});
+const logPageEnd = computed(() =>
+  Math.min(logPage.current * logPage.size, displayLogRows.value.length),
+);
+const pagedLogRows = computed(() => {
+  const start = (logPage.current - 1) * logPage.size;
+  return displayLogRows.value.slice(start, start + logPage.size);
+});
+
+function compareLogRows(a: LogView, b: LogView, ascending: boolean) {
+  const ta = String(a.time || '');
+  const tb = String(b.time || '');
+  let cmp = ta < tb ? -1 : ta > tb ? 1 : 0;
+  if (cmp === 0) {
+    cmp = Number(a.id ?? 0) - Number(b.id ?? 0);
+  }
+  return ascending ? cmp : -cmp;
+}
+
+function onLogSortChange(payload: { prop?: string; order?: string | null }) {
+  if (payload.prop && payload.prop !== 'time') return;
+  logSortOrder.value = payload.order === 'ascending' ? 'ascending' : 'descending';
+  logPage.current = 1;
+}
 
 function applyLogQuery() {
   logQuery.value = {
@@ -517,6 +561,7 @@ function applyLogQuery() {
     bar: logBarDraft.value,
     symbol: logSymbolDraft.value,
   };
+  logPage.current = 1;
 }
 const filteredCandidates = computed(() => {
   const q = instFilter.value.trim().toUpperCase();
@@ -728,7 +773,6 @@ async function refreshStatus(showLoading = false) {
     });
     applyStatus(res?.data);
     await nextTick();
-    scrollLogsToBottom();
   } catch {
     /* ignore */
   } finally {
@@ -899,6 +943,13 @@ async function onStop() {
   }
 }
 
+watch(
+  () => [displayLogRows.value.length, logPage.size] as const,
+  () => {
+    const maxPage = Math.max(1, Math.ceil(displayLogRows.value.length / logPage.size) || 1);
+    if (logPage.current > maxPage) logPage.current = maxPage;
+  },
+);
 watch(running, (v) => {
   if (v) pinProgress.value = true;
 });
@@ -1166,6 +1217,16 @@ onBeforeUnmount(() => {
   min-height: 36px;
   height: 36px;
   box-sizing: border-box;
+}
+
+.hist-sync-pager {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 10px 2px 0;
 }
 
 .hist-sync-logs {

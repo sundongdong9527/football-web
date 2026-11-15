@@ -54,6 +54,11 @@ import LeftMenu from '@/components/LeftMenu/index.vue';
   overflow: visible;
   box-sizing: border-box;
   background: transparent;
+
+  :deep(.app-header) {
+    width: 100%;
+    height: 100%;
+  }
 }
 
 .main-content {

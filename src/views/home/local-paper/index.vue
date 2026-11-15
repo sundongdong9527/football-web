@@ -404,8 +404,8 @@
             <el-table-column label="名义 / 保证金" min-width="128">
               <template #default="{ row }">
                 <template v-if="row.notional != null">
-                  {{ formatNotional1(row.notional) }}
-                  <span class="pnl-cell--muted" v-if="row.margin != null"> / {{ formatNotional1(row.margin) }}</span>
+                  {{ formatNotional1(displayNotional(row)) }}
+                  <span class="pnl-cell--muted" v-if="displayMargin(row) != null"> / {{ formatNotional1(displayMargin(row)) }}</span>
                 </template>
                 <span v-else class="pnl-cell pnl-cell--muted">—</span>
               </template>
@@ -796,6 +796,7 @@ type ClosedOrderItem = {
   slipClose?: number | string | null;
   fundingFee?: number | string | null;
   notional?: number | string | null;
+  margin?: number | string | null;
   openPrice?: number | string | null;
   closePrice?: number | string | null;
   size?: number | string | null;
@@ -916,7 +917,9 @@ function formatFee2(v: number | null | undefined): string {
 function formatDecimal4(v: unknown): string {
   const n = parseOptionalNum(v);
   if (n == null || !Number.isFinite(n)) return '—';
-  return n.toFixed(4).replace(/\.?0+$/, '') || '0';
+  const abs = Math.abs(n);
+  const digits = abs >= 1 ? 4 : abs >= 0.01 ? 5 : 8;
+  return n.toFixed(digits).replace(/\.?0+$/, '') || '0';
 }
 
 function formatFee(v: number | null | undefined): string {
@@ -945,10 +948,26 @@ function formatRatio(v: number): string {
   return `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
 }
 
+function displayNotional(row: { size?: unknown; openPrice?: unknown; notional?: unknown }): number | null {
+  const size = parseOptionalNum(row.size);
+  const px = parseOptionalNum(row.openPrice);
+  if (size != null && px != null && size > 0 && px > 0) return size * px;
+  return parseOptionalNum(row.notional);
+}
+
+function displayMargin(row: { margin?: unknown; size?: unknown; openPrice?: unknown; notional?: unknown; leverage?: unknown }): number | null {
+  const m = parseOptionalNum(row.margin);
+  if (m != null) return m;
+  const n = displayNotional(row);
+  const lev = parseOptionalNum(row.leverage) ?? 2;
+  if (n != null && lev > 0) return n / lev;
+  return null;
+}
+
 function formatNotional1(v: unknown): string {
   const n = parseOptionalNum(v);
   if (n == null) return '—';
-  return n.toFixed(1);
+  return n.toFixed(2);
 }
 
 function formatPx(v: unknown): string {
@@ -1071,6 +1090,14 @@ function openTimeMs(row: { openTime?: unknown }): number {
   return t.isValid() ? t.valueOf() : 0;
 }
 
+
+function isAbsorbedMergeClose(row: { closeReason?: unknown; exchangeCloseOrdId?: unknown; exchange_close_ord_id?: unknown }): boolean {
+  const reason = String(row.closeReason ?? '').trim();
+  if (reason === '并入Y15') return true;
+  const closeId = String(row.exchangeCloseOrdId ?? row.exchange_close_ord_id ?? '').trim();
+  return closeId.startsWith('merged-into-y15:');
+}
+
 const localClosedRowsAll = computed<LocalOrderRow[]>(() => {
   const source = closedOrders.value.length
     ? closedOrders.value
@@ -1091,6 +1118,7 @@ const localClosedRowsAll = computed<LocalOrderRow[]>(() => {
         closePrice: item.closePrice,
         size: item.size,
         notional: item.notional,
+        margin: (item as any).margin,
         closeReason: item.closeReason ?? item.close_reason,
         openTime: item.openTime,
         closeTime: item.closeTime,
@@ -1102,7 +1130,7 @@ const localClosedRowsAll = computed<LocalOrderRow[]>(() => {
         displayPnl: parseOptionalNum(item.pnl),
       };
     })
-    .filter((r) => r.status === 'CLOSED' && isLocalBookOrder(r));
+    .filter((r) => r.status === 'CLOSED' && isLocalBookOrder(r) && !isAbsorbedMergeClose(r));
 });
 
 const closedInstOptions = computed(() => {
@@ -1997,7 +2025,9 @@ function mapClosedItem(item: ClosedOrderItem): LocalOrderRow {
     closePrice: item.closePrice,
     size: item.size,
     notional: item.notional,
+    margin: (item as any).margin,
     closeReason: item.closeReason ?? item.close_reason,
+    exchangeCloseOrdId: (item as any).exchangeCloseOrdId ?? (item as any).exchange_close_ord_id,
     openTime: item.openTime,
     closeTime: item.closeTime,
     feeOpen: parseOptionalNum(item.feeOpen),
@@ -2023,7 +2053,7 @@ const overviewSymbolOptions = computed(() => {
 
 const filteredClosedAll = computed(() => {
   const sym = overviewSymbol.value;
-  const rows = bookClosedAll.value.filter((r) => isLocalBookOrder(r));
+  const rows = bookClosedAll.value.filter((r) => isLocalBookOrder(r) && !isAbsorbedMergeClose(r));
   return sym ? rows.filter((r) => String(r.instId ?? '') === sym) : rows;
 });
 
@@ -2324,7 +2354,7 @@ async function loadBookAll(force = false) {
     ]);
     const data = ((res as any)?.data ?? {}) as AccountOverview;
     const list = Array.isArray(data.localClosedOrders) ? data.localClosedOrders : [];
-    bookClosedAll.value = list.map((x) => mapClosedItem(x as ClosedOrderItem));
+    bookClosedAll.value = list.map((x) => mapClosedItem(x as ClosedOrderItem)).filter((r) => !isAbsorbedMergeClose(r));
     if (Array.isArray(data.opens)) overview.opens = data.opens;
     if (Array.isArray(data.pending)) overview.pending = data.pending;
     if (data.equityMtm != null) overview.equityMtm = data.equityMtm;

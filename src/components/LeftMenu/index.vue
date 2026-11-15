@@ -14,7 +14,7 @@
         v-for="item in navs"
         :key="item.path"
         :menu="item"
-        :parent-path="''"
+        :parent-path="'/app'"
       />
     </el-menu>
   </div>
@@ -26,8 +26,11 @@ import * as router from '../../router/root';
 import SubAside from './subAside.vue';
 import { useAppStore } from '@/store/modules/app';
 
-/** 仅展示「全部功能」/app 下子菜单，不包含独立首页 /home */
-const navs = computed(() => router.default.filter((r: { path: string }) => r.path === '/app'));
+/** 直接展开「全部功能」/app 下的子菜单，不包一层需要再点开的分组。 */
+const navs = computed(() => {
+  const app = router.default.find((r: { path: string; children?: unknown[] }) => r.path === '/app');
+  return app?.children ?? [];
+});
 const isCollapse = ref(false);
 
 const appStore = useAppStore();
