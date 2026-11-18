@@ -5,7 +5,7 @@
         <div class="ball-card__head">
           <div class="ball-card__titles">
             <span>足球赛程</span>
-            <span class="ball-card__sub">竞彩欧赔 · 默认按开赛时间倒序</span>
+            <span class="ball-card__sub">竞彩欧赔 · 按开赛时间分为未开赛 / 已开赛</span>
           </div>
         </div>
       </template>
@@ -46,17 +46,23 @@
         </div>
       </div>
 
+      <el-tabs v-model="kickoffTab" class="ball-kickoff-tabs" @tab-change="onKickoffTabChange">
+        <el-tab-pane label="未开赛" name="upcoming" />
+        <el-tab-pane label="已开赛" name="started" />
+      </el-tabs>
+
       <div v-if="errorMessage" class="ball-banner ball-banner--error">{{ errorMessage }}</div>
       <div v-else-if="legacyHint" class="ball-banner">{{ legacyHint }}</div>
 
       <div class="ball-table-wrap">
         <el-table
+          :key="'ball-table-' + kickoffTab"
           :data="matches"
           stripe
           class="ball-table"
           :empty-text="emptyText"
           style="width: 100%"
-          :default-sort="{ prop: 'dtime', order: 'descending' }"
+          :default-sort="tableSort"
         >
           <el-table-column prop="name" label="联赛 / 赛事" min-width="150" show-overflow-tooltip />
           <el-table-column prop="dtime" label="开赛时间" min-width="170" sortable>
@@ -120,6 +126,97 @@
       class="lp-glass-dialog ball-history-dialog"
     >
       <div v-if="historyError" class="ball-banner ball-banner--error">{{ historyError }}</div>
+      <div class="ball-vs-stats" v-loading="historyLoading">
+        <div class="ball-vs-stats__side">
+          <div class="ball-vs-stats__name">{{ homeFormStats.name }}</div>
+          <div class="ball-vs-stats__rate">
+            胜率 <strong>{{ homeFormStats.winRateText }}</strong>
+          </div>
+          <div class="ball-vs-stats__record">{{ homeFormStats.recordText }}</div>
+          <div class="ball-form-curve" v-if="homeFormStats.recent.length">
+            <div class="ball-form-curve__cap">近{{ homeFormStats.recent.length }}场胜负平</div>
+            <svg
+              class="ball-form-curve__svg"
+              viewBox="0 0 240 64"
+              role="img"
+              :aria-label="homeFormStats.name + '最近胜负平曲线'"
+            >
+              <polyline
+                :points="formPolyline(homeFormStats.recent)"
+                fill="none"
+                stroke="#3AAF9A"
+                stroke-width="1.8"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+              />
+              <circle
+                v-for="(pt, i) in formPoints(homeFormStats.recent)"
+                :key="'h-' + i"
+                :cx="pt.x"
+                :cy="pt.y"
+                r="4.2"
+                :fill="pt.color"
+              >
+                <title>{{ pt.title }}</title>
+              </circle>
+            </svg>
+            <div class="ball-form-curve__marks">
+              <span
+                v-for="(pt, i) in homeFormStats.recent"
+                :key="'hm-' + i"
+                :class="'ball-form-mark ball-form-mark--' + pt.result"
+                :title="formPointTitle(pt)"
+              >{{ formLetter(pt.result) }}</span>
+            </div>
+          </div>
+          <div v-else class="ball-form-curve ball-form-curve--empty">暂无已完赛记录</div>
+        </div>
+        <div class="ball-vs-stats__divider"><span>VS</span></div>
+        <div class="ball-vs-stats__side">
+          <div class="ball-vs-stats__name">{{ awayFormStats.name }}</div>
+          <div class="ball-vs-stats__rate">
+            胜率 <strong>{{ awayFormStats.winRateText }}</strong>
+          </div>
+          <div class="ball-vs-stats__record">{{ awayFormStats.recordText }}</div>
+          <div class="ball-form-curve" v-if="awayFormStats.recent.length">
+            <div class="ball-form-curve__cap">近{{ awayFormStats.recent.length }}场胜负平</div>
+            <svg
+              class="ball-form-curve__svg"
+              viewBox="0 0 240 64"
+              role="img"
+              :aria-label="awayFormStats.name + '最近胜负平曲线'"
+            >
+              <polyline
+                :points="formPolyline(awayFormStats.recent)"
+                fill="none"
+                stroke="#3AAF9A"
+                stroke-width="1.8"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+              />
+              <circle
+                v-for="(pt, i) in formPoints(awayFormStats.recent)"
+                :key="'a-' + i"
+                :cx="pt.x"
+                :cy="pt.y"
+                r="4.2"
+                :fill="pt.color"
+              >
+                <title>{{ pt.title }}</title>
+              </circle>
+            </svg>
+            <div class="ball-form-curve__marks">
+              <span
+                v-for="(pt, i) in awayFormStats.recent"
+                :key="'am-' + i"
+                :class="'ball-form-mark ball-form-mark--' + pt.result"
+                :title="formPointTitle(pt)"
+              >{{ formLetter(pt.result) }}</span>
+            </div>
+          </div>
+          <div v-else class="ball-form-curve ball-form-curve--empty">暂无已完赛记录</div>
+        </div>
+      </div>
       <el-tabs v-model="historyTab" v-loading="historyLoading">
         <el-tab-pane :label="homeTabLabel" name="home">
           <el-table
@@ -245,6 +342,7 @@ type HistoryResponse = {
 };
 
 const loading = ref(false);
+const kickoffTab = ref<'upcoming' | 'started'>('upcoming');
 const matches = ref<MatchRow[]>([]);
 const dateRange = ref<[string, string] | ''>('');
 const nameDraft = ref('');
@@ -280,11 +378,14 @@ const h2hTabLabel = computed(() => {
 });
 const historyTitle = computed(() => '历史对战');
 
+const tableSort = computed(() =>
+  ({ prop: 'dtime' as const, order: 'descending' as const }),
+);
+
 const emptyText = computed(() => {
   if (loading.value) return '加载中…';
   if (errorMessage.value) return '赛程加载失败';
-  if (legacyApi.value) return '暂无未开赛比赛';
-  return '暂无比赛';
+  return kickoffTab.value === 'started' ? '暂无已开赛比赛' : '暂无未开赛比赛';
 });
 
 function formatTime(value: string | number | undefined) {
@@ -327,6 +428,136 @@ function swapScore(score?: string) {
   return `${matched[2]}-${matched[1]}`;
 }
 
+type FormResult = 'W' | 'D' | 'L';
+
+type FormPoint = {
+  result: FormResult;
+  score: string;
+  opponent: string;
+  date: string;
+};
+
+type TeamFormStats = {
+  name: string;
+  played: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  winRateText: string;
+  recordText: string;
+  recent: FormPoint[];
+};
+
+const FORM_RECENT = 10;
+const FORM_VIEW_W = 240;
+const FORM_VIEW_H = 64;
+const FORM_PAD_X = 14;
+const FORM_PAD_Y = 12;
+const FORM_COLOR: Record<FormResult, string> = {
+  W: '#2E8F7C',
+  D: '#C4933A',
+  L: '#D36B5E',
+};
+
+function parseScore(score?: string): { home: number; away: number } | null {
+  if (score == null || score === '') return null;
+  const text = String(score).trim();
+  if (!text || text === '-') return null;
+  const matched = text.match(/^(\d+)\s*[-:：]\s*(\d+)$/);
+  if (!matched) return null;
+  return { home: Number(matched[1]), away: Number(matched[2]) };
+}
+
+function resultForTeam(row: MatchRow, team: string): FormResult | null {
+  const score = parseScore(row.score);
+  if (!score || !team) return null;
+  const isHome = sameTeam(row.homeTeam, team);
+  const isAway = sameTeam(row.guestTeam, team);
+  if (!isHome && !isAway) return null;
+  const gf = isHome ? score.home : score.away;
+  const ga = isHome ? score.away : score.home;
+  if (gf > ga) return 'W';
+  if (gf < ga) return 'L';
+  return 'D';
+}
+
+function emptyTeamStats(name: string): TeamFormStats {
+  return {
+    name: name || '—',
+    played: 0,
+    wins: 0,
+    draws: 0,
+    losses: 0,
+    winRateText: '—',
+    recordText: '暂无已完赛记录',
+    recent: [],
+  };
+}
+
+function buildTeamStats(rows: MatchRow[], team: string): TeamFormStats {
+  if (!team) return emptyTeamStats(team);
+  const finished: FormPoint[] = [];
+  for (const row of sortByTimeDesc(rows)) {
+    const result = resultForTeam(row, team);
+    if (!result) continue;
+    const opponent = sameTeam(row.homeTeam, team) ? row.guestTeam : row.homeTeam;
+    finished.push({
+      result,
+      score: row.score ? String(row.score) : '',
+      opponent: opponent || '—',
+      date: formatTime(row.dtime),
+    });
+  }
+  const wins = finished.filter((item) => item.result === 'W').length;
+  const draws = finished.filter((item) => item.result === 'D').length;
+  const losses = finished.filter((item) => item.result === 'L').length;
+  const played = finished.length;
+  return {
+    name: team,
+    played,
+    wins,
+    draws,
+    losses,
+    winRateText: played === 0 ? '—' : `${((wins / played) * 100).toFixed(1)}%`,
+    recordText: played === 0 ? '暂无已完赛记录' : `${wins}胜 ${draws}平 ${losses}负 · 共${played}场`,
+    recent: finished.slice(0, FORM_RECENT).reverse(),
+  };
+}
+
+const homeFormStats = computed(() => buildTeamStats(teamHistory.value, currentTeams.value.homeTeam));
+const awayFormStats = computed(() => buildTeamStats(teamHistory2.value, currentTeams.value.guestTeam));
+
+function formLetter(result: FormResult) {
+  if (result === 'W') return '胜';
+  if (result === 'D') return '平';
+  return '负';
+}
+
+function formPointTitle(pt: FormPoint) {
+  const score = pt.score ? ` ${pt.score}` : '';
+  return `${pt.date}  ${formLetter(pt.result)}${score}  vs ${pt.opponent}`;
+}
+
+function formCoords(recent: FormPoint[]) {
+  const n = recent.length;
+  const span = Math.max(n - 1, 1);
+  return recent.map((pt, i) => {
+    const x = n === 1 ? FORM_VIEW_W / 2 : FORM_PAD_X + (i * (FORM_VIEW_W - FORM_PAD_X * 2)) / span;
+    const y = pt.result === 'W' ? FORM_PAD_Y : pt.result === 'D' ? FORM_VIEW_H / 2 : FORM_VIEW_H - FORM_PAD_Y;
+    return { x, y, color: FORM_COLOR[pt.result], title: formPointTitle(pt) };
+  });
+}
+
+function formPolyline(recent: FormPoint[]) {
+  return formCoords(recent)
+    .map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
+    .join(' ');
+}
+
+function formPoints(recent: FormPoint[]) {
+  return formCoords(recent);
+}
+
 /** 把交锋记录统一成当前赛程的 A VS B：对调比分、半场，以及胜/负赔率。 */
 function orientH2hRows(rows: MatchRow[], homeTeam: string, guestTeam: string): MatchRow[] {
   return rows.map((row) => {
@@ -365,6 +596,18 @@ function sortByTimeDesc(rows: MatchRow[]) {
   return rows.slice().sort((a, b) => timeValue(b.dtime) - timeValue(a.dtime));
 }
 
+function sortByTimeAsc(rows: MatchRow[]) {
+  return rows.slice().sort((a, b) => timeValue(a.dtime) - timeValue(b.dtime));
+}
+
+function filterByKickoff(rows: MatchRow[]) {
+  const now = Date.now();
+  if (kickoffTab.value === 'started') {
+    return sortByTimeDesc(rows.filter((row) => timeValue(row.dtime) > 0 && timeValue(row.dtime) < now));
+  }
+  return sortByTimeDesc(rows.filter((row) => timeValue(row.dtime) >= now));
+}
+
 function buildQueryPayload() {
   const payload: Record<string, string | number> = {
     page: page.current,
@@ -383,6 +626,7 @@ function buildQueryPayload() {
   if (teamQuery.value.trim()) {
     payload.team = teamQuery.value.trim();
   }
+  payload.kickoffTab = kickoffTab.value;
   return payload;
 }
 
@@ -393,9 +637,9 @@ function interpretBallsResponse(res: BallsResponse | null | undefined) {
     const hint = rows.length === 0
       ? '当前列表接口格式异常，已按时间倒序展示已返回的赛程。'
       : '当前列表接口格式异常，已按时间倒序展示已返回的赛程。';
-    return { rows: sortByTimeDesc(rows), total: rows.length, legacy: true, hint };
+    return { rows: filterByKickoff(rows), total: filterByKickoff(rows).length, legacy: true, hint };
   }
-  return { rows: sortByTimeDesc(rows), total: res?.total ?? 0, legacy: false, hint: '' };
+  return { rows, total: res?.total ?? 0, legacy: false, hint: '' };
 }
 
 async function fetchMatches() {
@@ -452,6 +696,11 @@ async function refreshList() {
 }
 
 function onSizeChange() {
+  page.current = 1;
+  fetchMatches();
+}
+
+function onKickoffTabChange() {
   page.current = 1;
   fetchMatches();
 }
@@ -537,6 +786,123 @@ onMounted(() => {
   .ball-history-table td.el-table__cell {
     font-size: 12px;
     color: #5a4e45;
+  }
+
+  .ball-vs-stats {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 12px 10px;
+    align-items: stretch;
+    margin: 0 0 16px;
+    padding: 14px 14px 12px;
+    border-radius: 16px;
+    background: rgba(255, 250, 245, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.72);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  }
+
+  .ball-vs-stats__side {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+
+  .ball-vs-stats__name {
+    font-size: 15px;
+    font-weight: 700;
+    color: #3A2C24;
+    line-height: 1.3;
+  }
+
+  .ball-vs-stats__rate {
+    margin-top: 6px;
+    font-size: 13px;
+    color: #5a4e45;
+  }
+
+  .ball-vs-stats__rate strong {
+    margin-left: 4px;
+    font-size: 22px;
+    font-weight: 750;
+    font-variant-numeric: tabular-nums;
+    color: #2E8F7C;
+    letter-spacing: -0.02em;
+  }
+
+  .ball-vs-stats__record {
+    margin-top: 2px;
+    font-size: 12px;
+    color: #8a7a70;
+  }
+
+  .ball-vs-stats__divider {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 4px;
+    color: #8a7a70;
+  }
+
+  .ball-vs-stats__divider span {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+
+  .ball-form-curve {
+    width: 100%;
+    margin-top: 10px;
+  }
+
+  .ball-form-curve__cap {
+    font-size: 11px;
+    font-weight: 650;
+    color: #8a7a70;
+    margin-bottom: 2px;
+  }
+
+  .ball-form-curve__svg {
+    display: block;
+    width: 100%;
+    height: 58px;
+  }
+
+  .ball-form-curve__marks {
+    display: flex;
+    justify-content: space-between;
+    gap: 2px;
+    padding: 0 6px;
+  }
+
+  .ball-form-mark {
+    flex: 1 1 0;
+    min-width: 0;
+    text-align: center;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+
+  .ball-form-mark--W { color: #2E8F7C; }
+  .ball-form-mark--D { color: #C4933A; }
+  .ball-form-mark--L { color: #D36B5E; }
+
+  .ball-form-curve--empty {
+    margin-top: 16px;
+    font-size: 12px;
+    color: #8a7a70;
+  }
+
+  @media (max-width: 720px) {
+    .ball-vs-stats {
+      grid-template-columns: 1fr;
+    }
+
+    .ball-vs-stats__divider {
+      padding: 2px 0;
+    }
   }
 }
 </style>

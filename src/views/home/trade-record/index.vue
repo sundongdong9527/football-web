@@ -318,5 +318,11 @@ watch(
   min-height: 0;
   display: flex;
   flex-direction: column;
+
+  :deep(.kline-panel) {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+  }
 }
 </style>

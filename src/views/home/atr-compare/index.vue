@@ -4,11 +4,9 @@
       <div class="atr-head lp-glass-head">
         <div class="lp-glass-head__titles">
           <h1 class="lp-glass-head__title">{{ meta.title || "ATR / 仓位回测对照" }}</h1>
-          <p class="lp-glass-head__sub atr-sub">
+          <p v-if="meta.window || meta.universe" class="lp-glass-head__sub atr-sub">
             <span v-if="meta.window">窗口 {{ meta.window }}</span>
             <span v-if="meta.universe">{{ meta.universe }}</span>
-            <span v-if="meta.note">{{ meta.note }}</span>
-            <span>数据源：数据库</span>
           </p>
         </div>
         <div class="atr-head-actions lp-glass-head__actions">
@@ -2103,6 +2101,17 @@ const overviewSymbolOptions = computed(() => {
     .map((value) => ({ value, label: `${symbolShort(value)}（${value}）` }));
 });
 
+const reasonFilterOptions = computed(() => {
+  const set = new Set<string>();
+  for (const row of overviewOrders.value) {
+    const reason = String(row.reason || '').trim();
+    if (reason) set.add(reason);
+  }
+  return Array.from(set)
+    .sort((a, b) => a.localeCompare(b, 'zh-CN'))
+    .map((value) => ({ value, label: value }));
+});
+
 const overviewSymbolShort = computed(() => symbolShort(overviewSymbol.value));
 
 const filteredOverviewOrders = computed(() => {
@@ -3304,6 +3313,13 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+  margin-bottom: 0;
+}
+
+/* Header shell now only wraps title + window/universe; drop leftover
+   bottom gap that used to sit under the hidden legend. */
+.atr-compare-root > .lp-glass-shell:not(.lp-glass-shell--lower) {
+  padding: 14px 22px 12px;
 }
 
 .atr-head-actions {

@@ -636,6 +636,177 @@ body,
   align-items: stretch;
 }
 
+.lp-top-row--with-index {
+  /* 4 tracks match .lp-metric-row so 状态与控制 lines up with 现金占比.
+     First three cards sit in a nested span and 余额曲线 takes the leftover. */
+  gap: 14px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.lp-top-row--with-index .lp-top-row__main {
+  grid-column: 1 / 4;
+  display: grid;
+  grid-template-columns: minmax(220px, 0.85fr) minmax(148px, 0.48fr) minmax(260px, 1.3fr);
+  gap: 14px;
+  min-width: 0;
+  align-items: stretch;
+}
+
+.lp-top-row--with-index .lp-card--controls {
+  grid-column: 4;
+  min-width: 0;
+}
+
+.lp-card.lp-card--index {
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  width: 100%;
+  margin: 0;
+  padding: 16px 18px;
+  border-radius: 20px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.lp-card.lp-card--index:hover {
+  border-color: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 12px 28px rgba(90, 58, 36, 0.12);
+}
+
+.lp-card.lp-card--index:focus-visible {
+  outline: 2px solid rgba(46, 143, 124, 0.55);
+  outline-offset: 2px;
+}
+
+.lp-index-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  color: #8a7a70;
+}
+
+.lp-index-num {
+  display: block;
+  margin-top: 6px;
+  font-size: 32px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  color: var(--lp-ink, #3a2c24);
+}
+
+.lp-index-num.is-up {
+  color: #2e8f7c;
+}
+
+.lp-index-num.is-down {
+  color: #c45b4d;
+}
+
+.lp-glass-head--title-only {
+  align-items: center;
+}
+
+.lp-index-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.lp-index-stack .lp-card--index {
+  flex: 0 0 auto;
+}
+
+.lp-card.lp-card--topvol {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 14px 16px 12px;
+}
+
+.lp-index-topvol-kicker {
+  font-size: 12px;
+  font-weight: 500;
+  color: #8a7a70;
+  margin-bottom: 8px;
+}
+
+.lp-index-topvol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 100%;
+}
+
+.lp-index-topvol__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lp-index-topvol__name {
+  appearance: none;
+  -webkit-appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--lp-ink, #3a2c24);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lp-index-topvol__name.is-empty {
+  cursor: default;
+  color: #8a7a70;
+  font-weight: 500;
+}
+
+.lp-index-topvol__name:hover:not(.is-empty) {
+  color: #2e8f7c;
+}
+
+.lp-index-topvol__pct {
+  flex: 0 0 auto;
+  font-size: 13px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--lp-ink, #3a2c24);
+}
+
+.lp-index-topvol__pct.is-up {
+  color: #2e8f7c;
+}
+
+.lp-index-topvol__pct.is-down {
+  color: #c45b4d;
+}
+
 .lp-card {
   position: relative;
   isolation: isolate;
@@ -717,6 +888,7 @@ body,
 .lp-equity-actions {
   display: flex;
   flex-direction: column;
+  gap: 8px;
   margin-top: auto;
   padding-top: 16px;
 }
@@ -1031,8 +1203,22 @@ body,
   .lp-metric-row {
     grid-template-columns: 1fr;
   }
+  .lp-top-row--with-index {
+    grid-template-columns: 1fr;
+  }
+  .lp-top-row--with-index .lp-top-row__main {
+    grid-column: auto;
+    grid-template-columns: minmax(0, 1fr) minmax(148px, 188px);
+  }
+  .lp-top-row--with-index .lp-top-row__main .lp-card--chart,
+  .lp-top-row--with-index .lp-card--controls {
+    grid-column: 1 / -1;
+  }
   .lp-hero-num {
     font-size: 36px;
+  }
+  .lp-index-num {
+    font-size: 26px;
   }
   .lp-card--chart {
     min-height: 240px;

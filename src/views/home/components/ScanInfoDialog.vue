@@ -104,7 +104,7 @@
         <section class="lp-scan-sec">
           <div class="lp-scan-sec__head">
             <h3>4h 收盘评估</h3>
-            <p>只在已收盘的 4h 上判断开多规则，仅显示最近一组。</p>
+            <p>只在已收盘的 4h 上判断开仓规则，仅显示最近一组，并且只列出当月滚动选币名单里的代币。</p>
           </div>
           <div v-if="!closes.length" class="lp-scan-empty">暂无 4h 评估记录</div>
           <article v-for="c in closes" :key="c.asOf" class="lp-scan-close">
@@ -124,6 +124,7 @@
               <span v-if="c.scannedAtFrom" class="lp-scan-close__scanned">
                 扫描于 {{ c.scannedAtFrom }}<template v-if="c.scannedAtTo && c.scannedAtTo !== c.scannedAtFrom">–{{ String(c.scannedAtTo).slice(11) }}</template>
               </span>
+              <span v-if="c.hiddenOffList" class="lp-scan-close__scanned">已隐藏 {{ c.hiddenOffList }} 个不在当月名单的代币</span>
             </div>
             <div v-if="!(c.coins || []).length" class="lp-scan-empty lp-scan-empty--tight">这一根没有币种结果</div>
             <ul v-else class="lp-scan-coins">
@@ -151,14 +152,17 @@
 
         <section class="lp-scan-sec">
           <div class="lp-scan-sec__head">
-            <h3>挂单中的 Y15 限价</h3>
+            <h3>Y15 限价（含本地监控）</h3>
           </div>
-          <div v-if="!pending.length" class="lp-scan-empty">当前没有挂着的限价单</div>
+          <div v-if="!pending.length" class="lp-scan-empty">当前没有本地监控或已挂出的限价单</div>
           <div v-else class="lp-scan-cards">
             <article v-for="row in pending" :key="(row.instId || row.symbol) + String(row.limitPx)" class="lp-scan-card">
               <div class="lp-scan-card__top">
                 <strong>{{ row.symbol || shortInst(row.instId) }}</strong>
                 <span class="lp-scan-chip is-info">{{ row.sleeve || 'Y15' }}</span>
+                <el-tag size="small" effect="plain" :type="row.onExchange ? 'warning' : 'info'">
+                  {{ row.onExchange ? '已挂交易所' : '本地监控' }}
+                </el-tag>
                 <el-tag
                   size="small"
                   effect="plain"
@@ -174,7 +178,7 @@
                 <div><span>到期</span><b>{{ row.windowEnd || '—' }}</b></div>
                 <div><span>还剩</span><b>{{ scanRemain(row) }}</b></div>
               </div>
-              <p v-if="row.note" class="lp-scan-card__note">{{ row.note }}</p>
+              <p v-if="scanPendingNote(row)" class="lp-scan-card__note">{{ scanPendingNote(row) }}</p>
             </article>
           </div>
         </section>
@@ -292,8 +296,76 @@ function openCoinCurve(row: any, close: any) {
 
 const header = computed(() => props.data?.header || {});
 const klines = computed(() => props.data?.klines || {});
-const closes = computed(() => (props.data?.closes || []).slice(0, 1));
-const pending = computed(() => props.data?.pending || []);
+function isOffMonthlyList(row: any): boolean {
+  const text = String(row?.resultText || '');
+  const reason = String(row?.reason || '');
+  return text.includes('不在当月名单') || reason.includes('当月名单不含此币');
+}
+
+function recountClose(close: any) {
+  const raw = Array.isArray(close?.coins) ? close.coins : [];
+  const hiddenOffList = raw.filter((row: any) => isOffMonthlyList(row)).length;
+  const coins = raw.filter((row: any) => !isOffMonthlyList(row));
+  let matchCount = 0;
+  let noMatchCount = 0;
+  let skipCount = 0;
+  let missingCount = 0;
+  for (const row of coins) {
+    const result = String(row?.result || '');
+    if (result === 'signal_long' || result === 'signal_short' || result === 'arm_nc' || result === 'arm_y15') {
+      matchCount += 1;
+    } else if (result === 'missing') {
+      missingCount += 1;
+    } else if (result === 'skip') {
+      skipCount += 1;
+    } else {
+      noMatchCount += 1;
+    }
+  }
+  return { ...close, coins, matchCount, noMatchCount, skipCount, missingCount, hiddenOffList };
+}
+
+const closes = computed(() => (props.data?.closes || []).slice(0, 1).map(recountClose));
+function isScanPendingOnExchange(row: { onExchange?: unknown; exchOrdId?: unknown } | unknown): boolean {
+  const r = (row ?? {}) as { onExchange?: unknown; exchOrdId?: unknown };
+  if (r.onExchange === true) return true;
+  if (r.onExchange === false) return false;
+  return String(r.exchOrdId ?? '').trim() !== '';
+}
+
+function scanPendingDirectionRank(row: { side?: unknown } | unknown): number {
+  const side = String((row as { side?: unknown } | undefined)?.side ?? '').toUpperCase();
+  return side === 'SHORT' || side === 'SELL' ? 1 : 0;
+}
+
+function scanPendingNote(row: {
+  note?: unknown;
+  onExchange?: unknown;
+  exchOrdId?: unknown;
+  localHoldReason?: unknown;
+  approachedLimit?: unknown;
+} | unknown): string {
+  const r = (row ?? {}) as {
+    note?: unknown;
+    localHoldReason?: unknown;
+    approachedLimit?: unknown;
+  };
+  if (isScanPendingOnExchange(row)) return String(r.note ?? '').trim() || '已挂到交易所';
+  const hold = String(r.localHoldReason ?? '').trim();
+  if (hold) return hold;
+  if (r.approachedLimit) return '已接近限价，未挂到交易所，继续本地监控';
+  return String(r.note ?? '').trim() || '本地监控，现价离限价不超过5%才挂上';
+}
+
+const pending = computed(() => {
+  const rows = [...(props.data?.pending || [])];
+  rows.sort((a: { onExchange?: unknown; exchOrdId?: unknown; side?: unknown }, b: typeof a) => {
+    const sa = isScanPendingOnExchange(a) ? 0 : 1;
+    const sb = isScanPendingOnExchange(b) ? 0 : 1;
+    return sa - sb || scanPendingDirectionRank(a) - scanPendingDirectionRank(b);
+  });
+  return rows;
+});
 const opens = computed(() => props.data?.opens || []);
 const LOOP_DISPLAY_LIMIT = 5;
 const ACTION_DISPLAY_LIMIT = 5;
@@ -329,6 +401,9 @@ const loopTagType = computed(() => {
 const strategyLabel = computed(() => {
   const id = String(header.value.strategyId || '');
   if (!id) return '—';
+  if (id.includes('M12Y') || id.includes('Y15WF4M12Y')) return '滚动选币 Y15 多空 · Y规则';
+  if (id.includes('M12K') || id.includes('V110K') || id.includes('Y15WF4M12K')) return '滚动选币 Y15 多空 · K规则';
+  if (id.includes('Y15WF4') || id.includes('滚动选币')) return '滚动选币 Y15 多空';
   if (id.includes('NC_Y15') || id.includes('SHARE100')) return 'NC+Y15 合仓';
   return id.length > 28 ? `${id.slice(0, 26)}…` : id;
 });
@@ -371,7 +446,7 @@ function scanRemain(row: any): string {
 }
 
 function scanResultKind(result?: string): string {
-  if (result === 'signal_long' || result === 'arm_nc' || result === 'arm_y15') return 'good';
+  if (result === 'signal_long' || result === 'signal_short' || result === 'arm_nc' || result === 'arm_y15') return 'good';
   if (result === 'no_long') return 'bad';
   if (result === 'margin' || result === 'cash') return 'danger';
   if (result === 'missing') return 'warn';
@@ -381,6 +456,7 @@ function scanResultKind(result?: string): string {
 function resultFallback(result?: string): string {
   const map: Record<string, string> = {
     signal_long: '符合开多',
+    signal_short: '符合开空',
     no_long: '不符合',
     margin: '保证金不足',
     cash: '保证金不足',

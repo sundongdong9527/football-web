@@ -443,6 +443,22 @@
                 <OverflowTip :content="row.closeTime ? formatTime(row.closeTime) : '—'" />
               </template>
             </el-table-column>
+            <el-table-column label="操作" width="88" fixed="right">
+              <template #default="{ row }">
+                <el-button
+                  v-if="row.status === 'OPEN'"
+                  type="danger"
+                  link
+                  size="small"
+                  :loading="isClosing(row)"
+                  :disabled="!row.id || isClosing(row)"
+                  @click.stop="manualCloseOpen(row)"
+                >
+                  平仓
+                </el-button>
+                <span v-else class="pnl-cell pnl-cell--muted">—</span>
+              </template>
+            </el-table-column>
           </el-table>
         </div>
         <div class="okx-account-pager">
@@ -656,7 +672,7 @@
         <span>限价 {{ formatPx(chartOrder.openPrice) }}</span>
         <span>信号 {{ formatTime(chartOrder.openTime) }}</span>
         <span v-if="chartOrder.windowEnd">挂单至 {{ formatTime(chartOrder.windowEnd) }}</span>
-        <span class="muted">挂单曲线，无开平仓标记</span>
+        <span class="muted">挂单曲线，图中直线为开仓限价</span>
       </div>
       <div class="atr-chart-meta" v-else-if="chartOrder">
         <el-tag :type="isLongSide(chartOrder.side) ? 'success' : 'danger'" size="small">
@@ -682,6 +698,8 @@
           :orders="chartSource === 'order' ? chartTradeOrders : []"
           :selected-order-id="chartSource === 'order' ? chartOrderId : null"
           :hide-open-close-markers="chartSource !== 'order'"
+          :guide-price="chartSource === 'pending' ? (chartOrder?.openPrice ?? null) : null"
+          guide-price-label="开仓价"
           :detail="chartDetail"
           :chart-title="String(chartInstId || chartOrder?.instId || '')"
           show-bar-type-switcher
@@ -712,7 +730,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import dayjs from 'dayjs';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import type { ECharts } from 'echarts/core';
 import echarts from '@/common/echarts';
 import { post } from '@/utils/http/axios';
@@ -1422,6 +1440,51 @@ function localOrderRowClass({ row }: { row: LocalOrderRow }) {
   return v > 0 ? 'row-profit' : 'row-loss';
 }
 
+
+const closingIds = ref<Record<string, boolean>>({});
+
+function isClosing(row: LocalOrderRow): boolean {
+  return !!(row.id && closingIds.value[row.id]);
+}
+
+async function manualCloseOpen(row: LocalOrderRow) {
+  const orderId = String(row.id ?? '').trim();
+  if (row.status !== 'OPEN' || !orderId) {
+    ElMessage.warning('只能平掉持仓中的订单');
+    return;
+  }
+  const sideText = isLongSide(row.side) ? '做多' : '做空';
+  const sleeveText = row.sleeve ? ` ${row.sleeve}` : '';
+  try {
+    await ElMessageBox.confirm(
+      `确认按市价平掉 ${row.instId || ''} ${sideText}${sleeveText} 持仓？`,
+      '手动平仓',
+      { type: 'warning', confirmButtonText: '确认平仓', cancelButtonText: '取消' },
+    );
+  } catch {
+    return;
+  }
+  closingIds.value = { ...closingIds.value, [orderId]: true };
+  try {
+    const res = (await post({
+      url: '/okx/okxShare100LocalPaperManualClose',
+      data: { orderId },
+    })) as { result?: boolean; message?: string; msg?: string };
+    if (res?.result === false) {
+      ElMessage.error(res.message || res.msg || '平仓失败');
+      return;
+    }
+    ElMessage.success('已手动平仓');
+    await loadOverview();
+  } catch (e: any) {
+    ElMessage.error(e?.message || '平仓失败');
+  } finally {
+    const next = { ...closingIds.value };
+    delete next[orderId];
+    closingIds.value = next;
+  }
+}
+
 async function loadOverview() {
   const range = closedDateRange.value;
   const startTime =
@@ -1957,6 +2020,11 @@ async function fetchInstCurveDetail() {
       return;
     }
     data.instId = instId;
+    if (chartSource.value === 'pending' && chartOrder.value) {
+      const o = chartOrder.value;
+      if (o.openPrice != null) data.openPrice = o.openPrice;
+      if (o.openTime) data.openTime = formatTime(o.openTime);
+    }
     chartDetail.value = data;
   } catch (e: any) {
     if (seq !== chartReqSeq) return;

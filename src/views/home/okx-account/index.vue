@@ -1,27 +1,9 @@
 <template>
   <div class="okx-account-page lp-glass-page" v-loading="loading">
     <div class="lp-glass-shell">
-      <header class="lp-glass-head">
+      <header class="lp-glass-head lp-glass-head--title-only">
         <div class="lp-glass-head__titles">
           <h1 class="lp-glass-head__title">实盘</h1>
-          <p class="lp-glass-head__sub">
-            <OverflowTip :content="bookDisplayName" :disable-if-fit="false">
-              <button
-                type="button"
-                class="okx-inst-link okx-book-name-link"
-                @click="openBookDialog"
-              >
-                {{ bookDisplayName }}
-              </button>
-            </OverflowTip>
-            <OverflowTip :content="capitalBookLabel">{{ capitalBookLabel }}</OverflowTip>
-            <OverflowTip :content="overview.running && overview.placesExchangeOrders ? '会下真实交易所单' : '未启动，不会下单'">
-              {{ overview.running && overview.placesExchangeOrders ? '会下真实交易所单' : '未启动，不会下单' }}
-            </OverflowTip>
-            <OverflowTip :content="`日亏损熔断 ${liveDailyLossLimit}U · 每单保证金上限 ${liveSleeveMarginCap}U（同币两袖套可各用 ${liveSleeveMarginCap}U）`">
-              日亏损熔断 {{ liveDailyLossLimit }}U · 每单保证金上限 {{ liveSleeveMarginCap }}U（同币两袖套可各用 {{ liveSleeveMarginCap }}U）
-            </OverflowTip>
-          </p>
         </div>
         <div class="lp-glass-head__actions">
           <el-date-picker
@@ -65,7 +47,8 @@
         </div>
       </header>
 
-      <div class="lp-top-row">
+      <div class="lp-top-row lp-top-row--with-index">
+        <div class="lp-top-row__main">
         <section class="lp-card lp-card--hero lp-card--equity">
           <button
             type="button"
@@ -93,7 +76,7 @@
           <div class="lp-hero-label">账面权益</div>
           <div class="lp-hero-num">{{ formatMoney(usdtTotalEq) }}</div>
           <div class="lp-hero-meta">
-            <span>现金 {{ formatMoney(overview.cash) }}</span>
+            <span>可用现金 {{ formatMoney(availableCashAfterPending) }}</span>
             <span :class="pnlClass(localClosedSummary.totalPnl)">
               已实现 {{ formatPnl(localClosedSummary.totalPnl) }}
             </span>
@@ -122,11 +105,44 @@
           </div>
         </section>
 
+        <div class="lp-index-stack">
+          <button
+            type="button"
+            class="lp-card lp-card--index"
+            title="查看大盘趋势"
+            @click="openTrendDialog"
+          >
+            <span class="lp-index-label">大盘指数</span>
+            <span class="lp-index-num" :class="marketIndexPctClass">{{ marketIndexPctText }}</span>
+          </button>
+          <section class="lp-card lp-card--topvol" aria-label="24小时成交额前三">
+            <div class="lp-index-topvol-kicker">24h 成交额前三</div>
+            <ul class="lp-index-topvol">
+              <li
+                v-for="(row, i) in topTurnoverCoins"
+                :key="row.instId || row.symbol || i"
+                class="lp-index-topvol__row"
+              >
+                <button
+                  v-if="row.instId || row.symbol"
+                  type="button"
+                  class="lp-index-topvol__name"
+                  :title="'查看 ' + row.symbol + ' 曲线'"
+                  @click="openTrendCoinChart(row)"
+                >{{ row.symbol }}</button>
+                <span v-else class="lp-index-topvol__name is-empty">—</span>
+                <span class="lp-index-topvol__pct" :class="marketIndexPctClassOf(row.changePct)">{{ formatMarketIndexPct(row.changePct) }}</span>
+              </li>
+            </ul>
+          </section>
+        </div>
+
         <section class="lp-card lp-card--chart">
           <div class="lp-card-kicker">余额曲线</div>
           <div class="lp-card-hint">自 {{ formatMoney(initialCapital) }}U 起 · 已实现净权益 · 仅最近 3 天</div>
           <div ref="equityChartRef" class="lp-hero-chart"></div>
         </section>
+        </div>
 
         <section class="lp-card lp-card--controls">
           <div class="lp-card-kicker">状态与控制</div>
@@ -216,14 +232,6 @@
         </article>
       </div>
 
-      <div class="okx-kline-strip" v-if="klineRows.length">
-        <div class="okx-kline-strip__item" v-for="row in klineRows" :key="row.instId">
-          <span class="okx-kline-strip__sym">{{ shortInst(row.instId) }}</span>
-          <span class="okx-kline-strip__px">{{ formatPx(row.lastPx) }}</span>
-          <span class="okx-kline-strip__bar">5m {{ formatBarTime(row.lastClosed5m) }}</span>
-          <span class="okx-kline-strip__bar">4h {{ formatBarTime(row.lastClosed4h) }}</span>
-        </div>
-      </div>
     </div>
 
     <div class="lp-pill-bar" role="tablist" aria-label="实盘分区">
@@ -255,7 +263,7 @@
             <div class="okx-account-tab-head">
               <div class="okx-account-tab-head__meta">
                 <span class="okx-account-card__sub">
-                  基于实盘 CLOSED · 1477 实盘 · {{ capitalBookLabel }} · 与订单列表同筛选
+                  基于实盘 CLOSED · 滚动选币 Y15 多空 · Y规则 · {{ capitalBookLabel }} · 与订单列表同筛选
                 </span>
               </div>
               <div class="okx-account-tab-head__stats">
@@ -310,12 +318,13 @@
                   {{ overview.running ? '运行中' : '已停止' }}
                 </el-tag>
                 <span class="okx-account-card__sub">
-                  实盘 LIVE_NCY15_SHARE100 · 持仓中 / 挂单中置顶，已平仓按开仓时间倒序 · 点合约看 K 线
+                  实盘 LIVE_NCY15_SHARE100 · 按持仓中 / 挂单中 / 本地监控，再按做多、做空排序 · 点合约看 K 线
                 </span>
               </div>
               <div class="okx-account-tab-head__stats">
                 <span class="stat-chip">持仓 {{ positionSummary.count }}</span>
-                <span class="stat-chip" v-if="pendingRows.length">挂单 {{ pendingRows.length }}</span>
+                <span class="stat-chip" v-if="exchangePendingCount">挂单中 {{ exchangePendingCount }}</span>
+                <span class="stat-chip" v-if="localMonitorCount">本地监控 {{ localMonitorCount }}</span>
                 <span class="stat-chip" :class="pnlClass(positionSummary.totalUpl)">
                   浮动 {{ formatPnl(positionSummary.totalUpl) }}
                 </span>
@@ -337,7 +346,7 @@
                 :data="pagedLocalOrders"
                 stripe
                 empty-text="暂无实盘订单"
-                height="100%"
+                :max-height="localOrdersTableMaxHeight"
                 :row-class-name="localOrderRowClass"
                 tooltip-effect="light"
                 :tooltip-options="overflowTooltipOptions"
@@ -369,10 +378,10 @@
                     </OverflowTip>
                   </template>
                 </el-table-column>
-                <el-table-column label="状态" width="92">
+                <el-table-column label="状态" width="108">
                   <template #default="{ row }">
-                    <el-tag size="small" effect="plain" :type="statusTagType(row.status)">
-                      {{ statusText(row.status) }}
+                    <el-tag size="small" effect="plain" :type="statusTagType(row)">
+                      {{ statusText(row) }}
                     </el-tag>
                   </template>
                 </el-table-column>
@@ -478,7 +487,7 @@
                 <el-table-column label="平仓原因" min-width="120">
                   <template #default="{ row }">
                     <OverflowTip
-                      :content="row.status === 'PENDING' ? `挂单至 ${formatTime(row.windowEnd)}` : (row.closeReason || '—')"
+                      :content="row.status === 'PENDING' ? pendingReasonText(row) : (row.closeReason || '—')"
                     />
                   </template>
                 </el-table-column>
@@ -492,6 +501,22 @@
                 <el-table-column label="平仓时间" min-width="160">
                   <template #default="{ row }">
                     <OverflowTip :content="row.closeTime ? formatTime(row.closeTime) : '—'" />
+                  </template>
+                </el-table-column>
+                <el-table-column label="操作" width="88" fixed="right">
+                  <template #default="{ row }">
+                    <el-button
+                      v-if="row.status === 'OPEN'"
+                      type="danger"
+                      link
+                      size="small"
+                      :loading="isClosing(row)"
+                      :disabled="!row.id || isClosing(row)"
+                      @click.stop="manualCloseOpen(row)"
+                    >
+                      平仓
+                    </el-button>
+                    <span v-else class="pnl-cell pnl-cell--muted">—</span>
                   </template>
                 </el-table-column>
               </el-table>
@@ -626,7 +651,7 @@
               </el-table-column>
               <el-table-column label="状态" width="86">
                 <template #default="{ row }">
-                  <el-tag size="small" effect="plain" :type="statusTagType(row.status)">{{ statusText(row.status) }}</el-tag>
+                  <el-tag size="small" effect="plain" :type="statusTagType(row)">{{ statusText(row) }}</el-tag>
                 </template>
               </el-table-column>
               <el-table-column label="开仓时间" min-width="150">
@@ -707,8 +732,8 @@
         <span v-if="chartOrder.sleeve">袖套 {{ chartOrder.sleeve }}</span>
         <span>限价 {{ formatPx(chartOrder.openPrice) }}</span>
         <span>信号 {{ formatTime(chartOrder.openTime) }}</span>
-        <span v-if="chartOrder.windowEnd">挂单至 {{ formatTime(chartOrder.windowEnd) }}</span>
-        <span class="muted">挂单曲线，无开平仓标记</span>
+        <span v-if="chartOrder.windowEnd">{{ chartOrder.onExchange ? "挂单至" : "本地监控至" }} {{ formatTime(chartOrder.windowEnd) }}</span>
+        <span class="muted">挂单曲线，图中直线为开仓限价</span>
       </div>
       <div class="atr-chart-meta" v-else-if="chartOrder">
         <el-tag :type="isLongSide(chartOrder.side) ? 'success' : 'danger'" size="small">
@@ -731,9 +756,13 @@
         <TradeKlinePanel
           v-if="chartVisible && chartDetail"
           v-model:bar-type="chartBarType"
+          show-realtime-tab
+          :realtime-inst-id="String(chartInstId || chartOrder?.instId || '')"
           :orders="chartSource === 'order' ? chartTradeOrders : []"
           :selected-order-id="chartSource === 'order' ? chartOrderId : null"
           :hide-open-close-markers="chartSource !== 'order'"
+          :guide-price="chartSource === 'pending' ? (chartOrder?.openPrice ?? null) : null"
+          guide-price-label="开仓价"
           :detail="chartDetail"
           :chart-title="String(chartInstId || chartOrder?.instId || '')"
           show-bar-type-switcher
@@ -745,6 +774,15 @@
         <div v-else-if="!chartLoading" class="atr-chart-empty">暂无 K 线数据</div>
       </div>
     </el-dialog>
+
+    <MarketTrendDialog
+      v-model="trendVisible"
+      :data="trendData"
+      :loading="trendLoading"
+      :error="trendError"
+      @refresh="loadMarketTrend"
+      @open-curve="openTrendCoinChart"
+    />
 
     <ScanInfoDialog
       @open-curve="openScanCoinChart"
@@ -769,6 +807,7 @@ import echarts from '@/common/echarts';
 import { post } from '@/utils/http/axios';
 import { getToken } from '@/utils/auth';
 import TradeKlinePanel from '../trade-record/components/TradeKlinePanel.vue';
+import MarketTrendDialog from '../components/MarketTrendDialog.vue';
 import ScanInfoDialog from '../components/ScanInfoDialog.vue';
 import OverflowTip from '@/components/OverflowTip/index.vue';
 import type { TradeOrder } from '../trade-record/mockData';
@@ -897,6 +936,9 @@ type LocalOrderRow = {
   fundingFee?: number | null;
   closePnl?: number | null;
   displayPnl?: number | null;
+  onExchange?: boolean;
+  localHoldReason?: string | null;
+  leverage?: unknown;
 };
 
 const LOCAL_ORDER_TYPE = 'PAPER_NCY15_SHARE100_LOCAL';
@@ -1049,12 +1091,6 @@ function shortInst(instId: unknown): string {
   return String(instId ?? '').replace(/-USDT-SWAP$/i, '') || '—';
 }
 
-function formatBarTime(raw: unknown): string {
-  if (raw == null || raw === '') return '—';
-  const t = dayjs(String(raw));
-  if (!t.isValid()) return String(raw);
-  return t.isSame(dayjs(), 'day') ? t.format('HH:mm') : t.format('MM-DD HH:mm');
-}
 
 function pnlClass(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v) || v === 0) return '';
@@ -1109,14 +1145,23 @@ function configuredLimit(v: unknown, fallback: number): number {
 }
 const liveDailyLossLimit = computed(() => configuredLimit(overview.dailyLossLimit, 40));
 const liveSleeveMarginCap = computed(() => configuredLimit(overview.sleeveMarginCap, 20));
+const liveMaxOpen = computed(() => configuredLimit(overview.maxOpen, 12));
 
-const capitalBookLabel = computed(() => `${formatMoney(initialCapital.value)}U 书 · 1477`);
+const capitalBookLabel = computed(() => `${formatMoney(initialCapital.value)}U 书 · 滚动选币 Y15 多空 · Y规则（可同币对冲、仅浮亏且MFE<5%才让路、两阴10%且靠近极值才平、谷止损1%/涨幅10%留波动） · 硬顶${liveMaxOpen.value}仓`);
 
-const usdtTotalEq = computed(() => {
+/** 本地 100U 书盯市权益（现金+保证金+未实现），给余额曲线 / 快照 / 现金占比用，不覆盖下单资金。 */
+const bookEquityMtm = computed(() => {
   const mtm = parseOptionalNum(overview.equityMtm ?? overview.usdtEq ?? overview.totalEq);
   if (mtm != null) return mtm;
   const eq = parseOptionalNum(overview.equity);
   return eq != null ? eq : initialCapital.value;
+});
+
+/** 实盘英雄数字：优先展示交易所 USDT 权益（liveUsdtEq / totalEq），没有同步值时退回本地书。 */
+const usdtTotalEq = computed(() => {
+  const live = parseOptionalNum(overview.liveUsdtEq);
+  if (live != null) return live;
+  return bookEquityMtm.value;
 });
 
 const klineRows = computed<KlineRow[]>(() => overview.klines?.symbols ?? []);
@@ -1279,6 +1324,15 @@ const pendingLocalRows = computed<LocalOrderRow[]>(() =>
     openTime: row.signalTime,
     closeTime: null,
     windowEnd: row.windowEnd,
+    exchangeOrdId: row.exchOrdId,
+    onExchange: row.onExchange === true || String(row.exchOrdId ?? '').trim() !== '',
+    localHoldReason: row.localHoldReason != null && String(row.localHoldReason).trim() !== ''
+      ? String(row.localHoldReason).trim()
+      : null,
+    size: row.size ?? row.liveContracts,
+    notional: row.notional,
+    margin: row.margin,
+    leverage: row.leverage ?? 2,
     upl: null,
     uplRatio: null,
     feeOpen: null,
@@ -1299,31 +1353,115 @@ function statusRank(st: string): number {
   return 2;
 }
 
-/** 持仓中 → 挂单中 → 已平仓；同组内按开仓时间倒序 */
+function statusRankOf(row: LocalOrderRow): number {
+  if (row.status === 'OPEN') return 0;
+  if (row.status === 'PENDING' && isOnExchangePending(row)) return 1;
+  if (row.status === 'PENDING') return 2;
+  return 3;
+}
+
+function directionRank(row: LocalOrderRow): number {
+  return isLongSide(row.side) ? 0 : 1;
+}
+
+function sortLocalOrderRows(a: LocalOrderRow, b: LocalOrderRow): number {
+  return statusRankOf(a) - statusRankOf(b) || directionRank(a) - directionRank(b) || openTimeMs(b) - openTimeMs(a);
+}
+
+/** 持仓中 → 挂单中 → 本地监控 → 已平仓；同组内先做多后做空，再按开仓时间倒序 */
 const sortedLocalOrders = computed<LocalOrderRow[]>(() => {
   const want = String(filterInstId.value ?? '').trim();
   const live = [...openLocalRows.value, ...pendingLocalRows.value].filter(
     (r) => !want || String(r.instId ?? '').trim() === want,
   );
   const list = [...live, ...localClosedRows.value];
-  list.sort((a, b) => statusRank(a.status) - statusRank(b.status) || openTimeMs(b) - openTimeMs(a));
+  list.sort(sortLocalOrderRows);
   return list;
 });
+
+const exchangePendingCount = computed(() => pendingLocalRows.value.filter((r) => r.onExchange).length);
+const localMonitorCount = computed(() => pendingLocalRows.value.filter((r) => !r.onExchange).length);
+
+/** 仅「挂单中」(已在交易所) 占用的保证金；本地监控不锁资金。优先用 pending.margin，否则按袖套保证金帽。 */
+const exchangePendingReservedMargin = computed(() => {
+  let sum = 0;
+  for (const row of pendingLocalRows.value) {
+    if (!row.onExchange) continue;
+    const m = displayMargin(row);
+    const reserved = m != null && m > 0 ? m : liveSleeveMarginCap.value;
+    if (reserved > 0) sum += reserved;
+  }
+  return sum;
+});
+
+/** 现金占比用：账本现金减去挂单中占用保证金。不改 runner 账本 cash。 */
+const availableCashAfterPending = computed(() => {
+  const cash = parseOptionalNum(overview.cash);
+  if (cash == null) return null;
+  return Math.max(0, cash - exchangePendingReservedMargin.value);
+});
+
+/**
+ * 本地订单表：表头 + 20 行正文后才出纵向滚动条。
+ * Element Plus default：.el-table__cell padding 8+8，.cell line-height 23 → 表头约 39px；
+ * 本表「盈亏/未实现」常用两行 pnl-block（14px×1.2×2 + gap2 + pad16）≈ 52px/行。
+ */
+const LOCAL_ORDERS_HEADER_PX = 39;
+const LOCAL_ORDERS_ROW_PX = 52;
+const LOCAL_ORDERS_VISIBLE_ROWS = 20;
+const localOrdersTableMaxHeight = LOCAL_ORDERS_HEADER_PX + LOCAL_ORDERS_VISIBLE_ROWS * LOCAL_ORDERS_ROW_PX;
 
 const pagedLocalOrders = computed(() => {
   const start = (localPage.current - 1) * localPage.size;
   return sortedLocalOrders.value.slice(start, start + localPage.size);
 });
 
-function statusText(st: unknown): string {
-  const v = String(st ?? '').toUpperCase();
+function isOnExchangePending(row: { status?: unknown; onExchange?: unknown; exchangeOrdId?: unknown } | unknown): boolean {
+  const r = (row ?? {}) as { status?: unknown; onExchange?: unknown; exchangeOrdId?: unknown };
+  if (r.onExchange === true) return true;
+  if (r.onExchange === false) return false;
+  return String(r.exchangeOrdId ?? '').trim() !== '';
+}
+
+function nearExpectedLimit(row: LocalOrderRow): boolean {
+  const last = parseOptionalNum(row.markPx);
+  const limit = parseOptionalNum(row.openPrice);
+  if (last == null || last <= 0 || limit == null || limit <= 0) return false;
+  return Math.abs(last - limit) / limit <= 0.05;
+}
+
+function pendingReasonText(row: LocalOrderRow): string {
+  const until = formatTime(row.windowEnd);
+  if (isOnExchangePending(row)) return `挂单至 ${until}`;
+  const hold = String(row.localHoldReason ?? '').trim();
+  const prefix = hold || (nearExpectedLimit(row) ? '已接近限价，未挂出，继续本地监控' : '');
+  const mon = `本地监控至 ${until}`;
+  return prefix ? `${prefix} · ${mon}` : mon;
+}
+
+function statusText(rowOrStatus: unknown): string {
+  if (rowOrStatus != null && typeof rowOrStatus === 'object') {
+    const row = rowOrStatus as { status?: unknown; onExchange?: unknown; exchangeOrdId?: unknown };
+    const v = String(row.status ?? '').toUpperCase();
+    if (v === 'OPEN') return '持仓中';
+    if (v === 'PENDING') return isOnExchangePending(row) ? '挂单中' : '本地监控';
+    return '已平仓';
+  }
+  const v = String(rowOrStatus ?? '').toUpperCase();
   if (v === 'OPEN') return '持仓中';
   if (v === 'PENDING') return '挂单中';
   return '已平仓';
 }
 
-function statusTagType(st: unknown): 'success' | 'warning' | 'info' {
-  const v = String(st ?? '').toUpperCase();
+function statusTagType(rowOrStatus: unknown): 'success' | 'warning' | 'info' {
+  if (rowOrStatus != null && typeof rowOrStatus === 'object') {
+    const row = rowOrStatus as { status?: unknown; onExchange?: unknown; exchangeOrdId?: unknown };
+    const v = String(row.status ?? '').toUpperCase();
+    if (v === 'OPEN') return 'success';
+    if (v === 'PENDING') return isOnExchangePending(row) ? 'warning' : 'info';
+    return 'info';
+  }
+  const v = String(rowOrStatus ?? '').toUpperCase();
   if (v === 'OPEN') return 'success';
   if (v === 'PENDING') return 'warning';
   return 'info';
@@ -1403,8 +1541,8 @@ const glassMetrics = computed<GlassMetric[]>(() => {
   const winPct = stats.total ? (stats.wins / stats.total) * 100 : null;
   const longPct = side.longTotal ? (side.longWin / side.longTotal) * 100 : null;
   const shortPct = side.shortTotal ? (side.shortWin / side.shortTotal) * 100 : null;
-  const cash = parseOptionalNum(overview.cash);
-  const eq = parseOptionalNum(usdtTotalEq.value);
+  const cash = availableCashAfterPending.value;
+  const eq = parseOptionalNum(bookEquityMtm.value);
   const cashPct = cash != null && eq != null && eq !== 0 ? (cash / eq) * 100 : null;
   const fmtPct = (v: number | null) => (v == null ? '—' : `${Math.round(v)}%`);
   return [
@@ -1438,8 +1576,8 @@ const glassMetrics = computed<GlassMetric[]>(() => {
     {
       key: 'cash',
       title: '现金占比',
-      caption: '现金 / 账面权益',
-      amount: formatMoney(overview.cash),
+      caption: '可用现金 / 账面权益',
+      amount: formatMoney(cash),
       percentText: fmtPct(cashPct),
       ring: donutRing(cashPct, '#5BB8A8', track),
       tone: 'warm',
@@ -1505,6 +1643,51 @@ function localOrderRowClass({ row }: { row: LocalOrderRow }) {
   const v = row.status === 'OPEN' ? row.upl : row.status === 'PENDING' ? null : row.displayPnl;
   if (v == null || v === 0) return '';
   return v > 0 ? 'row-profit' : 'row-loss';
+}
+
+
+const closingIds = ref<Record<string, boolean>>({});
+
+function isClosing(row: LocalOrderRow): boolean {
+  return !!(row.id && closingIds.value[row.id]);
+}
+
+async function manualCloseOpen(row: LocalOrderRow) {
+  const orderId = String(row.id ?? '').trim();
+  if (row.status !== 'OPEN' || !orderId) {
+    ElMessage.warning('只能平掉持仓中的订单');
+    return;
+  }
+  const sideText = isLongSide(row.side) ? '做多' : '做空';
+  const sleeveText = row.sleeve ? ` ${row.sleeve}` : '';
+  try {
+    await ElMessageBox.confirm(
+      `确认按市价平掉实盘持仓 ${row.instId || ''} ${sideText}${sleeveText}？此操作会在交易所下市价平仓单。`,
+      '手动平仓',
+      { type: 'warning', confirmButtonText: '确认平仓', cancelButtonText: '取消' },
+    );
+  } catch {
+    return;
+  }
+  closingIds.value = { ...closingIds.value, [orderId]: true };
+  try {
+    const res = (await post({
+      url: '/okx/okxShare100LiveManualClose',
+      data: { orderId },
+    })) as { result?: boolean; message?: string; msg?: string };
+    if (res?.result === false) {
+      ElMessage.error(res.message || res.msg || '平仓失败');
+      return;
+    }
+    ElMessage.success('已手动平仓');
+    await loadOverview();
+  } catch (e: any) {
+    ElMessage.error(e?.message || '平仓失败');
+  } finally {
+    const next = { ...closingIds.value };
+    delete next[orderId];
+    closingIds.value = next;
+  }
 }
 
 async function loadOverview() {
@@ -1597,7 +1780,7 @@ async function toggleAutoStart() {
 async function startLive() {
   try {
     await ElMessageBox.confirm(
-      `将在 OKX 真实账户按 1477 规则下单（Y15 限价挂到交易所，止损/止盈也挂在交易所，且按袖套张数隔离）。仓位按起始资金 ${formatMoney(initialCapital.value)}U 计算（每单/每袖套保证金帽 ${liveSleeveMarginCap.value}、杠杆 2，同币 NC 与 Y15 可各用 ${liveSleeveMarginCap.value}U），不按账户权益加仓。日亏损熔断 ${liveDailyLossLimit.value}U（上海时区已实现+未实现）。确认启动实盘？启动后不会把本地盘已有挂单搬过来。`,
+      `将在 OKX 真实账户按「滚动选币 Y15 多空 · Y规则」下单（只用 Y15，不开 NC；做多和做空；当月名单由前 3 个自然月 1D 滚动选出）。Y15 限价挂到交易所；谷/峰止损默认留 1%，涨幅超过 10% 后按涨幅的 10% 留波动（offset 变宽允许对已锁定谷/峰放松）；连续两根已收盘 4h 阴线且这两根自身跌超 10%、并且涨幅已超 10%、且收盘仍靠近入场后极值（从极值回撤不超过 25%）才按此规则平多（空单对称）；允许同币对冲，仅当前浮亏且旧仓 MFE 仍 <5% 时先平旧仓再开新信号（反向信号让路），浮盈或已达 5% 不让路、改为对冲开出。另有初始 ATR 止损与 +8R 后 50% 回撤。费率按实盘真实 taker/成交滑点，硬顶仍是 12 仓（上限不是要填满的目标）。仓位按起始资金 ${formatMoney(initialCapital.value)}U 计算（每单保证金帽 ${liveSleeveMarginCap.value}U、杠杆 2），硬顶 ${liveMaxOpen.value} 仓（上限不是要填满的目标，保证金不够则自然少开），不按账户权益加仓。账户须已是对冲模式才能启动开空。日亏损熔断 ${liveDailyLossLimit.value}U（上海时区已实现+未实现）。确认启动实盘？启动后不会把本地盘已有挂单搬过来。`,
       '启动实盘',
       { type: 'warning', confirmButtonText: '启动', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger' },
     );
@@ -1670,7 +1853,7 @@ async function stopLive() {
 async function refreshAll() {
   loading.value = true;
   try {
-    await loadOverview();
+    await Promise.all([loadOverview(), loadMarketTrend()]);
   } catch (e: any) {
     ElMessage.error(e?.message || '实盘查询失败');
   } finally {
@@ -1712,7 +1895,7 @@ function buildEquityCurve() {
   }
   if (!seeded) {
     labels.push(dayjs().format('MM-DD HH:mm'));
-    values.push(Number((parseOptionalNum(usdtTotalEq.value) ?? initialCapital.value).toFixed(2)));
+    values.push(Number((parseOptionalNum(bookEquityMtm.value) ?? initialCapital.value).toFixed(2)));
   }
   return { labels, values, hasEq: true };
 }
@@ -2050,7 +2233,7 @@ watch(activeTab, async (tab) => {
 });
 
 watch(
-  () => [localClosedRows.value, usdtTotalEq.value] as const,
+  () => [localClosedRows.value, bookEquityMtm.value] as const,
   () => {
     renderHeroEquityChart();
     if (activeTab.value === 'stats') renderStatsCharts();
@@ -2146,6 +2329,11 @@ async function fetchInstCurveDetail() {
       return;
     }
     data.instId = instId;
+    if (chartSource.value === 'pending' && chartOrder.value) {
+      const o = chartOrder.value;
+      if (o.openPrice != null) data.openPrice = o.openPrice;
+      if (o.openTime) data.openTime = formatTime(o.openTime);
+    }
     chartDetail.value = data;
   } catch (e: any) {
     if (seq !== chartReqSeq) return;
@@ -2179,7 +2367,8 @@ async function openScanCoinChart(row: ScanCurvePayload) {
 
 const bookDisplayName = computed(() => {
   const official = String(overview.officialBacktest ?? '').trim();
-  return `1477 · NC+Y15W7NLH8RP50 合仓 · 实盘${official ? `（${official}）` : ''}`;
+  const label = String(overview.strategyLabel ?? '').trim() || '滚动选币 Y15 多空 · Y规则';
+  return `${label} · 硬顶${liveMaxOpen.value}仓 · 实盘${official ? `（${official}）` : ''}`;
 });
 
 const dialogTitle = computed(
@@ -2254,7 +2443,7 @@ const filteredOpenRows = computed(() => {
 const detailRows = computed<LocalOrderRow[]>(() => {
   let list = [...filteredOpenRows.value, ...filteredClosedAll.value];
   if (detailStatusFilter.value) list = list.filter((r) => r.status === detailStatusFilter.value);
-  list.sort((a, b) => statusRank(a.status) - statusRank(b.status) || openTimeMs(b) - openTimeMs(a));
+  list.sort(sortLocalOrderRows);
   return list;
 });
 
@@ -2283,7 +2472,7 @@ function buildOvEquityCurve() {
     const pts = [...equitySnaps.value]
       .filter((p) => Number(p.t) > 0 && snapEquity(p) != null)
       .sort((a, b) => a.t - b.t);
-    const nowEq = parseOptionalNum(usdtTotalEq.value);
+    const nowEq = parseOptionalNum(bookEquityMtm.value);
     if (nowEq != null) pts.push({ t: Date.now(), equityMtm: nowEq });
     if (overviewGrain.value === 'day') {
       return {
@@ -2340,7 +2529,7 @@ const overviewStats = computed(() => {
   const upl = filteredOpenRows.value.reduce((acc, r) => acc + (r.upl ?? 0), 0);
   const allBook = !overviewSymbol.value;
   const finalCapital = allBook
-    ? (parseOptionalNum(usdtTotalEq.value) ?? init + realized + upl)
+    ? (parseOptionalNum(bookEquityMtm.value) ?? init + realized + upl)
     : init + realized + upl;
   const curve = buildOvEquityCurve();
   let peak = init;
@@ -2778,7 +2967,7 @@ watch(chartBarType, () => {
   } else if (chartOrderId.value) void fetchChartDetail();
 });
 
-watch(usdtTotalEq, () => {
+watch(bookEquityMtm, () => {
   if (dialogVisible.value && dialogTab.value === 'overview') renderOverviewCharts();
 });
 
@@ -2822,6 +3011,89 @@ type ScanPayload = {
   actions?: ScanAction[];
   loops?: { ts?: string; summary?: string }[];
 };
+
+const trendVisible = ref(false);
+const trendLoading = ref(false);
+const trendError = ref('');
+const trendData = ref<{ asOf?: string; items?: unknown[]; summary?: Record<string, unknown> } | null>(null);
+
+/** Same formatting as MarketTrendDialog formatPct / pctClass, sourced from summary.avgChangePct. */
+function formatMarketIndexPct(v: unknown) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '—';
+  const sign = n > 0 ? '+' : '';
+  return `${sign}${n.toFixed(2)}%`;
+}
+
+function marketIndexPctClassOf(v: unknown) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n === 0) return '';
+  return n > 0 ? 'is-up' : 'is-down';
+}
+
+const marketIndexPctText = computed(() => formatMarketIndexPct(trendData.value?.summary?.avgChangePct));
+const marketIndexPctClass = computed(() => marketIndexPctClassOf(trendData.value?.summary?.avgChangePct));
+
+type TrendCoinRow = {
+  instId?: string;
+  symbol?: string;
+  changePct?: number | null;
+  turnover?: number | null;
+};
+
+const topTurnoverCoins = computed(() => {
+  const items = (trendData.value?.items || []) as TrendCoinRow[];
+  const top = [...items]
+    .filter((r) => r && (r.symbol || r.instId))
+    .sort((a, b) => Number(b.turnover || 0) - Number(a.turnover || 0))
+    .slice(0, 3)
+    .map((r) => ({
+      instId: r.instId,
+      symbol: String(r.symbol || String(r.instId || '').replace(/-USDT-SWAP$/i, '') || '—'),
+      changePct: r.changePct,
+      turnover: r.turnover,
+    }));
+  while (top.length < 3) {
+    top.push({ instId: '', symbol: '', changePct: null, turnover: null });
+  }
+  return top;
+});
+
+async function loadMarketTrend() {
+  trendLoading.value = true;
+  trendError.value = '';
+  try {
+    const res = await post<{ result?: boolean; msg?: string; data?: any }>({
+      url: '/okx/okxMarketTrend',
+      data: {},
+    });
+    if ((res as any)?.result === false) {
+      trendData.value = null;
+      trendError.value = String((res as any)?.msg || '拉取大盘趋势失败');
+      return;
+    }
+    trendData.value = ((res as any)?.data || null) as any;
+  } catch (e: any) {
+    trendData.value = null;
+    trendError.value = `拉取大盘趋势失败：${e?.message || e}`;
+  } finally {
+    trendLoading.value = false;
+  }
+}
+
+function openTrendDialog() {
+  trendVisible.value = true;
+  void loadMarketTrend();
+}
+
+function openTrendCoinChart(row: { instId?: string; symbol?: string; asOf?: string }) {
+  void openScanCoinChart({
+    instId: row?.instId ?? null,
+    symbol: row?.symbol ?? null,
+    asOf: row?.asOf ?? trendData.value?.asOf ?? null,
+    barOpen: null,
+  });
+}
 
 const scanVisible = ref(false);
 const scanLoading = ref(false);
@@ -2989,38 +3261,6 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-primary);
 }
 
-.okx-kline-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid var(--el-border-color-lighter);
-}
-
-.okx-kline-strip__item {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  font-variant-numeric: tabular-nums;
-  font-size: 12px;
-  color: var(--el-text-color-regular);
-  min-width: 0;
-}
-
-.okx-kline-strip__sym {
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-
-.okx-kline-strip__px {
-  font-weight: 500;
-}
-
-.okx-kline-strip__bar {
-  color: var(--el-text-color-secondary);
-  font-size: 11px;
-}
 
 .okx-account-card__sub {
   color: var(--el-text-color-secondary);
@@ -3182,8 +3422,9 @@ onBeforeUnmount(() => {
 }
 
 .okx-account-table-wrap {
-  height: min(56vh, 640px);
-  min-height: 280px;
+  /* 高度交给 el-table :max-height（表头+20行）；满页 20 条前不出现表内滚动条 */
+  height: auto;
+  min-height: 0;
   overflow: hidden;
   border-radius: 18px;
 }

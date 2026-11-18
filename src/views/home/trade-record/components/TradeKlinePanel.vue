@@ -4,9 +4,14 @@
       <div class="kline-panel__head-main">
         <div class="kline-panel__head-titles">
           <h2 v-if="chartTitle" class="kline-panel__title">{{ chartTitle }}</h2>
-          <p v-if="focusHint" class="kline-panel__hint">{{ focusHint }}</p>
+          <p v-if="liveMode" class="kline-panel__hint kline-panel__hint--live">
+            <span class="kline-panel__live-px" :class="liveToneClass">{{ livePriceText }}</span>
+            <span class="kline-panel__live-chg" :class="liveToneClass">{{ liveChgText }}</span>
+            <span class="kline-panel__live-status">{{ liveStatusText }}</span>
+          </p>
+          <p v-else-if="focusHint" class="kline-panel__hint">{{ focusHint }}</p>
         </div>
-        <div class="kline-panel__legend">
+        <div v-if="!liveMode" class="kline-panel__legend">
           <button
             v-for="item in legendItems"
             :key="item.key"
@@ -26,7 +31,7 @@
       >
         <el-radio-group
           v-if="showBarTypeSwitcher"
-          :model-value="barType"
+          :model-value="liveMode ? 'live' : barType"
           size="small"
           class="kline-panel__bar-switch"
           @update:model-value="onBarTypeChange"
@@ -36,6 +41,7 @@
           <el-radio-button value="1h">1h</el-radio-button>
           <el-radio-button value="15m">15m</el-radio-button>
           <el-radio-button value="5m">5m</el-radio-button>
+          <el-radio-button v-if="showRealtimeTab" value="live">实时</el-radio-button>
         </el-radio-group>
         <template v-if="enableGestures && !hideGestureToolbar">
           <el-button
@@ -146,6 +152,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import dayjs from 'dayjs';
+import { ElMessage } from 'element-plus';
+import { post } from '@/utils/http/axios';
 import echarts from '@/common/echarts';
 import type { ECharts } from 'echarts/core';
 import type { TradeOrder } from '../mockData';
@@ -157,6 +165,8 @@ import ManualBracketOverlay, {
 /** OKX 默认 K 线语义：绿涨 / 红跌（与 Web/App 常见默认一致） */
 const OKX_RISE = '#3FBFAB';
 const OKX_FALL = '#EE7C68';
+const MARKER_YELLOW = '#F0C14B';
+const MARKER_YELLOW_BORDER = '#C9A227';
 /** 量价比 = |成交量 / ((高−低)/低)| / 该除数 */
 const VOLUME_PRICE_RATIO_DIVISOR = 1000;
 /** 默认信号窗口长度（15m 详情）；实际以详情 signalBarCount 为准 */
@@ -182,7 +192,7 @@ type OverlayHit = {
   price: number;
 };
 /** 三格布局：K 线 60% / 成交量 20% / 量价比 20%（仅 showVolumePriceRatioChart 时） */
-const CHART_GRID_LEFT = 56;
+const CHART_GRID_LEFT = 88;
 const CHART_GRID_RIGHT = 28;
 const CHART_HEAD_TOP = 44;
 /** 底部滑块 + 时间轴标签预留，避免 X 轴被 dataZoom 挡住 */
@@ -197,6 +207,7 @@ const PEAK_LOW_LINE_COLOR = '#3FBFAB';
 /** 峰用高价、谷用低价的混合峰谷线 */
 const PEAK_MIX_LINE_COLOR = '#A888C8';
 const HIGH_SPREAD_PEAK_COLOR = '#e0a05a';
+const GUIDE_PRICE_LINE_COLOR = '#C9A227';
 /** 前端峰谷折线摆动窗口（左右各 N 根） */
 const PEAK_ZIGZAG_SWING = 3;
 /** 默认展示更宽区间，避免进入页面时K线过于放大 */
@@ -219,6 +230,8 @@ interface DetailKlineItem {
   /** 与后端 okx_history.vol 一致；缺省则柱高为 0 */
   vol?: number | string | null;
   volCcy?: number | string | null;
+  /** OKX 报价币成交额，USDT 合约即为 USDT */
+  volCcyQuote?: number | string | null;
 }
 
 interface DetailPeakItem {
@@ -283,6 +296,10 @@ const props = withDefaults(
     markerLabelMode?: 'trade' | 'rally';
     /** 交易记录：展示 1d/4h/1h/15m/5m 切换 */
     showBarTypeSwitcher?: boolean;
+    /** 实盘曲线弹窗：在 5m 旁增加「实时」K 线，用成交/行情 socket 持续更新 */
+    showRealtimeTab?: boolean;
+    /** 实时分时订阅的合约 */
+    realtimeInstId?: string;
     /** 当前 K 线周期 */
     barType?: ChartBarType;
     /** 图上点选的 K 线时间（用于分析默认断面） */
@@ -315,6 +332,9 @@ const props = withDefaults(
      * atr-compare 等：打开时默认最小缩放（铺满已加载 K，看更广历史）。
      */
     fitTradeWindowZoom?: boolean;
+    /** 在 K 线上画一条水平价位线（如挂单开仓限价） */
+    guidePrice?: number | string | null;
+    guidePriceLabel?: string;
   }>(),
   {
     chartTitle: '',
@@ -325,6 +345,8 @@ const props = withDefaults(
     showLargePeakLine: false,
     markerLabelMode: 'trade',
     showBarTypeSwitcher: false,
+    showRealtimeTab: false,
+    realtimeInstId: '',
     barType: '15m',
     selectedChartTime: null,
     enableGestures: false,
@@ -337,6 +359,8 @@ const props = withDefaults(
     gestureSession: 0,
     overlayTradeFills: () => [],
     fitTradeWindowZoom: false,
+    guidePrice: null,
+    guidePriceLabel: '开仓价',
   },
 );
 
@@ -587,8 +611,485 @@ let pendingDataZoom: ZoomLock | null = null;
 
 function onBarTypeChange(v: string | number | boolean | undefined) {
   const next = String(v ?? '');
+  if (next === 'live') {
+    if (!props.showRealtimeTab) return;
+    void startLive();
+    return;
+  }
+  const wasLive = liveMode.value;
+  stopLive();
   if (next === '1d' || next === '4h' || next === '1h' || next === '15m' || next === '5m') {
     emit('update:barType', next);
+  }
+  // 从实时切回时 barType 可能没变（例如本来就是 5m），父组件不会重新拉数，
+  // 必须立刻清掉实时图并画出原来的周期 K，避免图表停在最后一帧像卡死。
+  if (wasLive) {
+    resetChartAfterLive();
+    scheduleRender();
+  }
+}
+
+const OKX_PUBLIC_WS = 'wss://ws.okx.com:8443/ws/v5/public';
+const LIVE_BAR_MS = 1000;
+const LIVE_MAX_BARS = 900;
+const LIVE_MAX_POINTS = 1800;
+
+type LiveBar = { t: number; o: number; h: number; l: number; c: number; vol: number };
+
+const liveMode = ref(false);
+const liveStatus = ref<'idle' | 'connecting' | 'live' | 'polling' | 'error'>('idle');
+const liveError = ref('');
+const livePoints = ref<{ t: number; p: number }[]>([]);
+const liveBars = ref<LiveBar[]>([]);
+const liveOpenPx = ref<number | null>(null);
+let liveWs: WebSocket | null = null;
+let livePingTimer: ReturnType<typeof setInterval> | null = null;
+let livePollTimer: ReturnType<typeof setInterval> | null = null;
+let liveRenderRaf = 0;
+let liveInst = '';
+let liveSession = 0;
+
+const liveLastPx = computed(() => {
+  return liveBars.value[liveBars.value.length - 1]?.c ?? livePoints.value[livePoints.value.length - 1]?.p;
+});
+const livePriceText = computed(() => {
+  const last = liveLastPx.value;
+  return last != null ? formatLivePx(last) : '—';
+});
+const liveChgText = computed(() => {
+  const last = liveLastPx.value;
+  const open = liveOpenPx.value;
+  if (last == null || open == null || !(open > 0)) return '';
+  const pct = ((last - open) / open) * 100;
+  const sign = pct > 0 ? '+' : '';
+  return `${sign}${pct.toFixed(2)}%`;
+});
+const liveToneClass = computed(() => {
+  const last = liveLastPx.value;
+  const open = liveOpenPx.value;
+  if (last == null || open == null) return '';
+  if (last > open) return 'is-up';
+  if (last < open) return 'is-down';
+  return '';
+});
+const liveStatusText = computed(() => {
+  if (liveStatus.value === 'connecting') return '连接中…';
+  if (liveStatus.value === 'live') return '实时推送';
+  if (liveStatus.value === 'polling') return '轮询更新';
+  if (liveStatus.value === 'error') return liveError.value || '连接失败';
+  return '';
+});
+
+function formatLivePx(n: number) {
+  const abs = Math.abs(n);
+  if (abs >= 1000) return n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  if (abs >= 1) return n.toFixed(4);
+  if (abs >= 0.01) return n.toFixed(6);
+  return n.toPrecision(4);
+}
+
+function resolveLiveInstId() {
+  return String(props.realtimeInstId || props.chartTitle || '').trim();
+}
+
+function noteLiveOpen(fromOpen?: number | null, fallback?: number | null) {
+  if (liveOpenPx.value == null && fromOpen != null && fromOpen > 0) {
+    liveOpenPx.value = fromOpen;
+  } else if (liveOpenPx.value == null && fallback != null && fallback > 0) {
+    liveOpenPx.value = fallback;
+  }
+}
+
+function syncLiveLast(ts: number, px: number) {
+  const pts = livePoints.value;
+  const last = pts[pts.length - 1];
+  if (!last) livePoints.value = [{ t: ts, p: px }];
+  else livePoints.value = [{ t: Math.max(last.t, ts), p: px }];
+  if (livePoints.value.length > LIVE_MAX_POINTS) {
+    livePoints.value = livePoints.value.slice(-LIVE_MAX_POINTS);
+  }
+}
+
+function upsertLiveBar(bar: LiveBar) {
+  if (!(bar.t > 0) || !(bar.c > 0)) return;
+  const bars = liveBars.value;
+  const last = bars[bars.length - 1];
+  let next: LiveBar[];
+  if (last && last.t === bar.t) {
+    next = [...bars.slice(0, -1), bar];
+  } else if (last && bar.t < last.t) {
+    const i = bars.findIndex((x) => x.t === bar.t);
+    if (i < 0) return;
+    next = bars.slice();
+    next[i] = bar;
+  } else {
+    next = bars.concat(bar);
+    if (next.length > LIVE_MAX_BARS) next = next.slice(next.length - LIVE_MAX_BARS);
+  }
+  liveBars.value = next;
+  syncLiveLast(bar.t, bar.c);
+  if (liveOpenPx.value == null) liveOpenPx.value = next[0]?.o ?? bar.o;
+  scheduleLiveRender();
+}
+
+function parseCandleRow(row: unknown): LiveBar | null {
+  if (Array.isArray(row) && row.length >= 5) {
+    const t = Number(row[0]);
+    const o = Number(row[1]);
+    const h = Number(row[2]);
+    const l = Number(row[3]);
+    const c = Number(row[4]);
+    const vol = Number(row[5]) || 0;
+    if (t > 0 && o > 0 && h > 0 && l > 0 && c > 0) return { t, o, h, l, c, vol };
+    return null;
+  }
+  if (row && typeof row === 'object') {
+    const rec = row as Record<string, unknown>;
+    const t = Number(rec.ts ?? rec.t);
+    const o = Number(rec.o ?? rec.open);
+    const h = Number(rec.h ?? rec.high);
+    const l = Number(rec.l ?? rec.low);
+    const c = Number(rec.c ?? rec.close);
+    const vol = Number(rec.vol ?? rec.volume) || 0;
+    if (t > 0 && o > 0 && h > 0 && l > 0 && c > 0) return { t, o, h, l, c, vol };
+  }
+  return null;
+}
+
+function bucketPointsToBars(pts: { t: number; p: number }[]): LiveBar[] {
+  const bars: LiveBar[] = [];
+  for (const pt of pts) {
+    if (!(pt.t > 0) || !(pt.p > 0)) continue;
+    const t0 = Math.floor(pt.t / LIVE_BAR_MS) * LIVE_BAR_MS;
+    const last = bars[bars.length - 1];
+    if (!last || last.t !== t0) bars.push({ t: t0, o: pt.p, h: pt.p, l: pt.p, c: pt.p, vol: 0 });
+    else {
+      last.h = Math.max(last.h, pt.p);
+      last.l = Math.min(last.l, pt.p);
+      last.c = pt.p;
+    }
+  }
+  return bars.slice(-LIVE_MAX_BARS);
+}
+
+function appendLivePoint(ts: number, px: number, fromOpen?: number | null) {
+  if (!liveMode.value) return;
+  if (!(ts > 0) || !(px > 0)) return;
+  noteLiveOpen(fromOpen);
+  const t0 = Math.floor(ts / LIVE_BAR_MS) * LIVE_BAR_MS;
+  const last = liveBars.value[liveBars.value.length - 1];
+  if (last && last.t === t0) {
+    if (px === last.c && px <= last.h && px >= last.l) {
+      syncLiveLast(ts, px);
+      return;
+    }
+    upsertLiveBar({
+      t: t0,
+      o: last.o,
+      h: Math.max(last.h, px),
+      l: Math.min(last.l, px),
+      c: px,
+      vol: last.vol,
+    });
+    return;
+  }
+  if (!last || t0 > last.t) {
+    upsertLiveBar({ t: t0, o: px, h: px, l: px, c: px, vol: 0 });
+  }
+}
+
+function scheduleLiveRender() {
+  if (!liveMode.value) return;
+  if (liveRenderRaf) return;
+  liveRenderRaf = requestAnimationFrame(() => {
+    liveRenderRaf = 0;
+    renderLiveChart();
+  });
+}
+
+function buildLiveOption() {
+  const bars = liveBars.value;
+  const cats = bars.map((b) => dayjs(b.t).format('HH:mm:ss'));
+  const data = bars.map((b) => [b.o, b.c, b.l, b.h]);
+  let yMin = 0;
+  let yMax = 1;
+  if (bars.length) {
+    yMin = Math.min(...bars.map((b) => b.l));
+    yMax = Math.max(...bars.map((b) => b.h));
+    const pad = yMax === yMin ? Math.max(Math.abs(yMax) * 0.002, 1e-8) : (yMax - yMin) * 0.12;
+    yMin -= pad;
+    yMax += pad;
+  }
+  return {
+    animation: false,
+    grid: { left: CHART_GRID_LEFT, right: 24, top: 24, bottom: 36 },
+    tooltip: {
+      trigger: 'axis',
+      borderWidth: 0,
+      backgroundColor: 'rgba(255,255,255,0.92)',
+      textStyle: { color: '#3A2C24' },
+      formatter: (params: unknown) => {
+        const row = Array.isArray(params) ? params[0] : params;
+        const rec = row as { dataIndex?: number };
+        const b = bars[Number(rec?.dataIndex)];
+        if (!b) return '';
+        const chg = b.o > 0 ? ((b.c - b.o) / b.o) * 100 : 0;
+        const sign = chg > 0 ? '+' : '';
+        return `${dayjs(b.t).format('HH:mm:ss')}<br/>开 ${formatLivePx(b.o)} 收 ${formatLivePx(b.c)}<br/>低 ${formatLivePx(b.l)} 高 ${formatLivePx(b.h)}<br/>${sign}${chg.toFixed(2)}%`;
+      },
+    },
+    xAxis: {
+      type: 'category',
+      data: cats,
+      axisLabel: { color: '#8a7a70', hideOverlap: true },
+      axisLine: { lineStyle: { color: 'rgba(90,58,36,0.18)' } },
+      splitLine: { show: false },
+    },
+    yAxis: {
+      type: 'value',
+      min: yMin,
+      max: yMax,
+      scale: true,
+      axisLabel: {
+        color: '#8a7a70',
+        formatter: (v: number) => formatPrice(v),
+      },
+      splitLine: { lineStyle: { color: 'rgba(90,58,36,0.08)' } },
+    },
+    series: [
+      {
+        type: 'candlestick',
+        name: 'K线',
+        data,
+        itemStyle: {
+          color: OKX_RISE,
+          color0: OKX_FALL,
+          borderColor: OKX_RISE,
+          borderColor0: OKX_FALL,
+        },
+      },
+    ],
+  };
+}
+
+function renderLiveChart() {
+  const c = chart.value;
+  if (!c || !liveMode.value) return;
+  c.setOption(buildLiveOption() as Record<string, unknown>, { notMerge: true, lazyUpdate: true, silent: true });
+}
+
+async function loadLiveSeed(instId: string, session: number) {
+  const res = await post<{
+    result?: boolean;
+    msg?: string;
+    data?: { candles?: unknown[]; points?: { ts?: number; px?: number }[]; last?: number; ts?: number };
+  }>({
+    url: '/okx/okxRealtimeSeed',
+    data: { instId },
+  });
+  if ((res as any)?.result === false) {
+    throw new Error(String((res as any)?.msg || '拉取实时K线失败'));
+  }
+  if (session !== liveSession || !liveMode.value || liveInst !== instId) return;
+  const data = (res as any)?.data || {};
+  const parsed = (Array.isArray(data.candles) ? data.candles : [])
+    .map((row: unknown) => parseCandleRow(row))
+    .filter((row: LiveBar | null): row is LiveBar => !!row);
+  const pts = Array.isArray(data.points) ? data.points : [];
+  const seeded: { t: number; p: number }[] = [];
+  for (const row of pts) {
+    const t = Number(row?.ts);
+    const p = Number(row?.px);
+    if (t > 0 && p > 0) seeded.push({ t, p });
+  }
+  if (parsed.length) {
+    liveBars.value = parsed.slice(-LIVE_MAX_BARS);
+    livePoints.value = liveBars.value.map((b) => ({ t: b.t, p: b.c }));
+    liveOpenPx.value = liveBars.value[0]?.o ?? (Number(data.last) > 0 ? Number(data.last) : null);
+  } else {
+    livePoints.value = seeded;
+    liveBars.value = bucketPointsToBars(seeded);
+    liveOpenPx.value = liveBars.value[0]?.o ?? seeded[0]?.p ?? (Number(data.last) > 0 ? Number(data.last) : null);
+  }
+  if (!liveBars.value.length && Number(data.last) > 0) {
+    appendLivePoint(Number(data.ts) || Date.now(), Number(data.last));
+  }
+  scheduleLiveRender();
+}
+
+function clearLiveTimers() {
+  if (livePingTimer) {
+    clearInterval(livePingTimer);
+    livePingTimer = null;
+  }
+  if (livePollTimer) {
+    clearInterval(livePollTimer);
+    livePollTimer = null;
+  }
+  if (liveRenderRaf) {
+    cancelAnimationFrame(liveRenderRaf);
+    liveRenderRaf = 0;
+  }
+}
+
+function closeLiveWs() {
+  if (livePingTimer) {
+    clearInterval(livePingTimer);
+    livePingTimer = null;
+  }
+  if (liveWs) {
+    const ws = liveWs;
+    liveWs = null;
+    try {
+      ws.onopen = null;
+      ws.onclose = null;
+      ws.onerror = null;
+      ws.onmessage = null;
+      ws.close();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function startLivePolling(instId: string) {
+  if (livePollTimer) return;
+  liveStatus.value = 'polling';
+  const tick = async () => {
+    if (!liveMode.value || liveInst !== instId) return;
+    try {
+      const res = await post<{ result?: boolean; data?: { last?: number; ts?: number; sodUtc8?: number } }>({
+        url: '/okx/okxRealtimeTick',
+        data: { instId },
+      });
+      const data = (res as any)?.data;
+      const px = Number(data?.last);
+      const ts = Number(data?.ts) || Date.now();
+      if (px > 0) appendLivePoint(ts, px, Number(data?.sodUtc8) || null);
+    } catch {
+      /* keep trying */
+    }
+  };
+  void tick();
+  livePollTimer = setInterval(() => void tick(), 1000);
+}
+
+function openLiveWs(instId: string) {
+  closeLiveWs();
+  liveStatus.value = 'connecting';
+  liveError.value = '';
+  let opened = false;
+  let ws: WebSocket;
+  try {
+    ws = new WebSocket(OKX_PUBLIC_WS);
+  } catch (e: any) {
+    liveError.value = e?.message || '无法打开行情连接';
+    startLivePolling(instId);
+    return;
+  }
+  liveWs = ws;
+  ws.onopen = () => {
+    if (liveWs !== ws || liveInst !== instId) return;
+    opened = true;
+    liveStatus.value = 'live';
+    try {
+      ws.send(
+        JSON.stringify({
+          op: 'subscribe',
+          args: [
+            { channel: 'trades', instId },
+            { channel: 'tickers', instId },
+          ],
+        }),
+      );
+    } catch {
+      startLivePolling(instId);
+      return;
+    }
+    livePingTimer = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send('ping');
+        } catch {
+          /* ignore */
+        }
+      }
+    }, 15000);
+  };
+  ws.onmessage = (ev) => {
+    if (!liveMode.value || liveWs !== ws || liveInst !== instId) return;
+    const raw = String(ev.data || '');
+    if (!raw || raw === 'pong') return;
+    let msg: any;
+    try {
+      msg = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const channel = String(msg?.arg?.channel || '');
+    const rows = Array.isArray(msg?.data) ? msg.data : [];
+    for (const row of rows) {
+      if (channel === 'trades') {
+        appendLivePoint(Number(row?.ts), Number(row?.px));
+      } else if (channel === 'tickers') {
+        appendLivePoint(Number(row?.ts), Number(row?.last), Number(row?.sodUtc8) || Number(row?.open24h) || null);
+      }
+    }
+  };
+  ws.onerror = () => {
+    /* onclose will fallback */
+  };
+  ws.onclose = () => {
+    if (liveWs !== ws) return;
+    liveWs = null;
+    if (!liveMode.value || liveInst !== instId) return;
+    if (!opened) liveError.value = '行情连接失败，已改用轮询';
+    startLivePolling(instId);
+  };
+}
+
+async function startLive() {
+  const instId = resolveLiveInstId();
+  if (!instId) {
+    ElMessage.info('缺少合约编码，无法看实时行情');
+    return;
+  }
+  const session = ++liveSession;
+  liveMode.value = true;
+  liveInst = instId;
+  liveStatus.value = 'connecting';
+  liveError.value = '';
+  clearLiveTimers();
+  closeLiveWs();
+  try {
+    await loadLiveSeed(instId, session);
+  } catch (e: any) {
+    if (session === liveSession) liveError.value = e?.message || '起步数据失败';
+  }
+  if (session !== liveSession || !liveMode.value || liveInst !== instId) return;
+  openLiveWs(instId);
+}
+
+function stopLive() {
+  liveSession += 1;
+  liveMode.value = false;
+  liveInst = '';
+  liveStatus.value = 'idle';
+  liveError.value = '';
+  livePoints.value = [];
+  liveBars.value = [];
+  liveOpenPx.value = null;
+  clearLiveTimers();
+  closeLiveWs();
+}
+
+function resetChartAfterLive() {
+  const c = chart.value;
+  if (!c) return;
+  try {
+    c.clear();
+  } catch {
+    /* ignore */
   }
 }
 
@@ -1857,9 +2358,22 @@ function normalizeNumber(value: number | string | null | undefined): number | nu
   return Number.isFinite(num) ? num : null;
 }
 
-function formatPrice(value: number): string {
-  return Number.isInteger(value) ? `${value}` : value.toFixed(6).replace(/\.?0+$/, '');
+function trimDecimalZeros(s: string): string {
+  return s.replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
 }
+
+/** 去掉二进制浮点尾巴（如 0.32080000000001 / 0.40919999999998） */
+function formatPrice(value: number): string {
+  if (!Number.isFinite(value)) return '—';
+  const snapped = Number(value.toPrecision(12));
+  if (snapped === 0) return '0';
+  if (Number.isInteger(snapped)) return `${snapped}`;
+  const abs = Math.abs(snapped);
+  if (abs >= 1000) return snapped.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  const digits = abs >= 1 ? 4 : abs >= 0.01 ? 6 : abs >= 1e-4 ? 8 : 10;
+  return trimDecimalZeros(snapped.toFixed(digits));
+}
+
 
 function formatSignedRisePct(risePct: number): string {
   const pct = risePct * 100;
@@ -1933,6 +2447,7 @@ function buildKlineTooltipHtml(
     low: number;
     high: number;
     volume: number;
+    quoteVolume?: number;
     empty?: boolean;
   }[],
   dataIndex: number,
@@ -1946,13 +2461,17 @@ function buildKlineTooltipHtml(
   if (bar.empty) {
     return `<div class="kline-tip"><p class="kline-tip__time">${bar.date}</p><p class="kline-tip__row">待追加</p></div>`;
   }
-  const { date, open: op, close: cl, low: lo, high: hi, volume: vol } = bar;
+  const { date, open: op, close: cl, low: lo, high: hi, volume: vol, quoteVolume } = bar;
   const parts: string[] = [`<div class="kline-tip"><p class="kline-tip__time">${date}</p>`];
   parts.push(
     `<p class="kline-tip__ohlc">开 ${formatPrice(op)} 收 <span class="${closePriceCssClass(op, cl)}">${formatPrice(cl)}</span> · 低 ${formatPrice(lo)} 高 ${formatPrice(hi)}</p>`,
   );
   parts.push(
     `<p class="kline-tip__row"><span class="kline-tip__label">成交量</span><span class="kline-tip__val">${formatVolumeCompact(vol)}</span></p>`,
+  );
+  const turnover = quoteVolume != null && Number.isFinite(quoteVolume) && quoteVolume > 0 ? quoteVolume : 0;
+  parts.push(
+    `<p class="kline-tip__row"><span class="kline-tip__label">成交额</span><span class="kline-tip__val">${formatTurnoverWanYi(turnover)}</span><span class="kline-tip__hint">USDT</span></p>`,
   );
   // 仅在开仓棒 tip 上展示「开仓前近15根」均量（不含开仓棒）
   if (
@@ -2456,6 +2975,16 @@ function pickVolume(row: DetailKlineItem): number {
   return v !== null && v >= 0 ? v : 0;
 }
 
+function pickQuoteVolume(row: DetailKlineItem, close: number): number {
+  const quoted = normalizeNumber(row.volCcyQuote);
+  if (quoted !== null && quoted > 0) return quoted;
+  const base = normalizeNumber(row.volCcy);
+  if (base !== null && base > 0 && Number.isFinite(close) && close > 0) {
+    return base * close;
+  }
+  return 0;
+}
+
 function formatVolumeCompact(v: number): string {
   if (!Number.isFinite(v) || v <= 0) return '0';
   if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
@@ -2465,6 +2994,15 @@ function formatVolumeCompact(v: number): string {
   return v.toFixed(4);
 }
 
+/** USDT 成交额：满万用万，满亿用亿 */
+function formatTurnoverWanYi(v: number): string {
+  if (!Number.isFinite(v) || v <= 0) return '—';
+  const trim = (n: number) => n.toFixed(2).replace(/\.0+$/, '').replace(/(\.[1-9])0$/, '$1');
+  if (v >= 1e8) return `${trim(v / 1e8)}亿`;
+  if (v >= 1e4) return `${trim(v / 1e4)}万`;
+  return trim(v);
+}
+
 type KlineBarRow = {
   date: string;
   open: number;
@@ -2472,6 +3010,7 @@ type KlineBarRow = {
   low: number;
   high: number;
   volume: number;
+  quoteVolume?: number;
   empty?: boolean;
 };
 
@@ -2531,6 +3070,7 @@ function buildOption(detail: TradeDetail | null) {
       low: low ?? 0,
       close: close ?? 0,
       volume: empty ? 0 : pickVolume(row),
+      quoteVolume: empty ? 0 : pickQuoteVolume(row, close ?? 0),
       empty,
     };
   });
@@ -2727,16 +3267,36 @@ function buildOption(detail: TradeDetail | null) {
         ? (() => {
             const lows = realBars.map((b) => b.low);
             const highs = realBars.map((b) => b.high);
-            const lo = Math.min(...lows);
-            const hi = Math.max(...highs);
-            if (!(hi > lo)) return {};
-            const pad = (hi - lo) * 0.04 || hi * 0.002 || 1;
-            return { min: lo - pad, max: hi + pad };
+            const guide = normalizeNumber(props.guidePrice);
+            let lo = Math.min(...lows);
+            let hi = Math.max(...highs);
+            if (guide != null && Number.isFinite(guide)) {
+              lo = Math.min(lo, guide);
+              hi = Math.max(hi, guide);
+            }
+            if (!(hi > lo)) {
+              const mid = Number.isFinite(hi) ? hi : (guide ?? 0);
+              const padOnly = Math.abs(mid) * 0.002 || 1;
+              return { min: mid - padOnly, max: mid + padOnly };
+            }
+            const span = hi - lo;
+            let padLo = span * 0.06 || hi * 0.002 || 1;
+            let padHi = padLo;
+            if (guide != null && Number.isFinite(guide)) {
+              const edge = span * 0.1;
+              if (guide - lo < edge) padLo = Math.max(padLo, edge);
+              if (hi - guide < edge) padHi = Math.max(padHi, edge);
+            }
+            return { min: lo - padLo, max: hi + padHi };
           })()
         : {}),
       axisLine: { show: false },
       splitLine: { lineStyle: { color: 'rgba(200, 150, 110, 0.18)', type: 'dashed' } },
-      axisLabel: { color: '#8B6A55', fontSize: 11 },
+      axisLabel: {
+        color: '#8B6A55',
+        fontSize: 11,
+        formatter: (v: string | number) => formatPrice(Number(v)),
+      },
     },
     {
       gridIndex: 1,
@@ -2787,6 +3347,8 @@ function buildOption(detail: TradeDetail | null) {
           data: [{ xAxis: selectedAxisTime }],
         }
       : undefined;
+  const guidePx = normalizeNumber(props.guidePrice);
+  const guideLabel = String(props.guidePriceLabel || '开仓价').trim() || '开仓价';
 
   const chartSeries: Record<string, unknown>[] = [
     {
@@ -2804,6 +3366,32 @@ function buildOption(detail: TradeDetail | null) {
       },
       ...(selectMarkLine ? { markLine: selectMarkLine } : {}),
     },
+    ...(guidePx != null && Number.isFinite(guidePx)
+      ? [
+          {
+            name: '开仓价',
+            type: 'line',
+            xAxisIndex: 0,
+            yAxisIndex: 0,
+            data: dates.map(() => guidePx),
+            connectNulls: true,
+            showSymbol: false,
+            silent: true,
+            clip: false,
+            animation: false,
+            lineStyle: { color: GUIDE_PRICE_LINE_COLOR, width: 1.75, type: 'solid' },
+            endLabel: {
+              show: true,
+              formatter: `${guideLabel} ${formatPrice(guidePx)}`,
+              color: GUIDE_PRICE_LINE_COLOR,
+              fontSize: 11,
+              fontWeight: 600,
+            },
+            z: 8,
+            tooltip: { show: false },
+          },
+        ]
+      : []),
     {
       name: '支撑',
       type: 'line',
@@ -2943,7 +3531,7 @@ function buildOption(detail: TradeDetail | null) {
         fontSize: overlayMode ? 12 : 40,
         fontWeight: 800,
       },
-      itemStyle: { color: OKX_RISE, borderColor: '#1F7A6A', borderWidth: 1 },
+      itemStyle: { color: MARKER_YELLOW, borderColor: MARKER_YELLOW_BORDER, borderWidth: 1 },
       z: 10,
     },
     {
@@ -2962,7 +3550,7 @@ function buildOption(detail: TradeDetail | null) {
         fontSize: overlayMode ? 12 : 40,
         fontWeight: 800,
       },
-      itemStyle: { color: OKX_FALL, borderColor: '#C45A4A', borderWidth: 1 },
+      itemStyle: { color: MARKER_YELLOW, borderColor: MARKER_YELLOW_BORDER, borderWidth: 1 },
       z: 10,
     },
     {
@@ -3191,6 +3779,10 @@ let renderRaf = 0;
 function render() {
   const c = chart.value;
   if (!c) return;
+  if (liveMode.value) {
+    renderLiveChart();
+    return;
+  }
   if (!pendingDataZoom && preserveDataZoom.value) {
     const cur = captureDataZoom();
     if (cur) pendingDataZoom = { ...cur, lockByTime: false, lockByAnchor: true };
@@ -3269,6 +3861,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  stopLive();
   if (renderRaf) cancelAnimationFrame(renderRaf);
   renderRaf = 0;
   if (srOverlayRaf) cancelAnimationFrame(srOverlayRaf);
@@ -3290,7 +3883,17 @@ watch(
   () => {
     // 追加动画由 playAppendLoadAnimation 单独调度，避免被无动画渲染抢掉
     if (pendingLoadAnimation) return;
+    if (liveMode.value) return;
     scheduleRender();
+  },
+);
+
+watch(
+  () => props.realtimeInstId,
+  (next) => {
+    const inst = String(next || '').trim();
+    if (!liveMode.value) return;
+    if (inst && inst !== liveInst) void startLive();
   },
 );
 
@@ -3369,11 +3972,37 @@ watch(
 
 <style scoped lang="less">
 .kline-panel {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
   height: 100%;
   background: transparent;
+  border-radius: 24px;
+  border: 1px solid var(--lp-line, rgba(255, 255, 255, 0.85));
+  box-shadow:
+    0 24px 60px rgba(92, 58, 32, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  overflow: hidden;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    background: var(--lp-glass-shell, rgba(255, 250, 245, 0.46));
+    backdrop-filter: blur(28px) saturate(1.25);
+    -webkit-backdrop-filter: blur(28px) saturate(1.25);
+  }
+
+  > * {
+    position: relative;
+    z-index: 1;
+  }
 }
 
 .kline-panel__head {
@@ -3428,6 +4057,30 @@ watch(
   color: var(--tr-text);
 }
 
+.kline-panel__hint--live {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: baseline;
+}
+.kline-panel__live-px {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.kline-panel__live-chg {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.kline-panel__live-status {
+  color: #8a7a70;
+  font-size: 12px;
+}
+.kline-panel__hint--live .is-up {
+  color: #2e8f7c;
+}
+.kline-panel__hint--live .is-down {
+  color: #c45b4d;
+}
 .kline-panel__hint {
   margin: 0;
   font-size: 12px;
@@ -3484,12 +4137,12 @@ watch(
   }
 
   &.open::before {
-    background: var(--okx-rise);
+    background: #F0C14B;
     clip-path: polygon(50% 0%, 0% 100%, 100% 100%);
   }
 
   &.close::before {
-    background: var(--okx-fall);
+    background: #F0C14B;
     clip-path: polygon(0% 0%, 100% 0%, 50% 100%);
   }
 
