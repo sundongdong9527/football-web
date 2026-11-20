@@ -694,6 +694,7 @@
       >
         <TradeKlinePanel
           v-if="chartVisible && chartDetail"
+          class="kline-panel--inner"
           v-model:bar-type="chartBarType"
           :orders="chartSource === 'order' ? chartTradeOrders : []"
           :selected-order-id="chartSource === 'order' ? chartOrderId : null"

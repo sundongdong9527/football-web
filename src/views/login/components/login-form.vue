@@ -260,7 +260,9 @@ onMounted(() => {
     height: 48px;
     padding: 0 16px;
     border-radius: 16px;
-    background-color: rgba(255, 252, 248, 0.62) !important;
+    background-color: rgba(255, 255, 255, 0.28) !important;
+    backdrop-filter: blur(14px) saturate(1.2);
+    -webkit-backdrop-filter: blur(14px) saturate(1.2);
     box-shadow:
       0 0 0 1px rgba(255, 255, 255, 0.7) inset,
       0 0 0 1px rgba(224, 200, 176, 0.28) !important;
@@ -270,11 +272,11 @@ onMounted(() => {
   }
 
   :deep(.el-input__wrapper:hover) {
-    background-color: rgba(255, 252, 248, 0.78) !important;
+    background-color: rgba(255, 255, 255, 0.4) !important;
   }
 
   :deep(.el-input__wrapper.is-focus) {
-    background-color: rgba(255, 252, 248, 0.88) !important;
+    background-color: rgba(255, 255, 255, 0.48) !important;
     box-shadow:
       0 0 0 1px rgba(58, 175, 154, 0.85) inset,
       0 0 0 4px rgba(58, 175, 154, 0.16) !important;

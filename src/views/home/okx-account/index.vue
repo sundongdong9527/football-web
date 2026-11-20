@@ -1,9 +1,34 @@
 <template>
-  <div class="okx-account-page lp-glass-page" v-loading="loading">
+  <div class="okx-account-page lp-glass-page" :class="{ 'is-orders': activeTab === 'localOrders', 'is-stats': activeTab === 'stats' }" v-loading="loading" element-loading-text="正在刷新…">
     <div class="lp-glass-shell">
-      <header class="lp-glass-head lp-glass-head--title-only">
-        <div class="lp-glass-head__titles">
-          <h1 class="lp-glass-head__title">实盘</h1>
+      <header class="lp-glass-head lp-glass-head--title-only okx-account-head">
+        <div class="okx-account-head__left">
+          <div class="lp-glass-head__titles">
+            <h1 class="lp-glass-head__title">实盘</h1>
+          </div>
+          <div class="lp-pill-bar" role="tablist" aria-label="实盘分区">
+      <button
+        type="button"
+        role="tab"
+        class="lp-pill-bar__btn"
+        :class="{ 'is-on': activeTab === 'stats' }"
+        :aria-selected="activeTab === 'stats'"
+        @click="activeTab = 'stats'"
+      >
+        交易统计
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="lp-pill-bar__btn"
+        :class="{ 'is-on': activeTab === 'localOrders' }"
+        :aria-selected="activeTab === 'localOrders'"
+        @click="activeTab = 'localOrders'"
+      >
+        本地订单
+        <span v-if="localOrderBadge" class="lp-pill-bar__badge">{{ localOrderBadge }}</span>
+      </button>
+    </div>
         </div>
         <div class="lp-glass-head__actions">
           <el-date-picker
@@ -41,40 +66,27 @@
             />
           </el-select>
           </el-tooltip>
-          <button type="button" class="lp-pill-btn" :disabled="loading" @click="refreshAll">
+          <button type="button" class="lp-pill-btn" :disabled="loading" @click="onManualRefresh">
             {{ loading ? '查询中…' : '查询' }}
           </button>
         </div>
       </header>
 
+      <div class="okx-account-dash" v-show="activeTab === 'stats'">
       <div class="lp-top-row lp-top-row--with-index">
         <div class="lp-top-row__main">
         <section class="lp-card lp-card--hero lp-card--equity">
+          <div class="lp-hero-label">账面权益</div>
           <button
             type="button"
-            class="lp-hero-refresh"
+            class="lp-hero-num"
             :disabled="loading"
-            title="刷新最新数据"
-            aria-label="刷新最新数据"
-            @click="refreshAll"
+            title="点击刷新最新数据"
+            aria-label="点击刷新最新数据"
+            @click="onManualRefresh"
           >
-            <svg
-              class="lp-hero-refresh__icon"
-              :class="{ 'is-spin': loading }"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-              <polyline points="21 3 21 9 15 9" />
-            </svg>
+            {{ formatMoney(usdtTotalEq) }}
           </button>
-          <div class="lp-hero-label">账面权益</div>
-          <div class="lp-hero-num">{{ formatMoney(usdtTotalEq) }}</div>
           <div class="lp-hero-meta">
             <span>可用现金 {{ formatMoney(availableCashAfterPending) }}</span>
             <span :class="pnlClass(localClosedSummary.totalPnl)">
@@ -88,16 +100,18 @@
           <div
             class="lp-seg"
             :style="{ '--lp-seg-cols': occupancyTickCols }"
-            :title="`持仓占用 ${positionSummary.count}/${maxOpenPositions}`"
+            :title="`持仓占用 ${occupancyUsed}/${liveMaxOpen}（持仓 ${positionSummary.count} · 挂单 ${occupancyPendingCount}）`"
           >
             <span
-              v-for="(on, i) in occupancyTicks"
+              v-for="(tick, i) in occupancyTicks"
               :key="i"
               class="lp-seg__tick"
-              :class="{ 'is-on': on }"
+              :class="{ 'is-on': tick === 'open', 'is-pending': tick === 'pending' }"
             />
           </div>
-          <div class="lp-seg-caption">持仓占用 {{ positionSummary.count }}/{{ maxOpenPositions }}</div>
+          <div class="lp-seg-caption">
+            持仓占用 {{ occupancyUsed }}/{{ liveMaxOpen }}（持仓 {{ positionSummary.count }} · 挂单 {{ occupancyPendingCount }}）
+          </div>
           <div class="lp-equity-actions">
             <button type="button" class="lp-pill-btn" @click="openScanDialog">
               扫描信息
@@ -138,8 +152,8 @@
         </div>
 
         <section class="lp-card lp-card--chart">
-          <div class="lp-card-kicker">余额曲线</div>
-          <div class="lp-card-hint">自 {{ formatMoney(initialCapital) }}U 起 · 已实现净权益 · 仅最近 3 天</div>
+          <div class="lp-card-kicker">资产总额曲线</div>
+          <div class="lp-card-hint">交易所 USDT 权益 · 按实际记录连线 · 最近 7 天</div>
           <div ref="equityChartRef" class="lp-hero-chart"></div>
         </section>
         </div>
@@ -219,6 +233,11 @@
         </section>
       </div>
 
+      </div>
+
+    </div>
+
+    <div class="lp-glass-shell okx-account-metrics" v-show="activeTab === 'stats'">
       <div class="lp-metric-row">
         <article v-for="m in glassMetrics" :key="m.key" class="lp-card lp-metric">
           <div class="lp-donut" :style="{ background: m.ring }" :class="'is-' + m.tone">
@@ -231,41 +250,12 @@
           </div>
         </article>
       </div>
-
-    </div>
-
-    <div class="lp-pill-bar" role="tablist" aria-label="实盘分区">
-      <button
-        type="button"
-        role="tab"
-        class="lp-pill-bar__btn"
-        :class="{ 'is-on': activeTab === 'stats' }"
-        :aria-selected="activeTab === 'stats'"
-        @click="activeTab = 'stats'"
-      >
-        交易统计
-      </button>
-      <button
-        type="button"
-        role="tab"
-        class="lp-pill-bar__btn"
-        :class="{ 'is-on': activeTab === 'localOrders' }"
-        :aria-selected="activeTab === 'localOrders'"
-        @click="activeTab = 'localOrders'"
-      >
-        本地订单
-        <span v-if="localOrderBadge" class="lp-pill-bar__badge">{{ localOrderBadge }}</span>
-      </button>
     </div>
 
     <div class="lp-glass-shell lp-glass-shell--lower" v-show="activeTab === 'stats'">
           <div class="okx-account-tab-body okx-account-tab-body--stats">
             <div class="okx-account-tab-head">
-              <div class="okx-account-tab-head__meta">
-                <span class="okx-account-card__sub">
-                  基于实盘 CLOSED · 滚动选币 Y15 多空 · Y规则 · {{ capitalBookLabel }} · 与订单列表同筛选
-                </span>
-              </div>
+              <div class="okx-account-tab-head__meta"></div>
               <div class="okx-account-tab-head__stats">
                 <span class="stat-chip">样本 {{ localClosedSummary.count }}</span>
                 <span class="stat-chip" :class="pnlClass(localClosedSummary.totalPnl)">
@@ -277,7 +267,7 @@
               <section class="lp-card okx-stats-card">
                 <div class="lp-card-kicker">每日交易次数</div>
                 <div class="lp-card-hint">
-                  按日堆叠：开仓 / 平仓 · 点击柱子跳转交易记录
+                  按平仓日统计：盈利 / 亏损次数 · 点击柱子跳转交易记录
                 </div>
                 <div
                   ref="dailyCountChartRef"
@@ -317,9 +307,6 @@
                 <el-tag size="small" :type="overview.running ? 'success' : 'info'" effect="plain">
                   {{ overview.running ? '运行中' : '已停止' }}
                 </el-tag>
-                <span class="okx-account-card__sub">
-                  实盘 LIVE_NCY15_SHARE100 · 按持仓中 / 挂单中 / 本地监控，再按做多、做空排序 · 点合约看 K 线
-                </span>
               </div>
               <div class="okx-account-tab-head__stats">
                 <span class="stat-chip">持仓 {{ positionSummary.count }}</span>
@@ -341,8 +328,9 @@
                 </span>
               </div>
             </div>
-            <div class="okx-account-table-wrap">
+            <div class="okx-account-table-wrap" ref="localOrdersTableWrapRef">
               <el-table
+                :key="'local-orders-' + localOrdersEpoch"
                 :data="pagedLocalOrders"
                 stripe
                 empty-text="暂无实盘订单"
@@ -743,9 +731,11 @@
         <span v-if="chartOrder.sleeve">袖套 {{ chartOrder.sleeve }}</span>
         <span>开 {{ formatTime(chartOrder.openTime) }}</span>
         <span>平 {{ chartOrder.closeTime ? formatTime(chartOrder.closeTime) : '持仓中' }}</span>
+        <span v-if="chartOpenStopPrice != null">止损 {{ formatDecimal4(chartOpenStopPrice) }}</span>
         <span :class="toneClass(rowNetForDetail(chartOrder))">
           {{ chartOrder.status === 'OPEN' ? '未实现' : '盈亏' }} {{ fmtNum(rowNetForDetail(chartOrder), 2) }}
         </span>
+        <span v-if="chartOpenStopPrice != null" class="muted">图中直线为止损价</span>
         <span class="muted">{{ chartOrder.closeReason || '' }}</span>
       </div>
       <div
@@ -755,6 +745,7 @@
       >
         <TradeKlinePanel
           v-if="chartVisible && chartDetail"
+          class="kline-panel--inner"
           v-model:bar-type="chartBarType"
           show-realtime-tab
           :realtime-inst-id="String(chartInstId || chartOrder?.instId || '')"
@@ -763,6 +754,8 @@
           :hide-open-close-markers="chartSource !== 'order'"
           :guide-price="chartSource === 'pending' ? (chartOrder?.openPrice ?? null) : null"
           guide-price-label="开仓价"
+          :stop-price="chartOpenStopPrice"
+          stop-price-label="止损"
           :detail="chartDetail"
           :chart-title="String(chartInstId || chartOrder?.instId || '')"
           show-bar-type-switcher
@@ -790,6 +783,7 @@
       :data="scanData"
       :loading="scanLoading"
       :error="scanError"
+      :allow-universe-edit="true"
       @refresh="loadScanLog"
       @opened="onScanOpened"
       @closed="onScanClosed"
@@ -850,6 +844,7 @@ type AccountOverview = {
   sizingCapital?: number | string | null;
   initialCapital?: number | string | null;
   maxOpenPositions?: number;
+  maxOpen?: number;
   openSleeves?: number;
   ncFills?: number;
   y15Fills?: number;
@@ -950,6 +945,7 @@ const closedOrders = ref<ClosedOrderItem[]>([]);
 const filterInstId = ref('');
 const router = useRouter();
 const localPage = reactive({ current: 1, size: 20 });
+const localOrdersEpoch = ref(0);
 
 const equityChartRef = ref<HTMLElement | null>(null);
 const dailyCountChartRef = ref<HTMLElement | null>(null);
@@ -1197,10 +1193,7 @@ const positionSummary = computed(() => {
   return { count: list.length, totalUpl: s.totalPnl, profitCount: s.profitCount, lossCount: s.lossCount };
 });
 
-const maxOpenPositions = computed(() => {
-  const n = Number(overview.maxOpenPositions);
-  return Number.isFinite(n) && n > 0 ? n : 16;
-});
+const maxOpenPositions = computed(() => liveMaxOpen.value);
 
 function isLiveBookOrder(row: { type?: unknown }): boolean {
   const type = String(row.type ?? '').trim().toUpperCase();
@@ -1365,10 +1358,15 @@ function directionRank(row: LocalOrderRow): number {
 }
 
 function sortLocalOrderRows(a: LocalOrderRow, b: LocalOrderRow): number {
-  return statusRankOf(a) - statusRankOf(b) || directionRank(a) - directionRank(b) || openTimeMs(b) - openTimeMs(a);
+  const byStatus = statusRankOf(a) - statusRankOf(b);
+  if (byStatus) return byStatus;
+  if (a.status === 'CLOSED' && b.status === 'CLOSED') {
+    return closeTimeMs(b) - closeTimeMs(a) || openTimeMs(b) - openTimeMs(a);
+  }
+  return directionRank(a) - directionRank(b) || openTimeMs(b) - openTimeMs(a);
 }
 
-/** 持仓中 → 挂单中 → 本地监控 → 已平仓；同组内先做多后做空，再按开仓时间倒序 */
+/** 持仓中 → 挂单中 → 本地监控 → 已平仓；已平仓按平仓时间倒序，其余同组内先做多后做空、再按开仓时间倒序 */
 const sortedLocalOrders = computed<LocalOrderRow[]>(() => {
   const want = String(filterInstId.value ?? '').trim();
   const live = [...openLocalRows.value, ...pendingLocalRows.value].filter(
@@ -1401,15 +1399,24 @@ const availableCashAfterPending = computed(() => {
   return Math.max(0, cash - exchangePendingReservedMargin.value);
 });
 
-/**
- * 本地订单表：表头 + 20 行正文后才出纵向滚动条。
- * Element Plus default：.el-table__cell padding 8+8，.cell line-height 23 → 表头约 39px；
- * 本表「盈亏/未实现」常用两行 pnl-block（14px×1.2×2 + gap2 + pad16）≈ 52px/行。
- */
-const LOCAL_ORDERS_HEADER_PX = 39;
-const LOCAL_ORDERS_ROW_PX = 52;
-const LOCAL_ORDERS_VISIBLE_ROWS = 20;
-const localOrdersTableMaxHeight = LOCAL_ORDERS_HEADER_PX + LOCAL_ORDERS_VISIBLE_ROWS * LOCAL_ORDERS_ROW_PX;
+/** 本地订单表高度跟着下方剩余区域走，超出部分在表内滚动，避免把整页撑出滚动条。 */
+const localOrdersTableWrapRef = ref<HTMLElement | null>(null);
+const localOrdersTableMaxHeight = ref(520);
+let localOrdersTableRo: ResizeObserver | null = null;
+
+function bindLocalOrdersTableHeight() {
+  localOrdersTableRo?.disconnect();
+  localOrdersTableRo = null;
+  const el = localOrdersTableWrapRef.value;
+  if (!el) return;
+  const apply = () => {
+    const h = Math.floor(el.clientHeight);
+    if (h > 80) localOrdersTableMaxHeight.value = h;
+  };
+  localOrdersTableRo = new ResizeObserver(apply);
+  localOrdersTableRo.observe(el);
+  apply();
+}
 
 const pagedLocalOrders = computed(() => {
   const start = (localPage.current - 1) * localPage.size;
@@ -1506,11 +1513,27 @@ const localClosedTradeStats = computed(() => {
   return { longCount, shortCount, wins, total, winRateText };
 });
 
+function countsTowardLiveMaxOpen(row: LocalOrderRow): boolean {
+  const sleeve = String(row.sleeve ?? '').trim().toUpperCase();
+  if (sleeve === 'NC') return true;
+  return isOnExchangePending(row);
+}
+
+const occupancyPendingCount = computed(() =>
+  pendingLocalRows.value.filter((r) => countsTowardLiveMaxOpen(r)).length,
+);
+
+const occupancyUsed = computed(() => positionSummary.value.count + occupancyPendingCount.value);
+
 const occupancyTicks = computed(() => {
-  const max = Math.max(1, Math.min(16, maxOpenPositions.value));
-  const ratio = maxOpenPositions.value > 0 ? positionSummary.value.count / maxOpenPositions.value : 0;
-  const filled = Math.max(0, Math.min(max, Math.round(ratio * max)));
-  return Array.from({ length: max }, (_, i) => i < filled);
+  const max = Math.max(1, liveMaxOpen.value);
+  const opens = Math.max(0, Math.min(max, positionSummary.value.count));
+  const pending = Math.max(0, Math.min(max - opens, occupancyPendingCount.value));
+  return Array.from({ length: max }, (_, i) => {
+    if (i < opens) return 'open' as const;
+    if (i < opens + pending) return 'pending' as const;
+    return 'off' as const;
+  });
 });
 
 const occupancyTickCols = computed(() => Math.max(1, Math.ceil(occupancyTicks.value.length / 2)));
@@ -1603,13 +1626,11 @@ watch(closedDateRange, () => {
 
 async function onClosedDateRangeChange() {
   localPage.current = 1;
-  loading.value = true;
   try {
-    await loadOverview();
+    await loadOverview({ refresh: false });
   } catch (e: any) {
     ElMessage.warning(e?.message || '订单加载失败');
   } finally {
-    loading.value = false;
     await nextTick();
     renderHeroEquityChart();
     renderStatsCharts();
@@ -1690,25 +1711,29 @@ async function manualCloseOpen(row: LocalOrderRow) {
   }
 }
 
-async function loadOverview() {
+async function loadOverview(opts?: { refresh?: boolean }) {
   const range = closedDateRange.value;
   const startTime =
     Array.isArray(range) && range[0] ? range[0] : dayjs().startOf('month').format('YYYY-MM-DD');
   const endTime = Array.isArray(range) && range[1] ? range[1] : dayjs().format('YYYY-MM-DD');
   const res = await post<{ data: AccountOverview }>({
     url: '/okx/okxShare100LiveOverview',
-    data: { startTime, endTime },
+    data: { startTime, endTime, refresh: !!opts?.refresh },
+    timeout: opts?.refresh ? 25_000 : 15_000,
   });
   const data = (res as any)?.data ?? {};
-  Object.keys(overview).forEach((k) => delete (overview as any)[k]);
+  const opens = Array.isArray(data.opens) ? data.opens : [];
+  const pending = Array.isArray(data.pending) ? data.pending : [];
+  const localClosed = Array.isArray(data.localClosedOrders) ? data.localClosedOrders : [];
   Object.assign(overview, {
-    opens: [],
-    pending: [],
-    localClosedOrders: [],
-    klines: { symbols: [] },
     ...data,
+    opens: [...opens],
+    pending: [...pending],
+    localClosedOrders: [...localClosed],
+    klines: data.klines ?? { symbols: [] },
   });
-  closedOrders.value = Array.isArray(data.localClosedOrders) ? data.localClosedOrders : [];
+  closedOrders.value = [...localClosed];
+  localOrdersEpoch.value += 1;
   if (data.ok === false && data.msg) {
     ElMessage.warning(String(data.msg));
   }
@@ -1850,15 +1875,29 @@ async function stopLive() {
   }
 }
 
-async function refreshAll() {
-  loading.value = true;
+const pageReady = ref(false);
+
+/** 点击金额或查询：整页遮罩，只读当前账本、订单和曲线，不等交易所对账。 */
+function onManualRefresh() {
+  void refreshAll({ refresh: false, blockPage: true });
+}
+
+async function refreshAll(opts?: { refresh?: boolean; blockPage?: boolean }) {
+  const blockPage = opts?.blockPage !== false;
+  if (blockPage) loading.value = true;
   try {
-    await Promise.all([loadOverview(), loadMarketTrend()]);
+    await Promise.all([
+      loadOverview({ refresh: !!opts?.refresh }),
+      loadMarketTrend(),
+      loadEquitySnaps(),
+    ]);
+    pageReady.value = true;
   } catch (e: any) {
     ElMessage.error(e?.message || '实盘查询失败');
   } finally {
     loading.value = false;
     await nextTick();
+    renderHeroEquityChart();
     renderStatsCharts();
   }
 }
@@ -1868,58 +1907,75 @@ function closeTimeMs(row: LocalOrderRow): number {
   return t.isValid() ? t.valueOf() : 0;
 }
 
-/** 自起始资金起，按已实现净盈亏累加；窗口外成交先入账再画出窗口内点。 */
-function buildEquityCurve() {
-  const sinceMs = dayjs().subtract(2, 'day').startOf('day').valueOf();
-  const rows = [...localClosedRows.value].filter((r) => closeTimeMs(r) > 0);
-  rows.sort((a, b) => closeTimeMs(a) - closeTimeMs(b));
-  let eq = initialCapital.value;
+/** 资产总额曲线：交易所 USDT 权益，最多显示最近 7 天。横轴按 15 分钟均匀排布，只在有记录的桶上取值，空档用连线连接，避免面积图把稀疏点画成竖条。 */
+const EQUITY_CURVE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const EQUITY_CURVE_BUCKET_MS = 15 * 60 * 1000;
+function snapTotalEq(p: { liveUsdtEq?: number | null; usdtEq?: number | null; totalEq?: number | null }): number | null {
+  return parseOptionalNum(p.liveUsdtEq ?? p.usdtEq ?? p.totalEq);
+}
+
+function buildTotalAssetCurve() {
+  const now = Date.now();
+  const sinceMs = now - EQUITY_CURVE_WINDOW_MS;
+  const pts = [...equitySnaps.value]
+    .filter((p) => Number(p.t) > 0 && snapTotalEq(p) != null && Number(p.t) >= sinceMs)
+    .sort((a, b) => a.t - b.t);
+  const nowEq = parseOptionalNum(usdtTotalEq.value);
+  if (nowEq != null) pts.push({ t: now, liveUsdtEq: nowEq });
+  if (!pts.length) {
+    return {
+      labels: [dayjs(now).format('MM-DD HH:mm')],
+      values: [Number((parseOptionalNum(usdtTotalEq.value) ?? initialCapital.value).toFixed(2))],
+      times: [now],
+      hasEq: true,
+    };
+  }
+  const byBucket = new Map<number, number>();
+  for (const p of pts) {
+    const bucket = Math.floor(Number(p.t) / EQUITY_CURVE_BUCKET_MS) * EQUITY_CURVE_BUCKET_MS;
+    const v = snapTotalEq(p);
+    if (v != null) byBucket.set(bucket, v);
+  }
+  const first = Math.floor(Number(pts[0].t) / EQUITY_CURVE_BUCKET_MS) * EQUITY_CURVE_BUCKET_MS;
+  const lastBucket = Math.floor(now / EQUITY_CURVE_BUCKET_MS) * EQUITY_CURVE_BUCKET_MS;
   const labels: string[] = [];
-  const values: number[] = [];
-  let seeded = false;
-  for (const r of rows) {
-    const t = closeTimeMs(r);
-    const nextEq = eq + (r.displayPnl ?? 0);
-    if (t < sinceMs) {
-      eq = nextEq;
-      continue;
-    }
-    if (!seeded) {
-      labels.push(dayjs(sinceMs).format('MM-DD HH:mm'));
-      values.push(Number(eq.toFixed(2)));
-      seeded = true;
-    }
-    eq = nextEq;
+  const values: Array<number | null> = [];
+  const times: number[] = [];
+  for (let t = first; t <= lastBucket; t += EQUITY_CURVE_BUCKET_MS) {
     labels.push(dayjs(t).format('MM-DD HH:mm'));
-    values.push(Number(eq.toFixed(2)));
+    times.push(t);
+    if (byBucket.has(t)) {
+      const v = byBucket.get(t);
+      values.push(v == null ? null : Number(v.toFixed(2)));
+    } else {
+      values.push(null);
+    }
   }
-  if (!seeded) {
-    labels.push(dayjs().format('MM-DD HH:mm'));
-    values.push(Number((parseOptionalNum(bookEquityMtm.value) ?? initialCapital.value).toFixed(2)));
-  }
-  return { labels, values, hasEq: true };
+  return { labels, values, times, hasEq: true };
+}
+
+function buildEquityCurve() {
+  return buildTotalAssetCurve();
 }
 
 function buildDailyOpenCloseCounts() {
-  const openByDay = new Map<string, number>();
-  const closeByDay = new Map<string, number>();
+  const winByDay = new Map<string, number>();
+  const lossByDay = new Map<string, number>();
+  const flatByDay = new Map<string, number>();
   for (const r of localClosedRows.value) {
-    const ot = dayjs(String(r.openTime ?? ''));
-    if (ot.isValid()) {
-      const d = ot.format('YYYY-MM-DD');
-      openByDay.set(d, (openByDay.get(d) ?? 0) + 1);
-    }
     const ct = dayjs(String(r.closeTime ?? ''));
-    if (ct.isValid()) {
-      const d = ct.format('YYYY-MM-DD');
-      closeByDay.set(d, (closeByDay.get(d) ?? 0) + 1);
-    }
+    if (!ct.isValid()) continue;
+    const d = ct.format('YYYY-MM-DD');
+    const pnl = r.displayPnl ?? 0;
+    const m = pnl > 0 ? winByDay : pnl < 0 ? lossByDay : flatByDay;
+    m.set(d, (m.get(d) ?? 0) + 1);
   }
-  const dates = Array.from(new Set([...openByDay.keys(), ...closeByDay.keys()])).sort();
+  const dates = Array.from(new Set([...winByDay.keys(), ...lossByDay.keys(), ...flatByDay.keys()])).sort();
   return {
     dates,
-    opens: dates.map((d) => openByDay.get(d) ?? 0),
-    closes: dates.map((d) => closeByDay.get(d) ?? 0),
+    wins: dates.map((d) => winByDay.get(d) ?? 0),
+    losses: dates.map((d) => lossByDay.get(d) ?? 0),
+    flats: dates.map((d) => flatByDay.get(d) ?? 0),
   };
 }
 
@@ -2053,14 +2109,25 @@ function renderHeroEquityChart() {
   }
   if (!equityChart) return;
   const equity = buildEquityCurve();
-  const labels = equity.labels.slice(-21);
-  const values = equity.values.slice(-21);
+  const labels = equity.labels;
+  const values = equity.values;
   equityChart.setOption(
     {
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'line' },
-        valueFormatter: (v: number | string) => Number(v).toFixed(2),
+        formatter: (params: unknown) => {
+          const p = (Array.isArray(params) ? params[0] : params) as {
+            axisValueLabel?: string;
+            axisValue?: string;
+            marker?: string;
+            value?: unknown;
+          };
+          const title = p?.axisValueLabel ?? p?.axisValue ?? '';
+          const n = typeof p?.value === 'number' ? p.value : Number(p?.value);
+          if (!Number.isFinite(n)) return `${title}<br/>无采样记录`;
+          return `${title}<br/>${p?.marker ?? ''}资产总额&nbsp;&nbsp;${n.toFixed(2)}`;
+        },
         backgroundColor: 'rgba(255, 253, 250, 0.96)',
         borderColor: 'rgba(46, 174, 150, 0.25)',
         textStyle: { color: '#3A2C24' },
@@ -2081,11 +2148,12 @@ function renderHeroEquityChart() {
       },
       series: [
         {
-          name: '净权益',
+          name: '资产总额',
           type: 'line',
-          smooth: true,
-          showSymbol: true,
+          smooth: false,
+          showSymbol: values.filter((v) => v != null).length <= 24,
           symbolSize: 6,
+          connectNulls: true,
           data: values,
           areaStyle: { color: 'rgba(58, 175, 154, 0.22)' },
           lineStyle: { width: 2, color: '#3AAF9A' },
@@ -2104,28 +2172,38 @@ function renderStatsCharts() {
   ensureStatsCharts();
 
   const daily = buildDailyOpenCloseCounts();
+  const hasFlat = daily.flats.some((n) => n > 0);
   dailyCountChart?.setOption(
     {
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-      legend: { data: ['开仓', '平仓'], top: 0, textStyle: { color: '#606266' } },
+      legend: { data: hasFlat ? ['盈利', '亏损', '持平'] : ['盈利', '亏损'], top: 0, textStyle: { color: '#606266' } },
       grid: { left: 40, right: 16, top: 36, bottom: 28 },
       xAxis: { type: 'category', data: daily.dates, axisLabel: { hideOverlap: true } },
       yAxis: { type: 'value', minInterval: 1 },
       series: [
         {
-          name: '开仓',
+          name: '盈利',
           type: 'bar',
           stack: 'daily',
-          data: daily.opens,
-          itemStyle: { color: '#3FBFAB', cursor: 'pointer' as const, borderRadius: [4, 4, 0, 0] },
+          data: daily.wins,
+          itemStyle: { color: '#3FBFAB', cursor: 'pointer' as const },
         },
         {
-          name: '平仓',
+          name: '亏损',
           type: 'bar',
           stack: 'daily',
-          data: daily.closes,
-          itemStyle: { color: '#2E8F7C', cursor: 'pointer' as const, borderRadius: [4, 4, 0, 0] },
+          data: daily.losses,
+          itemStyle: { color: '#EE7C68', cursor: 'pointer' as const },
         },
+        ...(hasFlat
+          ? [{
+              name: '持平',
+              type: 'bar' as const,
+              stack: 'daily',
+              data: daily.flats,
+              itemStyle: { color: '#94a3b8', cursor: 'pointer' as const },
+            }]
+          : []),
       ],
       graphic: daily.dates.length ? [] : emptyGraphic(),
     },
@@ -2204,6 +2282,8 @@ function renderStatsCharts() {
 function disposeStatsCharts() {
   equityChartRo?.disconnect();
   equityChartRo = null;
+  localOrdersTableRo?.disconnect();
+  localOrdersTableRo = null;
   dailyCountChart?.off('click', onDailyCountBarClick);
   equityChart?.dispose();
   dailyCountChart?.dispose();
@@ -2227,9 +2307,16 @@ function onStatsResize() {
 }
 
 watch(activeTab, async (tab) => {
-  if (tab !== 'stats') return;
   await nextTick();
+  if (tab === 'localOrders') {
+    bindLocalOrdersTableHeight();
+    return;
+  }
   renderStatsCharts();
+  requestAnimationFrame(() => {
+    onStatsResize();
+    requestAnimationFrame(onStatsResize);
+  });
 });
 
 watch(
@@ -2251,7 +2338,7 @@ watch(closedInstOptions, (opts) => {
 });
 
 /* ===================== 名称弹窗（与对照页 atr-compare 订单弹窗同款：总览 + 详情 + K 线） ===================== */
-type EquitySnap = { t: number; equityMtm?: number | null; equity?: number | null; cash?: number | null; upl?: number | null };
+type EquitySnap = { t: number; liveUsdtEq?: number | null; usdtEq?: number | null; totalEq?: number | null; equityMtm?: number | null; equity?: number | null; cash?: number | null; upl?: number | null };
 
 const dialogVisible = ref(false);
 const dialogTab = ref<'overview' | 'detail'>('overview');
@@ -2260,6 +2347,10 @@ const overviewSymbol = ref('');
 const overviewGrain = ref<'day' | 'month'>('day');
 const bookClosedAll = ref<LocalOrderRow[]>([]);
 const equitySnaps = ref<EquitySnap[]>([]);
+
+watch(equitySnaps, () => {
+  renderHeroEquityChart();
+});
 const detailStatusFilter = ref('');
 const detailPage = ref(1);
 const detailPageSize = ref(100);
@@ -2286,6 +2377,13 @@ type ScanCurvePayload = {
 };
 
 const chartSource = ref<'order' | 'scan' | 'pending'>('order');
+const chartOpenStopPrice = computed(() => {
+  if (chartSource.value !== 'order') return null;
+  const o = chartOrder.value;
+  if (!o || o.status !== 'OPEN' || o.stop == null || o.stop === '') return null;
+  const n = Number(o.stop);
+  return Number.isFinite(n) ? n : null;
+});
 const chartInstId = ref<string | null>(null);
 const chartScanRange = ref<{ asOf?: string | null; barOpen?: string | null; symbol?: string | null } | null>(null);
 
@@ -2464,27 +2562,25 @@ function snapEquity(p: EquitySnap): number | null {
   return parseOptionalNum(p.equityMtm ?? p.equity);
 }
 
-/** 资产总额曲线。全部代币：本地书每 5 分钟权益快照（现金+保证金+未实现，已扣手续费/资金费），按日=逐快照、按月=每日收盘；
- *  无快照时退回已平仓净权益累加 + 当前未实现。单币：该币已平仓净盈亏累加 + 该币当前未实现。 */
+/** 资产总额曲线。全部代币：交易所 USDT 权益、最近 7 天，按实际记录连线；按月则取每月最后一个点。
+ *  单币：该币已平仓净盈亏累加 + 该币当前未实现。 */
 function buildOvEquityCurve() {
   const init = initialCapital.value;
-  if (!overviewSymbol.value && equitySnaps.value.length) {
-    const pts = [...equitySnaps.value]
-      .filter((p) => Number(p.t) > 0 && snapEquity(p) != null)
-      .sort((a, b) => a.t - b.t);
-    const nowEq = parseOptionalNum(bookEquityMtm.value);
-    if (nowEq != null) pts.push({ t: Date.now(), equityMtm: nowEq });
+  if (!overviewSymbol.value) {
+    const curve = buildTotalAssetCurve();
     if (overviewGrain.value === 'day') {
-      return {
-        dates: pts.map((p) => dayjs(p.t).format('MM-DD HH:mm')),
-        values: pts.map((p) => Number((snapEquity(p) ?? init).toFixed(4))),
-        init,
-      };
+      return { dates: curve.labels, values: curve.values, init };
     }
-    const byDay = new Map<string, number>();
-    for (const p of pts) byDay.set(dayjs(p.t).format('YYYY-MM-DD'), snapEquity(p) ?? init);
-    const dates = [...byDay.keys()].sort();
-    return { dates, values: dates.map((d) => Number((byDay.get(d) ?? init).toFixed(4))), init };
+    const byMonth = new Map<string, number>();
+    for (let i = 0; i < curve.values.length; i++) {
+      const v = curve.values[i];
+      if (v == null) continue;
+      const t = curve.times?.[i];
+      const key = t != null ? dayjs(t).format('YYYY-MM') : curve.labels[i];
+      byMonth.set(key, Number(v));
+    }
+    const dates = [...byMonth.keys()].sort();
+    return { dates, values: dates.map((d) => Number((byMonth.get(d) ?? init).toFixed(4))), init };
   }
   const sorted = [...filteredClosedAll.value]
     .filter((r) => closeTimeMs(r) > 0)
@@ -2508,10 +2604,10 @@ function ovBucketKey(d: dayjs.Dayjs): string {
 }
 
 const equityCurveSub = computed(() => {
-  if (!overviewSymbol.value && equitySnaps.value.length) {
+  if (!overviewSymbol.value) {
     return overviewGrain.value === 'month'
-      ? '本地书每日收盘权益（含未实现）'
-      : '本地书 5 分钟权益快照（现金+保证金+未实现，已扣费）';
+      ? '交易所资产总额（每月收盘）'
+      : '交易所资产总额 · 按实际记录连线 · 最近 7 天';
   }
   return overviewGrain.value === 'month' ? '按月已实现净权益 + 当前未实现' : '按日已实现净权益 + 当前未实现';
 });
@@ -2529,7 +2625,7 @@ const overviewStats = computed(() => {
   const upl = filteredOpenRows.value.reduce((acc, r) => acc + (r.upl ?? 0), 0);
   const allBook = !overviewSymbol.value;
   const finalCapital = allBook
-    ? (parseOptionalNum(bookEquityMtm.value) ?? init + realized + upl)
+    ? (parseOptionalNum(usdtTotalEq.value) ?? parseOptionalNum(bookEquityMtm.value) ?? init + realized + upl)
     : init + realized + upl;
   const curve = buildOvEquityCurve();
   let peak = init;
@@ -2614,9 +2710,19 @@ function renderOverviewCharts() {
     {
       tooltip: {
         trigger: 'axis',
-        valueFormatter: (v: unknown) => {
-          const n = Number(v);
-          return Number.isFinite(n) ? n.toFixed(2) : String(v ?? '');
+        formatter: (params: unknown) => {
+          const p = (Array.isArray(params) ? params[0] : params) as {
+            axisValueLabel?: string;
+            axisValue?: string;
+            marker?: string;
+            seriesName?: string;
+            value?: unknown;
+          };
+          const title = p?.axisValueLabel ?? p?.axisValue ?? '';
+          const n = typeof p?.value === 'number' ? p.value : Number(p?.value);
+          const name = p?.seriesName ?? '资产总额';
+          if (!Number.isFinite(n)) return `${title}<br/>无采样记录`;
+          return `${title}<br/>${p?.marker ?? ''}${name}&nbsp;&nbsp;${n.toFixed(2)}`;
         },
       },
       grid: { left: 56, right: 20, top: 28, bottom: 28 },
@@ -2633,8 +2739,9 @@ function renderOverviewCharts() {
         {
           name: '资产总额',
           type: 'line',
-          smooth: true,
-          showSymbol: equity.values.length <= 2,
+          smooth: false,
+          showSymbol: equity.values.filter((x) => x != null).length <= 24,
+          connectNulls: true,
           data: equity.values,
           lineStyle: { width: 2.5, color: '#3FBFAB' },
           itemStyle: { color: '#3FBFAB' },
@@ -3161,7 +3268,7 @@ function onScanClosed() {
 
 
 onMounted(() => {
-  refreshAll();
+  void refreshAll({ refresh: false, blockPage: true });
   window.addEventListener('resize', onStatsResize);
 });
 
@@ -3188,15 +3295,121 @@ onBeforeUnmount(() => {
   --lp-line: rgba(255, 255, 255, 0.85);
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 8px;
   padding: 0;
   height: 100%;
   min-height: 0;
   box-sizing: border-box;
-  overflow: auto;
+  overflow: hidden;
   position: relative;
   color: var(--lp-ink);
   font-family: "Avenir Next", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+}
+
+.okx-account-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: nowrap;
+  margin-bottom: 8px;
+  flex-shrink: 0;
+}
+
+.okx-account-head__left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.okx-account-head .lp-glass-head__titles {
+  flex: 0 0 auto;
+}
+
+.okx-account-head .lp-pill-bar {
+  align-self: center;
+  flex-shrink: 0;
+}
+
+/* 交易统计：上方曲线可伸缩，中间四个圈按原来高度固定，不被当成伸缩层挤扁 */
+.okx-account-page > .lp-glass-shell:not(.lp-glass-shell--lower):not(.okx-account-metrics) {
+  flex: 0.9 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 12px 18px 10px;
+}
+
+.okx-account-metrics {
+  flex: 0 0 auto;
+  min-height: auto;
+  overflow: visible;
+  padding: 16px 20px 14px;
+  border-radius: 32px;
+}
+
+.okx-account-page > .lp-glass-shell--lower {
+  flex: 1.35 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 12px 16px 10px;
+}
+
+.okx-account-dash {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.okx-account-page .lp-top-row {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 本地订单：只保留顶栏和订单，不显示上方图表 */
+.okx-account-page.is-orders > .lp-glass-shell:not(.lp-glass-shell--lower):not(.okx-account-metrics) {
+  flex: 0 0 auto;
+  overflow: visible;
+  padding: 14px 20px;
+}
+
+.okx-account-page.is-orders .okx-account-head {
+  margin-bottom: 0;
+}
+
+.okx-account-page.is-orders > .lp-glass-shell--lower {
+  flex: 1 1 auto;
+}
+
+.okx-account-page .lp-card--chart,
+.okx-account-page .lp-hero-chart {
+  min-height: 0;
+}
+
+.okx-account-page .lp-hero-num,
+.okx-account-page button.lp-hero-num {
+  font-size: 36px;
+}
+
+.okx-account-page .lp-seg {
+  margin-top: 8px;
+  grid-template-rows: repeat(2, 14px);
+}
+
+.okx-account-page .lp-equity-actions {
+  padding-top: 6px;
+}
+
+.okx-account-page .lp-metric-row {
+  margin-top: 0;
+  flex-shrink: 0;
 }
 
 .okx-account-toolbar__row {
@@ -3337,16 +3550,17 @@ onBeforeUnmount(() => {
 
 .okx-account-tab-body--stats {
   overflow: hidden;
+  min-height: 0;
+  flex: 1 1 auto;
 }
 
 .okx-stats-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  grid-template-rows: 280px 280px;
-  gap: 12px;
-}
-.okx-account-tab-body--stats {
-  min-height: 420px;
+  grid-template-rows: 1fr 1fr;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .okx-stats-card {
@@ -3374,7 +3588,7 @@ onBeforeUnmount(() => {
 
 .okx-stats-chart {
   flex: 1;
-  min-height: 160px;
+  min-height: 0;
   width: 100%;
 }
 
@@ -3401,7 +3615,7 @@ onBeforeUnmount(() => {
 
 .okx-stats-chart--half {
   flex: 1;
-  min-height: 140px;
+  min-height: 0;
   width: 100%;
 }
 
@@ -3422,8 +3636,7 @@ onBeforeUnmount(() => {
 }
 
 .okx-account-table-wrap {
-  /* 高度交给 el-table :max-height（表头+20行）；满页 20 条前不出现表内滚动条 */
-  height: auto;
+  flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
   border-radius: 18px;

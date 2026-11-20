@@ -450,7 +450,9 @@ function handleDateChange(date: string | null) {
   :deep(.order-panel__history-search .el-input__wrapper) {
     border-radius: 10px;
     box-shadow: 0 0 0 1px rgba(224, 200, 176, 0.45) inset;
-    background: rgba(255, 255, 255, 0.72);
+    background: rgba(255, 255, 255, 0.28);
+    backdrop-filter: blur(14px) saturate(1.2);
+    -webkit-backdrop-filter: blur(14px) saturate(1.2);
     min-height: 34px;
     transition:
       box-shadow 0.18s ease,
@@ -502,7 +504,9 @@ function handleDateChange(date: string | null) {
   font-size: 12px;
   font-weight: 700;
   color: var(--tr-text);
-  background: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.28);
+    backdrop-filter: blur(14px) saturate(1.2);
+    -webkit-backdrop-filter: blur(14px) saturate(1.2);
   font-variant-numeric: tabular-nums;
   transition:
     border-color 0.2s ease,
@@ -512,14 +516,14 @@ function handleDateChange(date: string | null) {
 
   &:hover {
     border-color: #b9c2d0;
-    background: #fff;
+    background: rgba(255, 255, 255, 0.42);
   }
 
   &:focus {
     outline: none;
     border-color: rgba(58, 175, 154, 0.55);
     box-shadow: 0 0 0 3px rgba(58, 175, 154, 0.14);
-    background: rgba(255, 255, 255, 0.9);
+    background: rgba(255, 255, 255, 0.5);
   }
 }
 
@@ -532,7 +536,9 @@ function handleDateChange(date: string | null) {
   box-shadow: none;
   border: 1px solid rgba(224, 200, 176, 0.5);
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.28);
+    backdrop-filter: blur(14px) saturate(1.2);
+    -webkit-backdrop-filter: blur(14px) saturate(1.2);
   min-height: 30px;
   padding-right: 8px;
 }
@@ -563,7 +569,9 @@ function handleDateChange(date: string | null) {
   font-size: 12px;
   font-weight: 700;
   color: var(--tr-text);
-  background: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.28);
+    backdrop-filter: blur(14px) saturate(1.2);
+    -webkit-backdrop-filter: blur(14px) saturate(1.2);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
@@ -582,7 +590,9 @@ function handleDateChange(date: string | null) {
   border-radius: 10px;
   font-size: 12px;
   color: var(--tr-text);
-  background: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.28);
+    backdrop-filter: blur(14px) saturate(1.2);
+    -webkit-backdrop-filter: blur(14px) saturate(1.2);
   padding: 0 30px 0 8px;
   outline: none;
   appearance: none;
