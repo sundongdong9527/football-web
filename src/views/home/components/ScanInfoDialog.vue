@@ -67,6 +67,45 @@
           </div>
         </div>
 
+        <section v-if="showUniversePanel" class="lp-scan-sec lp-scan-universe">
+          <div class="lp-scan-sec__head">
+            <div class="lp-scan-universe__title">
+              <h3>扫描代币</h3>
+              <el-button
+                v-if="allowUniverseEdit"
+                size="small"
+                type="success"
+                class="lp-uni-btn"
+                @click="openUniversePicker"
+              >
+                重新计算 / 选择代币
+              </el-button>
+            </div>
+            <p>
+              共 {{ universeCount }} 个
+              <template v-if="hasUniverseParts">
+                （自动 {{ universeComputedCount }} · 手动 {{ universeManualCount }}）
+              </template>
+              <template v-if="universe.computedAt"> · 上次计算 {{ universe.computedAt }}（Asia/Shanghai）</template>
+            </p>
+            <p v-if="universe.lookbackStart || universe.lookbackEnd || universeSourceLabel" class="lp-scan-sec__hint">
+              <template v-if="universe.lookbackStart || universe.lookbackEnd">
+                回看窗口 {{ universe.lookbackStart || '—' }} 至 {{ universe.lookbackEnd || '—' }}
+              </template>
+              <template v-if="universeSourceLabel"> · {{ universeSourceLabel }}</template>
+            </p>
+          </div>
+          <div v-if="!universeList.length" class="lp-scan-empty">暂无扫描代币名单</div>
+          <ul v-else class="lp-scan-universe__list">
+            <li v-for="row in universeList" :key="row.instId" class="lp-scan-universe__item">
+              <span class="lp-scan-universe__sym">{{ row.symbol }}</span>
+              <span class="lp-scan-chip" :class="row.manual ? 'is-info' : 'is-good'">
+                {{ row.manual ? '手动' : '自动' }}
+              </span>
+            </li>
+          </ul>
+        </section>
+
         <div class="lp-scan-kline">
           <div class="lp-scan-kline__card">
             <div class="lp-scan-kline__head">
@@ -104,7 +143,7 @@
         <section class="lp-scan-sec">
           <div class="lp-scan-sec__head">
             <h3>4h 收盘评估</h3>
-            <p>只在已收盘的 4h 上判断开仓规则，仅显示最近一组，并且只列出当月滚动选币名单里的代币。</p>
+            <p>只在已收盘的 4h 上判断开仓规则，仅显示最近一组，并且只列出扫描名单里的代币。</p>
           </div>
           <div v-if="!closes.length" class="lp-scan-empty">暂无 4h 评估记录</div>
           <article v-for="c in closes" :key="c.asOf" class="lp-scan-close">
@@ -124,7 +163,7 @@
               <span v-if="c.scannedAtFrom" class="lp-scan-close__scanned">
                 扫描于 {{ c.scannedAtFrom }}<template v-if="c.scannedAtTo && c.scannedAtTo !== c.scannedAtFrom">–{{ String(c.scannedAtTo).slice(11) }}</template>
               </span>
-              <span v-if="c.hiddenOffList" class="lp-scan-close__scanned">已隐藏 {{ c.hiddenOffList }} 个不在当月名单的代币</span>
+              <span v-if="c.hiddenOffList" class="lp-scan-close__scanned">已隐藏 {{ c.hiddenOffList }} 个不在扫描名单的代币</span>
             </div>
             <div v-if="!(c.coins || []).length" class="lp-scan-empty lp-scan-empty--tight">这一根没有币种结果</div>
             <ul v-else class="lp-scan-coins">
@@ -246,10 +285,87 @@
       <div v-else class="lp-scan-empty">暂无扫描数据</div>
     </div>
   </el-dialog>
+
+  <el-dialog
+    v-if="allowUniverseEdit"
+    v-model="universePickerVisible"
+    width="920px"
+    top="8vh"
+    append-to-body
+    destroy-on-close
+    :class="['atr-orders-dialog', 'lp-glass-dialog', 'lp-universe-picker']"
+  >
+    <template #header>
+      <div class="lp-scan-dialog__title">
+        <div class="lp-scan-dialog__title-main">
+          <span>重新计算与选择扫描代币</span>
+        </div>
+      </div>
+    </template>
+    <p class="lp-scan-note">
+      每天 23:00（Asia/Shanghai）按最近 90 个已收盘日自动计算活跃合约，范围包括加密、股票和黄金等大宗商品的 USDT 永续。自动入选的不可取消；可额外勾选其他合约加入扫描名单。列表中的统计同为这一窗口：日线根数、振幅超过 10% 的天数、占比、日均振幅、日均成交额。
+    </p>
+    <div class="lp-universe-picker__toolbar">
+      <el-button type="success" class="lp-uni-btn" :loading="universeComputing" @click="recomputeUniverse">
+        开始计算
+      </el-button>
+      <el-input
+        v-model="universeQuery"
+        clearable
+        size="small"
+        placeholder="搜索代币名称或合约"
+        class="lp-universe-picker__search"
+      />
+      <span class="lp-universe-picker__count">已选 {{ selectedUniverseCount }} / 候选 {{ filteredCandidates.length }}</span>
+    </div>
+    <div v-if="universePickerError" class="lp-scan-banner lp-scan-banner--error">{{ universePickerError }}</div>
+    <div v-loading="universePickerLoading || universeComputing" class="lp-universe-picker__list">
+      <label
+        v-for="row in filteredCandidates"
+        :key="row.instId"
+        class="lp-universe-picker__row"
+        :class="{ 'is-computed': isComputedInst(row.instId), 'is-on': isCheckedInst(row.instId) }"
+      >
+        <el-checkbox
+          :model-value="isCheckedInst(row.instId)"
+          :disabled="isComputedInst(row.instId)"
+          @change="(val) => toggleManualInst(row.instId, val === true || val === 'true')"
+        />
+        <div class="lp-universe-picker__body">
+          <div class="lp-universe-picker__top">
+            <span class="lp-scan-universe__sym">{{ row.symbol || shortInst(row.instId) }}</span>
+            <span v-if="categoryLabel(row.instCategory)" class="lp-scan-chip is-info">{{ categoryLabel(row.instCategory) }}</span>
+            <span class="lp-scan-chip" :class="isComputedInst(row.instId) || row.qualify ? 'is-good' : 'is-bad'">
+              {{ isComputedInst(row.instId) ? '自动入选' : (row.qualify ? '活跃' : rejectLabel(row.reject)) }}
+            </span>
+            <span class="lp-universe-picker__inst">{{ row.instId }}</span>
+          </div>
+          <div class="lp-universe-picker__stats">
+            <span>日线 {{ formatStatInt(row.days) }}</span>
+            <span>振幅&gt;10% {{ formatStatInt(row.gt10) }} 天</span>
+            <span>占比 {{ formatPct(row.share) }}</span>
+            <span>日均振幅 {{ formatPct(row.meanAmp) }}</span>
+            <span>日均成交额 {{ formatVolq(row.meanVolq) }}</span>
+          </div>
+        </div>
+      </label>
+      <div v-if="!filteredCandidates.length" class="lp-scan-empty">
+        {{ universeQuery ? '没有匹配的代币' : '请先点击「开始计算」拉取候选池，或等待已保存的名单加载' }}
+      </div>
+    </div>
+    <template #footer>
+      <el-button @click="universePickerVisible = false">取消</el-button>
+      <el-button type="success" class="lp-uni-btn" :loading="universeSaving" @click="saveUniverseManual">
+        保存到扫描名单
+      </el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
+import { ElMessage } from 'element-plus';
+import { getToken } from '@/utils/auth';
 
 type ScanAction = {
   ts?: string;
@@ -265,6 +381,7 @@ const props = defineProps<{
   loading?: boolean;
   error?: string;
   variant?: string;
+  allowUniverseEdit?: boolean;
 }>();
 
 export type ScanCurvePayload = {
@@ -299,7 +416,281 @@ const klines = computed(() => props.data?.klines || {});
 function isOffMonthlyList(row: any): boolean {
   const text = String(row?.resultText || '');
   const reason = String(row?.reason || '');
-  return text.includes('不在当月名单') || reason.includes('当月名单不含此币');
+  return (
+    text.includes('不在扫描名单') ||
+    text.includes('不在当月名单') ||
+    reason.includes('扫描名单不含此币') ||
+    reason.includes('当月名单不含此币')
+  );
+}
+
+type UniverseView = {
+  computed?: string[];
+  manual?: string[];
+  list?: string[];
+  computedAt?: string;
+  lookbackStart?: string;
+  lookbackEnd?: string;
+  source?: string;
+  timezone?: string;
+  candidates?: UniverseCandidate[];
+};
+
+type UniverseCandidate = {
+  instId: string;
+  symbol?: string;
+  qualify?: boolean;
+  reject?: string | null;
+  days?: number;
+  gt10?: number;
+  share?: number;
+  meanAmp?: number;
+  meanVolq?: number | null;
+  instCategory?: string | null;
+};
+
+const universePickerVisible = ref(false);
+const universePickerLoading = ref(false);
+const universeComputing = ref(false);
+const universeSaving = ref(false);
+const universePickerError = ref('');
+const universeQuery = ref('');
+const pickerComputed = ref<string[]>([]);
+const pickerChecked = ref<string[]>([]);
+const pickerCandidates = ref<UniverseCandidate[]>([]);
+
+const universe = computed<UniverseView | null>(() => {
+  const raw = props.data?.universe;
+  if (!raw) return null;
+  if (Array.isArray(raw)) {
+    const list = raw.map((x) => String(x)).filter(Boolean);
+    return { list, computed: list, manual: [] };
+  }
+  if (typeof raw === 'object') {
+    const list = Array.isArray(raw.list) ? raw.list.map((x: unknown) => String(x)) : [];
+    const computedList = Array.isArray(raw.computed) ? raw.computed.map((x: unknown) => String(x)) : list;
+    const manualList = Array.isArray(raw.manual) ? raw.manual.map((x: unknown) => String(x)) : [];
+    return { ...raw, list, computed: computedList, manual: manualList };
+  }
+  return null;
+});
+
+const hasUniverseParts = computed(() => {
+  const u = universe.value;
+  return !!(u && (u.computed?.length || u.manual?.length));
+});
+const showUniversePanel = computed(() => {
+  const u = universe.value;
+  if (!u) return false;
+  if (props.allowUniverseEdit) return true;
+  return !!(u.source || u.computedAt || u.lookbackStart || hasUniverseParts.value);
+});
+const universeComputedCount = computed(() => universe.value?.computed?.length ?? 0);
+const universeManualCount = computed(() => universe.value?.manual?.length ?? 0);
+const universeCount = computed(() => universe.value?.list?.length ?? 0);
+const universeList = computed(() => {
+  const u = universe.value;
+  if (!u) return [] as { instId: string; symbol: string; manual: boolean }[];
+  const manualSet = new Set(u.manual || []);
+  const computedSet = new Set(u.computed || []);
+  const list = (u.list && u.list.length ? u.list : [...(u.computed || []), ...(u.manual || [])]) as string[];
+  const seen = new Set<string>();
+  const rows: { instId: string; symbol: string; manual: boolean }[] = [];
+  for (const instId of list) {
+    if (!instId || seen.has(instId)) continue;
+    seen.add(instId);
+    rows.push({
+      instId,
+      symbol: shortInst(instId),
+      manual: manualSet.has(instId) && !computedSet.has(instId),
+    });
+  }
+  return rows;
+});
+
+const universeSourceLabel = computed(() => {
+  const source = String(universe.value?.source || '');
+  if (!source) return '';
+  if (source === 'scheduled-23:00' || source.startsWith('scheduled-23:00')) return '来源：每日 23:00 自动计算';
+  if (source === 'manual' || source.startsWith('manual')) return '来源：手动重算';
+  if (source === 'startup' || source.startsWith('startup')) return '来源：启动补算';
+  if (source.startsWith('hardcoded-fallback')) return '来源：写死名单回退';
+  if (source.startsWith('computed:')) return '来源：历史按月计算';
+  return `来源：${source}`;
+});
+
+function authHeaders(): Record<string, string> {
+  const token = getToken();
+  return token ? { authorization: String(token) } : {};
+}
+
+async function liveUniverseFetch(path: string, init?: RequestInit) {
+  const headers: Record<string, string> = { ...authHeaders() };
+  if (init?.body && !headers['Content-Type'] && !headers['content-type']) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const res = await fetch(`/api/okx/${path}?t=${Date.now()}`, {
+    cache: 'no-store',
+    ...init,
+    headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    const msg = body?.msg || `${path} HTTP ${res.status}`;
+    throw new Error(msg);
+  }
+  if (body && body.result === false) {
+    throw new Error(body.msg || '请求失败');
+  }
+  return (body?.data ?? body) as any;
+}
+
+function applyPickerUniverse(data: any) {
+  const computedList = Array.isArray(data?.computed) ? data.computed.map((x: unknown) => String(x)) : [];
+  const manualList = Array.isArray(data?.manual) ? data.manual.map((x: unknown) => String(x)) : [];
+  const list = Array.isArray(data?.list) ? data.list.map((x: unknown) => String(x)) : [...computedList, ...manualList];
+  pickerComputed.value = computedList;
+  const checked = new Set<string>([...computedList, ...manualList, ...list]);
+  pickerChecked.value = [...checked];
+  const incoming = Array.isArray(data?.candidates) ? (data.candidates as UniverseCandidate[]) : [];
+  const byId = new Map<string, UniverseCandidate>();
+  for (const row of incoming) {
+    if (!row?.instId) continue;
+    byId.set(row.instId, { ...row, symbol: row.symbol || shortInst(row.instId) });
+  }
+  for (const instId of checked) {
+    if (!byId.has(instId)) {
+      byId.set(instId, {
+        instId,
+        symbol: shortInst(instId),
+        qualify: computedList.includes(instId),
+        reject: computedList.includes(instId) ? null : 'manual',
+      });
+    }
+  }
+  const computedSet = new Set(computedList);
+  pickerCandidates.value = [...byId.values()].sort((a, b) => {
+    const aComp = computedSet.has(a.instId) ? 0 : 1;
+    const bComp = computedSet.has(b.instId) ? 0 : 1;
+    if (aComp !== bComp) return aComp - bComp;
+    const aQual = a.qualify ? 0 : 1;
+    const bQual = b.qualify ? 0 : 1;
+    if (aQual !== bQual) return aQual - bQual;
+    return String(a.symbol || a.instId).localeCompare(String(b.symbol || b.instId));
+  });
+}
+
+const filteredCandidates = computed(() => {
+  const q = universeQuery.value.trim().toLowerCase();
+  if (!q) return pickerCandidates.value;
+  return pickerCandidates.value.filter((row) => {
+    const inst = String(row.instId || '').toLowerCase();
+    const sym = String(row.symbol || shortInst(row.instId)).toLowerCase();
+    const cat = categoryLabel(row.instCategory).toLowerCase();
+    return inst.includes(q) || sym.includes(q) || (cat && cat.includes(q));
+  });
+});
+
+const selectedUniverseCount = computed(() => pickerChecked.value.length);
+
+function isComputedInst(instId: string) {
+  return pickerComputed.value.includes(instId);
+}
+function isCheckedInst(instId: string) {
+  return isComputedInst(instId) || pickerChecked.value.includes(instId);
+}
+function toggleManualInst(instId: string, checked: boolean) {
+  if (isComputedInst(instId)) return;
+  const set = new Set(pickerChecked.value);
+  if (checked) set.add(instId);
+  else set.delete(instId);
+  pickerChecked.value = [...set];
+}
+function categoryLabel(cat?: string | null) {
+  if (cat === '1') return '加密';
+  if (cat === '3') return '股票';
+  if (cat === '4') return '大宗';
+  return '';
+}
+function formatStatInt(v?: number | null) {
+  if (v == null || !Number.isFinite(Number(v))) return '—';
+  return String(Math.round(Number(v)));
+}
+function formatPct(v?: number | null) {
+  if (v == null || !Number.isFinite(Number(v))) return '—';
+  return `${(Number(v) * 100).toFixed(1)}%`;
+}
+function formatVolq(v?: number | null) {
+  if (v == null || !Number.isFinite(Number(v))) return '—';
+  const n = Number(v);
+  const trim = (x: number) => (x >= 100 ? String(Math.round(x)) : String(Number(x.toFixed(2))));
+  if (n >= 100_000_000) return `${trim(n / 100_000_000)} 亿`;
+  if (n >= 10_000) return `${trim(n / 10_000)} 万`;
+  return trim(n);
+}
+function rejectLabel(reject?: string | null) {
+  if (reject === 'days') return '日线不足';
+  if (reject === 'gt10') return '振幅天数不足';
+  if (reject === 'no_volq') return '无成交额';
+  if (reject === 'volq') return '成交额不足';
+  if (reject === 'manual') return '已手动加入';
+  return '未入选';
+}
+
+async function openUniversePicker() {
+  universePickerVisible.value = true;
+  universePickerError.value = '';
+  universeQuery.value = '';
+  applyPickerUniverse(universe.value || {});
+  universePickerLoading.value = true;
+  try {
+    const data = await liveUniverseFetch('okxShare100LiveUniverse');
+    applyPickerUniverse(data);
+  } catch (e: any) {
+    universePickerError.value = e?.message || String(e);
+  } finally {
+    universePickerLoading.value = false;
+  }
+}
+
+async function recomputeUniverse() {
+  universeComputing.value = true;
+  universePickerError.value = '';
+  try {
+    const data = await liveUniverseFetch('okxShare100LiveUniverseRecompute', { method: 'POST' });
+    applyPickerUniverse(data);
+    if (data?.keptExisting) {
+      ElMessage.warning(data.warning || '计算为空，已保留当前名单');
+    } else {
+      ElMessage.success(`已重算，自动入选 ${pickerComputed.value.length} 个`);
+    }
+    emit('refresh');
+  } catch (e: any) {
+    universePickerError.value = e?.message || String(e);
+  } finally {
+    universeComputing.value = false;
+  }
+}
+
+async function saveUniverseManual() {
+  universeSaving.value = true;
+  universePickerError.value = '';
+  try {
+    const computedSet = new Set(pickerComputed.value);
+    const manual = pickerChecked.value.filter((instId) => instId && !computedSet.has(instId));
+    const data = await liveUniverseFetch('okxShare100LiveUniverseUpdate', {
+      method: 'POST',
+      body: JSON.stringify({ manual }),
+    });
+    applyPickerUniverse(data);
+    ElMessage.success(`已保存扫描名单，共 ${data?.list?.length ?? pickerChecked.value.length} 个`);
+    emit('refresh');
+    universePickerVisible.value = false;
+  } catch (e: any) {
+    universePickerError.value = e?.message || String(e);
+  } finally {
+    universeSaving.value = false;
+  }
 }
 
 function recountClose(close: any) {
@@ -911,6 +1302,108 @@ function tidyReason(reason?: string): string {
   padding: 12px 16px;
 }
 
+.lp-scan-universe__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.lp-scan-universe__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lp-scan-universe__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(46, 174, 150, 0.22);
+  background: rgba(255, 255, 255, 0.55);
+}
+.lp-scan-universe__sym {
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--el-text-color-primary);
+}
+.lp-uni-btn {
+  --el-button-hover-bg-color: #2e8f7c;
+  --el-button-hover-border-color: #2e8f7c;
+  --el-button-active-bg-color: #277a6a;
+  --el-button-active-border-color: #277a6a;
+}
+.lp-universe-picker__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.lp-universe-picker__search {
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+.lp-universe-picker__count {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+}
+.lp-universe-picker__list {
+  max-height: min(58vh, 560px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 2px 8px;
+}
+.lp-universe-picker__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.5);
+  cursor: pointer;
+}
+.lp-universe-picker__row.is-computed,
+.lp-universe-picker__row.is-on {
+  border-color: rgba(46, 174, 150, 0.45);
+  background: color-mix(in srgb, #2EAE96 10%, rgba(255, 255, 255, 0.65));
+}
+.lp-universe-picker__row .el-checkbox {
+  margin-top: 2px;
+}
+.lp-universe-picker__body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.lp-universe-picker__top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lp-universe-picker__inst {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.lp-universe-picker__stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 900px) {
   .lp-scan-status {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -921,6 +1414,10 @@ function tidyReason(reason?: string): string {
   }
   .lp-scan-close__chips {
     margin-left: 0;
+  }
+  .lp-scan-universe__title {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }
 </style>
@@ -945,5 +1442,19 @@ function tidyReason(reason?: string): string {
   margin-right: 0;
   padding: 18px 24px 14px;
   flex: 0 0 auto;
+}
+.lp-universe-picker {
+  width: min(920px, 94vw) !important;
+  max-width: 94vw;
+}
+.lp-universe-picker .el-dialog__body {
+  padding: 8px 24px 16px;
+}
+.lp-universe-picker .el-dialog__header {
+  margin-right: 0;
+  padding: 18px 24px 10px;
+}
+.lp-universe-picker .el-checkbox.is-disabled {
+  cursor: not-allowed;
 }
 </style>

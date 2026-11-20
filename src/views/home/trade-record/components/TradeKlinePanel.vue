@@ -208,6 +208,7 @@ const PEAK_LOW_LINE_COLOR = '#3FBFAB';
 const PEAK_MIX_LINE_COLOR = '#A888C8';
 const HIGH_SPREAD_PEAK_COLOR = '#e0a05a';
 const GUIDE_PRICE_LINE_COLOR = '#C9A227';
+const STOP_PRICE_LINE_COLOR = '#E05C4A';
 /** 前端峰谷折线摆动窗口（左右各 N 根） */
 const PEAK_ZIGZAG_SWING = 3;
 /** 默认展示更宽区间，避免进入页面时K线过于放大 */
@@ -335,6 +336,9 @@ const props = withDefaults(
     /** 在 K 线上画一条水平价位线（如挂单开仓限价） */
     guidePrice?: number | string | null;
     guidePriceLabel?: string;
+    /** 在 K 线上再画一条水平止损价位线（如持仓订单止损） */
+    stopPrice?: number | string | null;
+    stopPriceLabel?: string;
   }>(),
   {
     chartTitle: '',
@@ -361,6 +365,8 @@ const props = withDefaults(
     fitTradeWindowZoom: false,
     guidePrice: null,
     guidePriceLabel: '开仓价',
+    stopPrice: null,
+    stopPriceLabel: '止损',
   },
 );
 
@@ -3267,25 +3273,27 @@ function buildOption(detail: TradeDetail | null) {
         ? (() => {
             const lows = realBars.map((b) => b.low);
             const highs = realBars.map((b) => b.high);
-            const guide = normalizeNumber(props.guidePrice);
+            const extras = [normalizeNumber(props.guidePrice), normalizeNumber(props.stopPrice)].filter(
+              (v): v is number => v != null && Number.isFinite(v),
+            );
             let lo = Math.min(...lows);
             let hi = Math.max(...highs);
-            if (guide != null && Number.isFinite(guide)) {
-              lo = Math.min(lo, guide);
-              hi = Math.max(hi, guide);
+            for (const px of extras) {
+              lo = Math.min(lo, px);
+              hi = Math.max(hi, px);
             }
             if (!(hi > lo)) {
-              const mid = Number.isFinite(hi) ? hi : (guide ?? 0);
+              const mid = Number.isFinite(hi) ? hi : (extras[0] ?? 0);
               const padOnly = Math.abs(mid) * 0.002 || 1;
               return { min: mid - padOnly, max: mid + padOnly };
             }
             const span = hi - lo;
             let padLo = span * 0.06 || hi * 0.002 || 1;
             let padHi = padLo;
-            if (guide != null && Number.isFinite(guide)) {
-              const edge = span * 0.1;
-              if (guide - lo < edge) padLo = Math.max(padLo, edge);
-              if (hi - guide < edge) padHi = Math.max(padHi, edge);
+            const edge = span * 0.1;
+            for (const px of extras) {
+              if (px - lo < edge) padLo = Math.max(padLo, edge);
+              if (hi - px < edge) padHi = Math.max(padHi, edge);
             }
             return { min: lo - padLo, max: hi + padHi };
           })()
@@ -3349,6 +3357,8 @@ function buildOption(detail: TradeDetail | null) {
       : undefined;
   const guidePx = normalizeNumber(props.guidePrice);
   const guideLabel = String(props.guidePriceLabel || '开仓价').trim() || '开仓价';
+  const stopPx = normalizeNumber(props.stopPrice);
+  const stopLabel = String(props.stopPriceLabel || '止损').trim() || '止损';
 
   const chartSeries: Record<string, unknown>[] = [
     {
@@ -3384,6 +3394,32 @@ function buildOption(detail: TradeDetail | null) {
               show: true,
               formatter: `${guideLabel} ${formatPrice(guidePx)}`,
               color: GUIDE_PRICE_LINE_COLOR,
+              fontSize: 11,
+              fontWeight: 600,
+            },
+            z: 8,
+            tooltip: { show: false },
+          },
+        ]
+      : []),
+    ...(stopPx != null && Number.isFinite(stopPx)
+      ? [
+          {
+            name: '止损',
+            type: 'line',
+            xAxisIndex: 0,
+            yAxisIndex: 0,
+            data: dates.map(() => stopPx),
+            connectNulls: true,
+            showSymbol: false,
+            silent: true,
+            clip: false,
+            animation: false,
+            lineStyle: { color: STOP_PRICE_LINE_COLOR, width: 1.75, type: 'dashed' },
+            endLabel: {
+              show: true,
+              formatter: `${stopLabel} ${formatPrice(stopPx)}`,
+              color: STOP_PRICE_LINE_COLOR,
               fontSize: 11,
               fontWeight: 600,
             },
@@ -4002,6 +4038,22 @@ watch(
   > * {
     position: relative;
     z-index: 1;
+  }
+
+  /* Order-dialog curve panel: match ScanInfoDialog inner cards */
+  &--inner {
+    background: rgba(255, 255, 255, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    border-radius: 16px;
+    box-shadow: 0 8px 20px rgba(90, 58, 36, 0.06);
+
+    &::before {
+      content: none;
+      display: none;
+      background: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
   }
 }
 
