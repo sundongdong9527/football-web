@@ -66,17 +66,17 @@
             />
           </el-select>
           </el-tooltip>
+          <button type="button" class="lp-pill-btn" :disabled="loading" @click="onManualRefresh">
+            {{ loading ? '查询中…' : '查询' }}
+          </button>
           <button
             type="button"
             class="lp-pill-btn okx-clear-local-btn"
             :disabled="clearingLocal || loading"
-            title="只清状态为「本地监控」的挂单，不会清除持仓中或挂单中，也不会撤掉或平掉交易所仓位和挂单"
+            title="清除所有本地监控，并撤销交易所上的挂单中限价；不会平掉已成交持仓"
             @click="clearLocalMonitored"
           >
             {{ clearingLocal ? '清除中…' : '清除本地监控订单' }}
-          </button>
-          <button type="button" class="lp-pill-btn" :disabled="loading" @click="onManualRefresh">
-            {{ loading ? '查询中…' : '查询' }}
           </button>
         </div>
       </header>
@@ -494,10 +494,22 @@
                       size="small"
                       :loading="isClearingOne(row)"
                       :disabled="isClearingOne(row) || clearingLocal"
-                      title="只清除这一条本地监控，不会撤交易所单"
+                      title="只清除这一条本地监控，不会撤交易所单，也不会平掉已成交持仓"
                       @click.stop="clearOneLocalMonitored(row)"
                     >
                       清除
+                    </el-button>
+                    <el-button
+                      v-else-if="isExchangePendingRow(row)"
+                      type="danger"
+                      link
+                      size="small"
+                      :loading="isClearingOne(row)"
+                      :disabled="isClearingOne(row) || clearingLocal"
+                      title="撤销这一条交易所挂单，成功后再清本地；不会平掉已成交持仓"
+                      @click.stop="cancelOneExchangePending(row)"
+                    >
+                      取消
                     </el-button>
                     <span v-else class="pnl-cell pnl-cell--muted">—</span>
                   </template>
@@ -713,10 +725,49 @@
         </el-tag>
         <span>{{ chartOrder.instId }}</span>
         <span v-if="chartOrder.sleeve">袖套 {{ chartOrder.sleeve }}</span>
-        <span>限价 {{ formatPx(chartOrder.openPrice) }}</span>
+        <span>
+          限价 {{ formatPx(chartDisplayEntryPrice ?? chartOrder.openPrice) }}
+          <template v-if="chartEntryDirty">（未保存，原 {{ formatPx(chartSavedEntryPrice) }}）</template>
+        </span>
         <span>信号 {{ formatTime(chartOrder.openTime) }}</span>
         <span v-if="chartOrder.windowEnd">{{ chartOrder.onExchange ? "挂单至" : "本地监控至" }} {{ formatTime(chartOrder.windowEnd) }}</span>
-        <span class="muted">挂单曲线，图中直线为开仓限价</span>
+        <span v-if="chartEntryMoving" class="muted">
+          正在移动开仓价，按住限价线上下拖动；松手不会改实盘，需点保存
+        </span>
+        <span v-else-if="chartEntryEditable" class="muted">
+          在图中右键可选「移动开仓价」。保存按钮在线下方，确认后才会改该笔交易所挂单限价。不会改成交均价，也不会平仓。本地监控和持仓中不能改开仓价。
+        </span>
+        <span v-else class="muted">挂单曲线，图中直线为开仓限价</span>
+        <el-button
+          v-if="chartEntryMoving"
+          size="small"
+          plain
+          class="lp-btn"
+          :disabled="chartEntrySaving"
+          @click="cancelChartLineMove"
+        >
+          取消移动
+        </el-button>
+        <el-button
+          v-if="chartEntryDirty"
+          size="small"
+          plain
+          class="lp-btn"
+          :disabled="chartEntrySaving"
+          @click="resetChartStopDraft"
+        >
+          恢复原价
+        </el-button>
+        <el-button
+          v-if="chartEntryDirty"
+          size="small"
+          type="success"
+          class="lp-btn lp-btn--primary"
+          :loading="chartEntrySaving"
+          @click="saveChartPendingLimit"
+        >
+          保存开仓价
+        </el-button>
       </div>
       <div class="atr-chart-meta" v-else-if="chartOrder">
         <el-tag :type="isLongSide(chartOrder.side) ? 'success' : 'danger'" size="small">
@@ -726,11 +777,69 @@
         <span v-if="chartOrder.sleeve">袖套 {{ chartOrder.sleeve }}</span>
         <span>开 {{ formatTime(chartOrder.openTime) }}</span>
         <span>平 {{ chartOrder.closeTime ? formatTime(chartOrder.closeTime) : '持仓中' }}</span>
-        <span v-if="chartOpenStopPrice != null">止损 {{ formatDecimal4(chartOpenStopPrice) }}</span>
+        <span v-if="chartDisplayStopPrice != null">
+          止损 {{ formatDecimal4(chartDisplayStopPrice) }}
+          <template v-if="chartStopDirty">（未保存，原 {{ formatDecimal4(chartOpenStopPrice) }}）</template>
+        </span>
+        <span v-if="chartDisplayTpPrice != null">
+          止盈 {{ formatDecimal4(chartDisplayTpPrice) }}
+          <template v-if="chartTpDirty">
+            （未保存<template v-if="chartOpenTpPrice != null">，原 {{ formatDecimal4(chartOpenTpPrice) }}</template>）
+          </template>
+        </span>
         <span :class="toneClass(rowNetForDetail(chartOrder))">
           {{ chartOrder.status === 'OPEN' ? '未实现' : '盈亏' }} {{ fmtNum(rowNetForDetail(chartOrder), 2) }}
         </span>
-        <span v-if="chartOpenStopPrice != null" class="muted">图中直线为止损价</span>
+        <span v-if="chartStopMoving" class="muted">
+          正在移动止损线，按住红线上下拖动；松手不会改实盘，需点保存
+        </span>
+        <span v-else-if="chartTpMoving" class="muted">
+          正在设置止盈线，按住绿线上下拖动；松手不会改实盘，需点保存
+        </span>
+        <span v-else-if="chartStopDraggable || chartTpEditable" class="muted">
+          在图中右键可选「移动止损」或「设置止盈」，再拖动；保存按钮在移动中的线下方，确认后才会改账本和交易所。没有止损线时不能新增止损。
+        </span>
+        <span v-else-if="chartOpenStopPrice != null" class="muted">图中直线为止损价</span>
+        <el-button
+          v-if="chartStopMoving || chartTpMoving"
+          size="small"
+          plain
+          class="lp-btn"
+          :disabled="chartStopSaving || chartTpSaving"
+          @click="cancelChartLineMove"
+        >
+          取消移动
+        </el-button>
+        <el-button
+          v-if="chartStopDirty"
+          size="small"
+          plain
+          class="lp-btn"
+          :disabled="chartStopSaving"
+          @click="resetChartStopDraft"
+        >
+          恢复原价
+        </el-button>
+        <el-button
+          v-if="chartStopDirty"
+          size="small"
+          type="success"
+          class="lp-btn lp-btn--primary"
+          :loading="chartStopSaving"
+          @click="saveChartOpenStop"
+        >
+          保存止损
+        </el-button>
+        <el-button
+          v-if="chartTpDirty"
+          size="small"
+          type="success"
+          class="lp-btn lp-btn--primary"
+          :loading="chartTpSaving"
+          @click="saveChartOpenTp"
+        >
+          保存止盈
+        </el-button>
         <span class="muted">{{ chartOrder.closeReason || '' }}</span>
       </div>
       <div
@@ -747,10 +856,34 @@
           :orders="chartSource === 'order' ? chartTradeOrders : []"
           :selected-order-id="chartSource === 'order' ? chartOrderId : null"
           :hide-open-close-markers="chartSource !== 'order'"
-          :guide-price="chartSource === 'pending' ? (chartOrder?.openPrice ?? null) : null"
+          :guide-price="chartSource === 'pending' ? (chartDisplayEntryPrice ?? chartOrder?.openPrice ?? null) : null"
           guide-price-label="开仓价"
-          :stop-price="chartOpenStopPrice"
+          :stop-price="chartDisplayStopPrice"
           stop-price-label="止损"
+          :stop-price-draggable="chartStopDraggable"
+          v-model:stop-move-armed="chartStopMoving"
+          :take-profit-price="chartDisplayTpPrice"
+          take-profit-price-label="止盈"
+          :take-profit-editable="chartTpEditable"
+          v-model:tp-move-armed="chartTpMoving"
+          :stop-drag-side="chartOrder?.side ? String(chartOrder.side) : null"
+          :stop-drag-limit-price="chartStopLimitPrice"
+          :entry-price="chartSource === 'order' ? (chartOrder?.openPrice ?? null) : null"
+          :show-position-zones="chartStopDraggable || chartTpEditable"
+          :stop-dirty="chartStopDirty"
+          :stop-saving="chartStopSaving"
+          :tp-dirty="chartTpDirty"
+          :tp-saving="chartTpSaving"
+          :entry-price-editable="chartEntryEditable"
+          v-model:entry-move-armed="chartEntryMoving"
+          :entry-dirty="chartEntryDirty"
+          :entry-saving="chartEntrySaving"
+          @stop-price-preview="onChartStopPreview"
+          @take-profit-preview="onChartTpPreview"
+          @entry-price-preview="onChartEntryPreview"
+          @save-stop="saveChartOpenStop"
+          @save-take-profit="saveChartOpenTp"
+          @save-entry="saveChartPendingLimit"
           :detail="chartDetail"
           :chart-title="String(chartInstId || chartOrder?.instId || '')"
           show-bar-type-switcher
@@ -1398,17 +1531,6 @@ const localOrdersTableWrapRef = ref<HTMLElement | null>(null);
 const localOrdersTableMaxHeight = ref(520);
 let localOrdersTableRo: ResizeObserver | null = null;
 
-function syncLocalOrderOpsBackdrop() {
-  const root = localOrdersTableWrapRef.value;
-  if (!root) return;
-  const nodes = root.querySelectorAll<HTMLElement>('.el-table__fixed-right, .el-table__fixed-right-patch');
-  nodes.forEach((el) => {
-    const r = el.getBoundingClientRect();
-    el.style.setProperty('--ops-left', `${Math.round(r.left)}px`);
-    el.style.setProperty('--ops-top', `${Math.round(r.top)}px`);
-  });
-}
-
 function bindLocalOrdersTableHeight() {
   localOrdersTableRo?.disconnect();
   localOrdersTableRo = null;
@@ -1417,7 +1539,6 @@ function bindLocalOrdersTableHeight() {
   const apply = () => {
     const h = Math.floor(el.clientHeight);
     if (h > 80) localOrdersTableMaxHeight.value = h;
-    syncLocalOrderOpsBackdrop();
   };
   localOrdersTableRo = new ResizeObserver(apply);
   localOrdersTableRo.observe(el);
@@ -1909,6 +2030,10 @@ function isLocalMonitoredRow(row: LocalOrderRow): boolean {
   return statusText(row) === '本地监控';
 }
 
+function isExchangePendingRow(row: LocalOrderRow): boolean {
+  return statusText(row) === '挂单中';
+}
+
 function localMonitoredKey(row: LocalOrderRow): string {
   const inst = String(row.instId ?? '').trim();
   const sleeve = String(row.sleeve ?? '').trim();
@@ -1937,11 +2062,11 @@ async function clearLocalMonitored() {
   if (clearingLocal.value) return;
   try {
     await ElMessageBox.confirm(
-      '只清除状态为「本地监控」的挂单（尚未挂到交易所的），不会清除「持仓中」或「挂单中」，不会撤掉或平掉交易所里的仓位和挂单，也不会删除已平仓历史或扫描名单。确认清除？',
+      '将清除所有「本地监控」订单，并撤销交易所上仍在「挂单中」的限价单，成功后再从本地账本清除。不会平掉已成交的「持仓中」仓位，也不会删除已平仓历史或扫描名单。被清除的本通道单号会写入忽略列表，对账不会再纳入监控。若某笔撤单失败，该笔本地记录会保留并提示错误。确认继续？',
       '清除本地监控订单',
       {
         type: 'warning',
-        confirmButtonText: '确认清除本地监控',
+        confirmButtonText: '确认清除并撤销挂单',
         cancelButtonText: '取消',
         confirmButtonClass: 'el-button--danger',
       },
@@ -1961,18 +2086,43 @@ async function clearLocalMonitored() {
       ElMessage.error(String((res as any)?.msg || data?.message || '清除失败'));
       return;
     }
-    const opens = Number(data?.releasedOpens ?? 0);
     const pendings = Number(data?.clearedPendings ?? 0);
-    ElMessage.success(
+    const cancelled = Number(data?.cancelledExchangePendings ?? 0);
+    const localOnly = Number(data?.clearedLocalPendings ?? 0);
+    const note =
       data?.note
-        || `已清除本地监控挂单 ${pendings} 笔。持仓中和挂单中未改动，交易所仓位和挂单也未改动。`,
-    );
+      || `已清除本地监控 ${localOnly} 笔，已撤销并清除挂单中 ${cancelled} 笔（合计 ${pendings}）。未平掉持仓中仓位。`;
+    if (data?.partial) {
+      ElMessage.warning(String(note));
+    } else {
+      ElMessage.success(String(note));
+    }
     await refreshAll({ refresh: false, blockPage: true, includeClosed: true });
   } catch (e: any) {
     ElMessage.error(e?.message || '清除本地监控订单失败');
   } finally {
     clearingLocal.value = false;
   }
+}
+
+async function postClearOrCancelOne(row: LocalOrderRow, inst: string) {
+  const res = await post<{ data?: any; result?: boolean; msg?: string }>({
+    url: '/okx/okxShare100LiveClearOneLocalMonitored',
+    data: {
+      confirm: true,
+      instId: inst,
+      sleeve: String(row.sleeve ?? '').trim() || undefined,
+      signalMs: pendingSignalMsOf(row),
+      exchOrdId: String(row.exchangeOrdId ?? '').trim() || undefined,
+      clOrdId: String(row.clOrdId ?? '').trim() || undefined,
+    },
+    skipErrorNotify: true,
+  });
+  const data = (res as any)?.data ?? res;
+  if ((res as any)?.result === false) {
+    throw new Error(String((res as any)?.msg || data?.message || '操作失败'));
+  }
+  return data;
 }
 
 async function clearOneLocalMonitored(row: LocalOrderRow) {
@@ -1986,7 +2136,7 @@ async function clearOneLocalMonitored(row: LocalOrderRow) {
   }
   try {
     await ElMessageBox.confirm(
-      '只清除这一条本地监控，不会撤掉或平掉交易所里的仓位和挂单，也不会清掉其它本地监控订单。被清除的本通道挂单（如有单号）会写入忽略列表，对账不会再纳入监控。确认清除？',
+      '只清除这一条「本地监控」订单，不会撤交易所单，也不会平掉已成交的「持仓中」仓位，也不会清掉其它订单。被清除的本通道单号（如有）会写入忽略列表，对账不会再纳入监控。确认清除？',
       '清除这一条本地监控',
       {
         type: 'warning',
@@ -2000,29 +2150,50 @@ async function clearOneLocalMonitored(row: LocalOrderRow) {
   }
   clearingLocalOneKey.value = key;
   try {
-    const res = await post<{ data?: any; result?: boolean; msg?: string }>({
-      url: '/okx/okxShare100LiveClearOneLocalMonitored',
-      data: {
-        confirm: true,
-        instId: inst,
-        sleeve: String(row.sleeve ?? '').trim() || undefined,
-        signalMs: pendingSignalMsOf(row),
-        exchOrdId: String(row.exchangeOrdId ?? '').trim() || undefined,
-        clOrdId: String(row.clOrdId ?? '').trim() || undefined,
-      },
-      skipErrorNotify: true,
-    });
-    const data = (res as any)?.data ?? res;
-    if ((res as any)?.result === false) {
-      ElMessage.error(String((res as any)?.msg || data?.message || '清除失败'));
-      return;
-    }
+    const data = await postClearOrCancelOne(row, inst);
     ElMessage.success(
-      data?.note || `已清除 ${inst} 这一条本地监控。交易所仓位和挂单未改动。`,
+      data?.note || `已清除 ${inst} 这一条本地监控。未撤交易所单，也未平掉持仓。`,
     );
     await refreshAll({ refresh: false, blockPage: true, includeClosed: true });
   } catch (e: any) {
     ElMessage.error(e?.message || '清除这一条本地监控失败');
+  } finally {
+    clearingLocalOneKey.value = '';
+  }
+}
+
+async function cancelOneExchangePending(row: LocalOrderRow) {
+  if (!isExchangePendingRow(row) || clearingLocal.value) return;
+  const key = localMonitoredKey(row);
+  if (!key || clearingLocalOneKey.value) return;
+  const inst = String(row.instId ?? '').trim();
+  if (!inst) {
+    ElMessage.error('缺少合约，无法取消这一条挂单');
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      '将向交易所撤销这一条「挂单中」限价单，成功后再从本地账本清除，并写入忽略列表，对账不会再纳入监控。不会平掉已成交的「持仓中」仓位，也不会改动其它订单。若撤单失败，本地记录会保留。确认取消？',
+      '取消这一条挂单',
+      {
+        type: 'warning',
+        confirmButtonText: '确认取消挂单',
+        cancelButtonText: '返回',
+        confirmButtonClass: 'el-button--danger',
+      },
+    );
+  } catch {
+    return;
+  }
+  clearingLocalOneKey.value = key;
+  try {
+    const data = await postClearOrCancelOne(row, inst);
+    ElMessage.success(
+      data?.note || `已撤销 ${inst} 这一条交易所挂单并清除本地记录。未平掉持仓。`,
+    );
+    await refreshAll({ refresh: false, blockPage: true, includeClosed: true });
+  } catch (e: any) {
+    ElMessage.error(e?.message || '取消这一条挂单失败');
   } finally {
     clearingLocalOneKey.value = '';
   }
@@ -2443,7 +2614,6 @@ watch(activeTab, async (tab) => {
   await nextTick();
   if (tab === 'localOrders') {
     bindLocalOrdersTableHeight();
-    requestAnimationFrame(() => syncLocalOrderOpsBackdrop());
     return;
   }
   renderStatsCharts();
@@ -2465,14 +2635,6 @@ watch(filterInstId, () => {
   localPage.current = 1;
 });
 
-watch(
-  pagedLocalOrders,
-  async () => {
-    if (activeTab.value !== 'localOrders') return;
-    await nextTick();
-    requestAnimationFrame(() => syncLocalOrderOpsBackdrop());
-  },
-);
 
 watch(closedInstOptions, (opts) => {
   if (filterInstId.value && !opts.includes(filterInstId.value)) {
@@ -2527,6 +2689,391 @@ const chartOpenStopPrice = computed(() => {
   const n = Number(o.stop);
   return Number.isFinite(n) ? n : null;
 });
+const chartDraftStopPrice = ref<number | null>(null);
+const chartStopSaving = ref(false);
+const chartStopMoving = ref(false);
+const chartDraftTpPrice = ref<number | null>(null);
+const chartTpSaving = ref(false);
+const chartTpMoving = ref(false);
+const chartDraftEntryPrice = ref<number | null>(null);
+const chartEntrySaving = ref(false);
+const chartEntryMoving = ref(false);
+const chartEntryEditable = computed(
+  () => chartSource.value === 'pending' && !!chartOrder.value && isOnExchangePending(chartOrder.value),
+);
+const chartSavedEntryPrice = computed(() => {
+  if (chartSource.value !== 'pending' || !chartOrder.value) return null;
+  const n = parseOptionalNum(chartOrder.value.openPrice);
+  return n != null && n > 0 ? n : null;
+});
+const chartDisplayEntryPrice = computed(() => {
+  if (chartDraftEntryPrice.value != null && Number.isFinite(chartDraftEntryPrice.value)) {
+    return chartDraftEntryPrice.value;
+  }
+  return chartSavedEntryPrice.value;
+});
+const chartEntryDirty = computed(() => {
+  const draft = chartDraftEntryPrice.value;
+  const saved = chartSavedEntryPrice.value;
+  if (draft == null || !Number.isFinite(draft) || saved == null) return false;
+  const scale = Math.max(Math.abs(saved), 1) * 1e-8;
+  return Math.abs(draft - saved) > scale;
+});
+const chartStopDraggable = computed(
+  () => chartSource.value === 'order' && chartOrder.value?.status === 'OPEN' && chartOpenStopPrice.value != null,
+);
+const chartOpenTpPrice = computed(() => {
+  if (chartSource.value !== 'order') return null;
+  const o = chartOrder.value;
+  if (!o || o.status !== 'OPEN' || o.tp == null || o.tp === '') return null;
+  const n = Number(o.tp);
+  return Number.isFinite(n) && n > 0 ? n : null;
+});
+const chartTpEditable = computed(
+  () => chartSource.value === 'order' && chartOrder.value?.status === 'OPEN',
+);
+const chartDisplayTpPrice = computed(() => {
+  if (chartDraftTpPrice.value != null && Number.isFinite(chartDraftTpPrice.value)) {
+    return chartDraftTpPrice.value;
+  }
+  return chartOpenTpPrice.value;
+});
+const chartTpDirty = computed(() => {
+  const draft = chartDraftTpPrice.value;
+  const saved = chartOpenTpPrice.value;
+  if (draft == null || !Number.isFinite(draft)) return false;
+  if (saved == null) return true;
+  const scale = Math.max(Math.abs(saved), 1) * 1e-8;
+  return Math.abs(draft - saved) > scale;
+});
+const chartDisplayStopPrice = computed(() => {
+  if (chartDraftStopPrice.value != null && Number.isFinite(chartDraftStopPrice.value)) {
+    return chartDraftStopPrice.value;
+  }
+  return chartOpenStopPrice.value;
+});
+const chartStopDirty = computed(() => {
+  const draft = chartDraftStopPrice.value;
+  const saved = chartOpenStopPrice.value;
+  if (draft == null || saved == null) return false;
+  const scale = Math.max(Math.abs(saved), 1) * 1e-8;
+  return Math.abs(draft - saved) > scale;
+});
+const chartStopLimitPrice = computed(() => {
+  const o = chartOrder.value;
+  if (!o) return null;
+  const mark = parseOptionalNum(o.markPx);
+  if (mark != null && mark > 0) return mark;
+  const inst = String(o.instId ?? '').trim();
+  if (inst) {
+    const last = lastPxOf(inst);
+    if (last != null && last > 0) return last;
+  }
+  const rows = Array.isArray(chartDetail.value?.klineData)
+    ? (chartDetail.value!.klineData as Record<string, unknown>[])
+    : [];
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const close = parseOptionalNum(rows[i]?.close);
+    if (close != null && close > 0) return close;
+  }
+  return null;
+});
+
+function onChartStopPreview(payload: { price?: number; clamped?: boolean }) {
+  const n = Number(payload?.price);
+  if (!Number.isFinite(n) || n <= 0) return;
+  chartDraftStopPrice.value = n;
+}
+
+function resetChartStopDraft() {
+  chartDraftStopPrice.value = chartOpenStopPrice.value;
+  chartDraftTpPrice.value = chartOpenTpPrice.value;
+  chartDraftEntryPrice.value = chartSavedEntryPrice.value;
+  chartStopMoving.value = false;
+  chartTpMoving.value = false;
+  chartEntryMoving.value = false;
+}
+
+function cancelChartLineMove() {
+  chartDraftStopPrice.value = chartOpenStopPrice.value;
+  chartDraftTpPrice.value = chartOpenTpPrice.value;
+  chartDraftEntryPrice.value = chartSavedEntryPrice.value;
+  chartStopMoving.value = false;
+  chartTpMoving.value = false;
+  chartEntryMoving.value = false;
+}
+
+function onChartEntryPreview(payload: { price?: number; clamped?: boolean }) {
+  const n = Number(payload?.price);
+  if (!Number.isFinite(n) || n <= 0) return;
+  chartDraftEntryPrice.value = n;
+}
+
+function isPendingLimitSafe(price: number): string | null {
+  const limit = chartStopLimitPrice.value;
+  if (limit == null || !(limit > 0)) return '没有可用现价，不能保存挂单开仓价';
+  if (isLongSide(chartOrder.value?.side)) {
+    if (price >= limit) return `多单挂单限价必须低于当前价（${formatDecimal4(limit)}），以免立即成交`;
+  } else if (price <= limit) {
+    return `空单挂单限价必须高于当前价（${formatDecimal4(limit)}），以免立即成交`;
+  }
+  return null;
+}
+
+function matchPendingRow(row: LocalOrderRow, list: LocalOrderRow[]): LocalOrderRow | undefined {
+  const inst = String(row.instId ?? '').trim();
+  const sleeve = String(row.sleeve ?? '').trim();
+  const exch = String(row.exchangeOrdId ?? '').trim();
+  const sig = row.signalMs;
+  return list.find((r) => {
+    if (String(r.instId ?? '').trim() !== inst) return false;
+    if (sleeve && String(r.sleeve ?? '').trim() !== sleeve) return false;
+    if (exch && String(r.exchangeOrdId ?? '').trim() !== exch) return false;
+    if (sig != null && r.signalMs != null && Math.abs(Number(r.signalMs) - Number(sig)) > 1000) return false;
+    return true;
+  });
+}
+
+async function saveChartPendingLimit() {
+  const row = chartOrder.value;
+  const saved = chartSavedEntryPrice.value;
+  const next = chartDisplayEntryPrice.value;
+  if (!row || row.status !== 'PENDING' || !isOnExchangePending(row) || saved == null || next == null) {
+    ElMessage.warning('只能移动已在交易所的「挂单中」开仓限价；持仓中和本地监控不能改开仓价');
+    return;
+  }
+  if (!chartEntryDirty.value) {
+    ElMessage.info('开仓价未改变');
+    return;
+  }
+  const unsafe = isPendingLimitSafe(next);
+  if (unsafe) {
+    ElMessage.warning(unsafe);
+    return;
+  }
+  const sideText = isLongSide(row.side) ? '做多' : '做空';
+  const sleeveText = row.sleeve ? ` ${row.sleeve}` : '';
+  try {
+    await ElMessageBox.confirm(
+      `确认把 ${row.instId || ''} ${sideText}${sleeveText} 这一条「挂单中」限价从 ${formatDecimal4(saved)} 改为 ${formatDecimal4(next)}？只会同步修改该笔已在交易所的开仓限价，不会改成交均价，也不会平仓或改其它订单。松手尚未写入。`,
+      '保存开仓价',
+      { type: 'warning', confirmButtonText: '确认保存', cancelButtonText: '取消' },
+    );
+  } catch {
+    return;
+  }
+  chartEntrySaving.value = true;
+  try {
+    const res = (await post({
+      url: '/okx/okxShare100LiveAmendPendingLimit',
+      data: {
+        confirm: true,
+        instId: row.instId,
+        sleeve: row.sleeve,
+        side: row.side,
+        signalMs: row.signalMs,
+        exchOrdId: row.exchangeOrdId,
+        clOrdId: row.clOrdId,
+        newPx: next,
+      },
+    })) as { result?: boolean; message?: string; msg?: string; data?: Record<string, unknown> };
+    if (res?.result === false) {
+      chartDraftEntryPrice.value = saved;
+      ElMessage.error(res.message || res.msg || '保存开仓价失败，已恢复原限价');
+      return;
+    }
+    const data = (res as any)?.data ?? {};
+    const applied = parseOptionalNum(data.newPx) ?? next;
+    if (chartOrder.value && chartSource.value === 'pending') {
+      chartOrder.value = { ...chartOrder.value, openPrice: applied };
+    }
+    chartDraftEntryPrice.value = applied;
+    chartEntryMoving.value = false;
+    ElMessage.success(String(data.note || data.message || res?.msg || '已保存挂单开仓价'));
+    await loadOverview({ includeClosed: false });
+    const fresh = matchPendingRow(row, pendingLocalRows.value);
+    if (fresh && chartSource.value === 'pending') {
+      chartOrder.value = fresh;
+      const freshPx = parseOptionalNum(fresh.openPrice);
+      if (freshPx != null) chartDraftEntryPrice.value = freshPx;
+    }
+  } catch (e: any) {
+    chartDraftEntryPrice.value = saved;
+    ElMessage.error(e?.message || '保存开仓价失败，已恢复原限价');
+  } finally {
+    chartEntrySaving.value = false;
+  }
+}
+
+function onChartTpPreview(payload: { price?: number; clamped?: boolean }) {
+  const n = Number(payload?.price);
+  if (!Number.isFinite(n) || n <= 0) return;
+  chartDraftTpPrice.value = n;
+}
+
+function isTpPriceSafe(price: number): string | null {
+  const limit = chartStopLimitPrice.value;
+  if (limit == null || !(limit > 0)) return '没有可用现价，不能保存止盈';
+  if (isLongSide(chartOrder.value?.side)) {
+    if (price <= limit) return `多单止盈不得设在当前价（${formatDecimal4(limit)}）及以下，以免立即触发平仓`;
+  } else if (price >= limit) {
+    return `空单止盈不得设在当前价（${formatDecimal4(limit)}）及以上，以免立即触发平仓`;
+  }
+  return null;
+}
+
+async function saveChartOpenTp() {
+  const row = chartOrder.value;
+  const orderId = String(row?.id ?? '').trim();
+  const saved = chartOpenTpPrice.value;
+  const next = chartDisplayTpPrice.value;
+  if (!row || row.status !== 'OPEN' || !orderId || next == null) {
+    ElMessage.warning('只能为持仓中的订单设置止盈');
+    return;
+  }
+  if (!chartTpDirty.value) {
+    ElMessage.info('止盈价未改变');
+    return;
+  }
+  const unsafe = isTpPriceSafe(next);
+  if (unsafe) {
+    ElMessage.warning(unsafe);
+    return;
+  }
+  const sideText = isLongSide(row.side) ? '做多' : '做空';
+  const sleeveText = row.sleeve ? ` ${row.sleeve}` : '';
+  const fromText = saved != null ? `从 ${formatDecimal4(saved)} 改为` : '设为';
+  try {
+    await ElMessageBox.confirm(
+      `确认把 ${row.instId || ''} ${sideText}${sleeveText} 的止盈${fromText} ${formatDecimal4(next)}？会同步该仓在交易所上对应的本袖套止盈（若已有则改价；若没有则按本袖套张数新挂，不会改止损单）。残余接入仓位只改本地、不会补挂交易所止盈。不会平掉仓位。`,
+      '保存止盈',
+      { type: 'warning', confirmButtonText: '确认保存', cancelButtonText: '取消' },
+    );
+  } catch {
+    return;
+  }
+  chartTpSaving.value = true;
+  try {
+    const res = (await post({
+      url: '/okx/okxShare100LiveAmendOpenTp',
+      data: {
+        confirm: true,
+        orderId,
+        instId: row.instId,
+        sleeve: row.sleeve,
+        side: row.side,
+        newTp: next,
+      },
+    })) as { result?: boolean; message?: string; msg?: string; data?: Record<string, unknown> };
+    if (res?.result === false) {
+      chartDraftTpPrice.value = saved;
+      ElMessage.error(res.message || res.msg || '保存止盈失败，已恢复原止盈');
+      return;
+    }
+    const data = (res as any)?.data ?? {};
+    const applied = parseOptionalNum(data.newTp) ?? next;
+    if (chartOrder.value && String(chartOrder.value.id ?? '') === orderId) {
+      chartOrder.value = { ...chartOrder.value, tp: applied };
+    }
+    chartDraftTpPrice.value = applied;
+    chartTpMoving.value = false;
+    ElMessage.success(String(data.note || data.message || res?.msg || '已保存止盈'));
+    await loadOverview({ includeClosed: false });
+    const fresh = openLocalRows.value.find((r) => String(r.id ?? '') === orderId);
+    if (fresh && chartOrder.value && String(chartOrder.value.id ?? '') === orderId) {
+      chartOrder.value = fresh;
+      const freshTp = parseOptionalNum(fresh.tp);
+      chartDraftTpPrice.value = freshTp;
+    }
+  } catch (e: any) {
+    chartDraftTpPrice.value = saved;
+    ElMessage.error(e?.message || '保存止盈失败，已恢复原止盈');
+  } finally {
+    chartTpSaving.value = false;
+  }
+}
+
+function isStopPriceSafe(price: number): string | null {
+  const limit = chartStopLimitPrice.value;
+  if (limit == null || !(limit > 0)) return '没有可用现价，不能保存止损';
+  if (isLongSide(chartOrder.value?.side)) {
+    if (price >= limit) return `多单止损不得设在当前价（${formatDecimal4(limit)}）及以上，以免立即触发平仓`;
+  } else if (price <= limit) {
+    return `空单止损不得设在当前价（${formatDecimal4(limit)}）及以下，以免立即触发平仓`;
+  }
+  return null;
+}
+
+async function saveChartOpenStop() {
+  const row = chartOrder.value;
+  const orderId = String(row?.id ?? '').trim();
+  const saved = chartOpenStopPrice.value;
+  const next = chartDisplayStopPrice.value;
+  if (!row || row.status !== 'OPEN' || !orderId || saved == null || next == null) {
+    ElMessage.warning('只能保存持仓中且已有止损线的订单');
+    return;
+  }
+  if (!chartStopDirty.value) {
+    ElMessage.info('止损价未改变');
+    return;
+  }
+  const unsafe = isStopPriceSafe(next);
+  if (unsafe) {
+    ElMessage.warning(unsafe);
+    return;
+  }
+  const sideText = isLongSide(row.side) ? '做多' : '做空';
+  const sleeveText = row.sleeve ? ` ${row.sleeve}` : '';
+  try {
+    await ElMessageBox.confirm(
+      `确认把 ${row.instId || ''} ${sideText}${sleeveText} 的止损从 ${formatDecimal4(saved)} 改为 ${formatDecimal4(next)}？会同步修改该仓在交易所上对应的止损/保护单（若有），不会平掉仓位，也不会改正盈。`,
+      '保存止损',
+      { type: 'warning', confirmButtonText: '确认保存', cancelButtonText: '取消' },
+    );
+  } catch {
+    return;
+  }
+  chartStopSaving.value = true;
+  try {
+    const res = (await post({
+      url: '/okx/okxShare100LiveAmendOpenStop',
+      data: {
+        confirm: true,
+        orderId,
+        instId: row.instId,
+        sleeve: row.sleeve,
+        side: row.side,
+        newStop: next,
+      },
+    })) as { result?: boolean; message?: string; msg?: string; data?: Record<string, unknown> };
+    if (res?.result === false) {
+      chartDraftStopPrice.value = saved;
+      ElMessage.error(res.message || res.msg || '保存止损失败，已恢复原止损');
+      return;
+    }
+    const data = (res as any)?.data ?? {};
+    const applied = parseOptionalNum(data.newStop) ?? next;
+    if (chartOrder.value && String(chartOrder.value.id ?? '') === orderId) {
+      chartOrder.value = { ...chartOrder.value, stop: applied };
+    }
+    chartDraftStopPrice.value = applied;
+    chartStopMoving.value = false;
+    chartTpMoving.value = false;
+    ElMessage.success(String(data.note || data.message || res?.msg || '已保存止损'));
+    await loadOverview({ includeClosed: false });
+    const fresh = openLocalRows.value.find((r) => String(r.id ?? '') === orderId);
+    if (fresh && chartOrder.value && String(chartOrder.value.id ?? '') === orderId) {
+      chartOrder.value = fresh;
+      const freshStop = parseOptionalNum(fresh.stop);
+      if (freshStop != null) chartDraftStopPrice.value = freshStop;
+    }
+  } catch (e: any) {
+    chartDraftStopPrice.value = saved;
+    ElMessage.error(e?.message || '保存止损失败，已恢复原止损');
+  } finally {
+    chartStopSaving.value = false;
+  }
+}
 const chartInstId = ref<string | null>(null);
 const chartScanRange = ref<{ asOf?: string | null; barOpen?: string | null; symbol?: string | null } | null>(null);
 
@@ -2595,6 +3142,7 @@ async function openScanCoinChart(row: ScanCurvePayload) {
   chartOrder.value = null;
   chartOrderId.value = null;
   chartInstId.value = instId;
+  chartDraftStopPrice.value = null;
   chartScanRange.value = {
     asOf: row.asOf ?? null,
     barOpen: row.barOpen ?? null,
@@ -3177,6 +3725,14 @@ async function openLocalOrderChart(row: LocalOrderRow) {
     chartOrder.value = row;
     chartOrderId.value = null;
     chartInstId.value = instId;
+    chartDraftStopPrice.value = null;
+    chartStopMoving.value = false;
+    chartTpMoving.value = false;
+    {
+      const n = Number(row.openPrice);
+      chartDraftEntryPrice.value = Number.isFinite(n) && n > 0 ? n : null;
+    }
+    chartEntryMoving.value = false;
     chartScanRange.value = {
       asOf: row.windowEnd ? formatTime(row.windowEnd) : null,
       barOpen: row.openTime ? formatTime(row.openTime) : null,
@@ -3196,6 +3752,16 @@ async function openLocalOrderChart(row: LocalOrderRow) {
   chartScanRange.value = null;
   chartOrder.value = row;
   chartOrderId.value = String(row.id);
+  {
+    const n = Number(row.stop);
+    chartDraftStopPrice.value = Number.isFinite(n) && n > 0 && row.status === 'OPEN' ? n : null;
+    const tp = Number(row.tp);
+    chartDraftTpPrice.value = Number.isFinite(tp) && tp > 0 && row.status === 'OPEN' ? tp : null;
+  }
+  chartStopMoving.value = false;
+  chartTpMoving.value = false;
+  chartDraftEntryPrice.value = null;
+  chartEntryMoving.value = false;
   chartBarType.value = defaultLocalOrderChartBar(row);
   chartVisible.value = true;
   await fetchChartDetail();
@@ -3208,6 +3774,15 @@ function onChartClosed() {
   chartInstId.value = null;
   chartScanRange.value = null;
   chartSource.value = 'order';
+  chartDraftStopPrice.value = null;
+  chartStopSaving.value = false;
+  chartStopMoving.value = false;
+  chartTpMoving.value = false;
+  chartDraftTpPrice.value = null;
+  chartTpSaving.value = false;
+  chartDraftEntryPrice.value = null;
+  chartEntrySaving.value = false;
+  chartEntryMoving.value = false;
 }
 
 watch(chartBarType, () => {
@@ -3951,42 +4526,86 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--okx-fall) 6%, transparent) !important;
 }
 
-/* 本地订单固定「操作」列：底层不透明（暖底 + 与页面对齐的壁纸并做同样的毛玻璃），
-   单元格不再单独上色，沿用整表表头 / 斑马纹 / 悬停 / 盈亏行规则，同行颜色一致且横向滚动不透字。
-   --ops-left/--ops-top 由 syncLocalOrderOpsBackdrop 写入，让壁纸与 #app::before 对齐。 */
+/* 本地订单固定「操作」列：全部使用不透明实色（从实盘页同行最终混合色取样），
+   避免半透明玻璃底在横向滚动时把后面的字透出来，同时目视与表头/斑马纹/盈亏行一致。
+   操作列不跟随行 hover / hover-row 变色，始终保持该行原底色（普通/隔行/盈亏实色）。 */
 .okx-account-table-wrap :deep(.el-table__fixed-right),
 .okx-account-table-wrap :deep(.el-table__fixed-right-patch) {
-  background-color: var(--lp-warm-fallback, #e8d0b4) !important;
+  background-color: #f2d0aa !important;
   background-image: none !important;
-  isolation: isolate;
-  overflow: hidden;
 }
 
-.okx-account-table-wrap :deep(.el-table__fixed-right)::before,
-.okx-account-table-wrap :deep(.el-table__fixed-right-patch)::before {
-  content: "";
-  position: absolute;
-  left: calc(-1 * var(--ops-left, 0px));
-  top: calc(-1 * var(--ops-top, 0px));
-  width: 100vw;
-  height: 100vh;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    linear-gradient(180deg, rgba(255, 244, 230, 0.16) 0%, rgba(232, 196, 160, 0.10) 100%),
-    url('@/assets/images/warm-interior.jpg') center / cover no-repeat;
-  filter: blur(28px) saturate(1.25);
+.okx-account-table-wrap :deep(th.el-table-fixed-column--right),
+.okx-account-table-wrap :deep(th.el-table-fixed-column--right.el-table__cell) {
+  background-color: #fef6ea !important;
+  background-image: none !important;
 }
 
-.okx-account-table-wrap :deep(.el-table__fixed-right)::after,
-.okx-account-table-wrap :deep(.el-table__fixed-right-patch)::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background: var(--lp-glass-shell, rgba(255, 250, 245, 0.46));
+.okx-account-table-wrap :deep(td.el-table-fixed-column--right),
+.okx-account-table-wrap :deep(td.el-table-fixed-column--right.el-table__cell) {
+  background-color: #f2d0aa !important;
+  background-image: none !important;
 }
+
+.okx-account-table-wrap :deep(.el-table--striped .el-table__body tr.el-table__row--striped td.el-table-fixed-column--right),
+.okx-account-table-wrap :deep(.el-table--striped .el-table__body tr.el-table__row--striped td.el-table-fixed-column--right.el-table__cell) {
+  background-color: #f8e6d2 !important;
+}
+
+.okx-account-table-wrap :deep(.el-table .el-table__body tr:hover > td.el-table-fixed-column--right),
+.okx-account-table-wrap :deep(.el-table .el-table__body tr:hover > td.el-table-fixed-column--right.el-table__cell),
+.okx-account-table-wrap :deep(.el-table .el-table__body tr.hover-row > td.el-table-fixed-column--right),
+.okx-account-table-wrap :deep(.el-table .el-table__body tr.hover-row > td.el-table-fixed-column--right.el-table__cell) {
+  background-color: #f2d0aa !important;
+  background-image: none !important;
+}
+
+.okx-account-table-wrap :deep(.el-table .row-profit > td.el-table-fixed-column--right),
+.okx-account-table-wrap :deep(.el-table .row-profit > td.el-table-fixed-column--right.el-table__cell) {
+  background-color: #fad5ab !important;
+}
+
+.okx-account-table-wrap :deep(.el-table .row-loss > td.el-table-fixed-column--right),
+.okx-account-table-wrap :deep(.el-table .row-loss > td.el-table-fixed-column--right.el-table__cell) {
+  background-color: #f2cba6 !important;
+}
+
+.okx-account-table-wrap :deep(.el-table .row-profit.el-table__row--striped > td.el-table-fixed-column--right),
+.okx-account-table-wrap :deep(.el-table .row-profit.el-table__row--striped > td.el-table-fixed-column--right.el-table__cell),
+.okx-account-table-wrap :deep(.el-table .row-loss.el-table__row--striped > td.el-table-fixed-column--right),
+.okx-account-table-wrap :deep(.el-table .row-loss.el-table__row--striped > td.el-table-fixed-column--right.el-table__cell),
+.okx-account-table-wrap :deep(.el-table--striped .el-table__body tr.el-table__row--striped:hover > td.el-table-fixed-column--right),
+.okx-account-table-wrap :deep(.el-table--striped .el-table__body tr.el-table__row--striped:hover > td.el-table-fixed-column--right.el-table__cell),
+.okx-account-table-wrap :deep(.el-table--striped .el-table__body tr.el-table__row--striped.hover-row > td.el-table-fixed-column--right),
+.okx-account-table-wrap :deep(.el-table--striped .el-table__body tr.el-table__row--striped.hover-row > td.el-table-fixed-column--right.el-table__cell) {
+  background-color: #f8e6d2 !important;
+}
+
+.okx-account-table-wrap :deep(.el-table .el-table__body tr.row-profit:hover > td.el-table-fixed-column--right),
+.okx-account-table-wrap :deep(.el-table .el-table__body tr.row-profit:hover > td.el-table-fixed-column--right.el-table__cell),
+.okx-account-table-wrap :deep(.el-table .el-table__body tr.row-profit.hover-row > td.el-table-fixed-column--right),
+.okx-account-table-wrap :deep(.el-table .el-table__body tr.row-profit.hover-row > td.el-table-fixed-column--right.el-table__cell) {
+  background-color: #fad5ab !important;
+}
+
+.okx-account-table-wrap :deep(.el-table .el-table__body tr.row-loss:hover > td.el-table-fixed-column--right),
+.okx-account-table-wrap :deep(.el-table .el-table__body tr.row-loss:hover > td.el-table-fixed-column--right.el-table__cell),
+.okx-account-table-wrap :deep(.el-table .el-table__body tr.row-loss.hover-row > td.el-table-fixed-column--right),
+.okx-account-table-wrap :deep(.el-table .el-table__body tr.row-loss.hover-row > td.el-table-fixed-column--right.el-table__cell) {
+  background-color: #f2cba6 !important;
+}
+
+.okx-account-table-wrap :deep(.el-table--striped .el-table__body tr.row-profit.el-table__row--striped:hover > td.el-table-fixed-column--right),
+.okx-account-table-wrap :deep(.el-table--striped .el-table__body tr.row-profit.el-table__row--striped:hover > td.el-table-fixed-column--right.el-table__cell),
+.okx-account-table-wrap :deep(.el-table--striped .el-table__body tr.row-profit.el-table__row--striped.hover-row > td.el-table-fixed-column--right),
+.okx-account-table-wrap :deep(.el-table--striped .el-table__body tr.row-profit.el-table__row--striped.hover-row > td.el-table-fixed-column--right.el-table__cell),
+.okx-account-table-wrap :deep(.el-table--striped .el-table__body tr.row-loss.el-table__row--striped:hover > td.el-table-fixed-column--right),
+.okx-account-table-wrap :deep(.el-table--striped .el-table__body tr.row-loss.el-table__row--striped:hover > td.el-table-fixed-column--right.el-table__cell),
+.okx-account-table-wrap :deep(.el-table--striped .el-table__body tr.row-loss.el-table__row--striped.hover-row > td.el-table-fixed-column--right),
+.okx-account-table-wrap :deep(.el-table--striped .el-table__body tr.row-loss.el-table__row--striped.hover-row > td.el-table-fixed-column--right.el-table__cell) {
+  background-color: #f8e6d2 !important;
+}
+
 </style>
 
 <style lang="less" scoped>
