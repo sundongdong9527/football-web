@@ -66,6 +66,15 @@
             />
           </el-select>
           </el-tooltip>
+          <button
+            type="button"
+            class="lp-pill-btn okx-clear-local-btn"
+            :disabled="clearingLocal || loading"
+            title="只清状态为「本地监控」的挂单，不会清除持仓中或挂单中，也不会撤掉或平掉交易所仓位和挂单"
+            @click="clearLocalMonitored"
+          >
+            {{ clearingLocal ? '清除中…' : '清除本地监控订单' }}
+          </button>
           <button type="button" class="lp-pill-btn" :disabled="loading" @click="onManualRefresh">
             {{ loading ? '查询中…' : '查询' }}
           </button>
@@ -76,41 +85,42 @@
       <div class="lp-top-row lp-top-row--with-index">
         <div class="lp-top-row__main">
         <section class="lp-card lp-card--hero lp-card--equity">
-          <div class="lp-hero-label">账面权益</div>
+          <div class="lp-card-kicker">账面权益</div>
           <button
             type="button"
             class="lp-hero-num"
             :disabled="loading"
             title="点击刷新最新数据"
             aria-label="点击刷新最新数据"
-            @click="onManualRefresh"
+            @click="onAmountRefresh"
           >
             {{ formatMoney(usdtTotalEq) }}
           </button>
-          <div class="lp-hero-meta">
-            <span>可用现金 {{ formatMoney(availableCashAfterPending) }}</span>
-            <span :class="pnlClass(localClosedSummary.totalPnl)">
-              已实现 {{ formatPnl(localClosedSummary.totalPnl) }}
-            </span>
-            <span v-if="overview.breakerDayPnl != null" :class="pnlClass(Number(overview.breakerDayPnl))">
-              当日 {{ formatPnl(Number(overview.breakerDayPnl)) }}
-            </span>
-            <span v-if="overview.breakerTripped" class="lp-ctrl-note--err">日亏损熔断</span>
-          </div>
           <div
             class="lp-seg"
             :style="{ '--lp-seg-cols': occupancyTickCols }"
             :title="`持仓占用 ${occupancyUsed}/${liveMaxOpen}（持仓 ${positionSummary.count} · 挂单 ${occupancyPendingCount}）`"
           >
-            <span
+            <div
               v-for="(tick, i) in occupancyTicks"
-              :key="i"
-              class="lp-seg__tick"
-              :class="{ 'is-on': tick === 'open', 'is-pending': tick === 'pending' }"
-            />
-          </div>
-          <div class="lp-seg-caption">
-            持仓占用 {{ occupancyUsed }}/{{ liveMaxOpen }}（持仓 {{ positionSummary.count }} · 挂单 {{ occupancyPendingCount }}）
+              :key="tick.row ? (tick.row.id || tick.row.instId || i) : 'off-' + i"
+              class="lp-seg__cell"
+            >
+              <button
+                type="button"
+                class="lp-seg__tick"
+                :class="{
+                  'is-on': tick.kind === 'open',
+                  'is-pending': tick.kind === 'pending',
+                  'is-clickable': !!tick.row,
+                }"
+                :disabled="!tick.row"
+                :title="tick.row ? shortInst(tick.row.instId) : undefined"
+                @click="tick.row && openLocalOrderChart(tick.row)"
+              >
+                <span v-if="tick.row" class="lp-seg__sym">{{ shortInst(tick.row.instId) }}</span>
+              </button>
+            </div>
           </div>
           <div class="lp-equity-actions">
             <button type="button" class="lp-pill-btn" @click="openScanDialog">
@@ -119,18 +129,15 @@
           </div>
         </section>
 
-        <div class="lp-index-stack">
-          <button
-            type="button"
-            class="lp-card lp-card--index"
-            title="查看大盘趋势"
-            @click="openTrendDialog"
-          >
-            <span class="lp-index-label">大盘指数</span>
-            <span class="lp-index-num" :class="marketIndexPctClass">{{ marketIndexPctText }}</span>
-          </button>
-          <section class="lp-card lp-card--topvol" aria-label="24小时成交额前三">
-            <div class="lp-index-topvol-kicker">24h 成交额前三</div>
+        <section
+          class="lp-card lp-card--index-combined"
+          aria-label="大盘指数与24小时成交额前三"
+          title="查看大盘趋势"
+          @click="openTrendDialog"
+        >
+          <div class="lp-card-kicker" @click.stop>大盘指数</div>
+          <div class="lp-index-num" :class="marketIndexPctClass">{{ marketIndexPctText }}</div>
+          <div class="lp-index-topvol-wrap">
             <ul class="lp-index-topvol">
               <li
                 v-for="(row, i) in topTurnoverCoins"
@@ -142,18 +149,17 @@
                   type="button"
                   class="lp-index-topvol__name"
                   :title="'查看 ' + row.symbol + ' 曲线'"
-                  @click="openTrendCoinChart(row)"
+                  @click.stop="openTrendCoinChart(row)"
                 >{{ row.symbol }}</button>
                 <span v-else class="lp-index-topvol__name is-empty">—</span>
                 <span class="lp-index-topvol__pct" :class="marketIndexPctClassOf(row.changePct)">{{ formatMarketIndexPct(row.changePct) }}</span>
               </li>
             </ul>
-          </section>
-        </div>
+          </div>
+        </section>
 
         <section class="lp-card lp-card--chart">
           <div class="lp-card-kicker">资产总额曲线</div>
-          <div class="lp-card-hint">交易所 USDT 权益 · 按实际记录连线 · 最近 7 天</div>
           <div ref="equityChartRef" class="lp-hero-chart"></div>
         </section>
         </div>
@@ -164,7 +170,6 @@
             <div class="lp-ctrl-row">
               <div class="lp-ctrl-row__text">
                 <span class="lp-ctrl-row__label">运行状态</span>
-                <span class="lp-ctrl-row__value">{{ overview.running ? '运行中' : '已停止' }}</span>
               </div>
               <span
                 class="lp-switch"
@@ -178,15 +183,11 @@
             <div class="lp-ctrl-row">
               <div class="lp-ctrl-row__text">
                 <span class="lp-ctrl-row__label">交易所下单</span>
-                <span class="lp-ctrl-row__value">
-                  {{ overview.running && overview.placesExchangeOrders ? '会下真实交易所单' : '未启动，不会下单' }}
-                </span>
               </div>
             </div>
             <div class="lp-ctrl-row">
               <div class="lp-ctrl-row__text">
                 <span class="lp-ctrl-row__label">自动启动</span>
-                <span class="lp-ctrl-row__value">{{ overview.autoStart ? '开' : '关' }}</span>
               </div>
               <button
                 type="button"
@@ -203,13 +204,11 @@
               </button>
             </div>
           </div>
-          <p v-if="overview.lastError" class="lp-ctrl-note lp-ctrl-note--err">{{ overview.lastError }}</p>
-          <p v-else-if="overview.breakerTripped" class="lp-ctrl-note lp-ctrl-note--err">
-            日亏损熔断已触发{{ overview.breakerReason ? '：' + overview.breakerReason : '' }}
-          </p>
-          <p v-else-if="overview.lastEvent && overview.lastEvent !== 'ok'" class="lp-ctrl-note">
-            {{ overview.lastEvent }}
-          </p>
+          <p
+            v-if="controlStatusNote"
+            class="lp-ctrl-note"
+            :class="{ 'lp-ctrl-note--err': controlStatusNoteIsError }"
+          >{{ controlStatusNote }}</p>
           <div class="lp-ctrl-actions">
             <button
               v-if="overview.running"
@@ -245,8 +244,12 @@
           </div>
           <div class="lp-metric__body">
             <div class="lp-metric__title">{{ m.title }}</div>
-            <div class="lp-metric__caption">{{ m.caption }}</div>
-            <div class="lp-metric__amount" :class="m.amountClass">{{ m.amount }}</div>
+            <div v-if="m.caption" class="lp-metric__caption">{{ m.caption }}</div>
+            <div
+              v-if="showMetricAmount(m)"
+              class="lp-metric__amount"
+              :class="m.amountClass"
+            >{{ m.amount }}</div>
           </div>
         </article>
       </div>
@@ -266,9 +269,6 @@
             <div class="okx-stats-grid">
               <section class="lp-card okx-stats-card">
                 <div class="lp-card-kicker">每日交易次数</div>
-                <div class="lp-card-hint">
-                  按平仓日统计：盈利 / 亏损次数 · 点击柱子跳转交易记录
-                </div>
                 <div
                   ref="dailyCountChartRef"
                   class="okx-stats-chart okx-stats-chart--clickable"
@@ -276,24 +276,7 @@
               </section>
               <section class="lp-card okx-stats-card">
                 <div class="lp-card-kicker">当月每天盈亏</div>
-                <div class="lp-card-hint">
-                  {{ monthlyPnlMonthLabel }} · 按平仓日合计已实现净盈亏
-                </div>
                 <div ref="pnlRatioChartRef" class="okx-stats-chart"></div>
-              </section>
-              <section class="lp-card okx-stats-card okx-stats-card--wide">
-                <div class="lp-card-kicker">多空胜率</div>
-                <div class="lp-card-hint">多单 / 空单各自胜负笔数占比</div>
-                <div class="okx-stats-dual-pie">
-                  <div class="okx-stats-dual-pie__item">
-                    <div class="okx-stats-dual-pie__label">多单胜率</div>
-                    <div ref="longWinChartRef" class="okx-stats-chart okx-stats-chart--half"></div>
-                  </div>
-                  <div class="okx-stats-dual-pie__item">
-                    <div class="okx-stats-dual-pie__label">空单胜率</div>
-                    <div ref="shortWinChartRef" class="okx-stats-chart okx-stats-chart--half"></div>
-                  </div>
-                </div>
               </section>
             </div>
           </div>
@@ -491,7 +474,7 @@
                     <OverflowTip :content="row.closeTime ? formatTime(row.closeTime) : '—'" />
                   </template>
                 </el-table-column>
-                <el-table-column label="操作" width="88" fixed="right">
+                <el-table-column label="操作" width="96" fixed="right">
                   <template #default="{ row }">
                     <el-button
                       v-if="row.status === 'OPEN'"
@@ -503,6 +486,18 @@
                       @click.stop="manualCloseOpen(row)"
                     >
                       平仓
+                    </el-button>
+                    <el-button
+                      v-else-if="isLocalMonitoredRow(row)"
+                      type="danger"
+                      link
+                      size="small"
+                      :loading="isClearingOne(row)"
+                      :disabled="isClearingOne(row) || clearingLocal"
+                      title="只清除这一条本地监控，不会撤交易所单"
+                      @click.stop="clearOneLocalMonitored(row)"
+                    >
+                      清除
                     </el-button>
                     <span v-else class="pnl-cell pnl-cell--muted">—</span>
                   </template>
@@ -785,8 +780,6 @@
       :error="scanError"
       :allow-universe-edit="true"
       @refresh="loadScanLog"
-      @opened="onScanOpened"
-      @closed="onScanClosed"
     />
   </div>
 </template>
@@ -934,6 +927,8 @@ type LocalOrderRow = {
   onExchange?: boolean;
   localHoldReason?: string | null;
   leverage?: unknown;
+  clOrdId?: unknown;
+  signalMs?: number | null;
 };
 
 const LOCAL_ORDER_TYPE = 'PAPER_NCY15_SHARE100_LOCAL';
@@ -950,8 +945,6 @@ const localOrdersEpoch = ref(0);
 const equityChartRef = ref<HTMLElement | null>(null);
 const dailyCountChartRef = ref<HTMLElement | null>(null);
 const pnlRatioChartRef = ref<HTMLElement | null>(null);
-const longWinChartRef = ref<HTMLElement | null>(null);
-const shortWinChartRef = ref<HTMLElement | null>(null);
 
 let equityChart: ECharts | null = null;
 let equityChartRo: ResizeObserver | null = null;
@@ -963,8 +956,6 @@ function bindEquityChartResize() {
 }
 let dailyCountChart: ECharts | null = null;
 let pnlRatioChart: ECharts | null = null;
-let longWinChart: ECharts | null = null;
-let shortWinChart: ECharts | null = null;
 
 function defaultClosedRange(): [string, string] {
   const end = dayjs().format('YYYY-MM-DD');
@@ -977,6 +968,7 @@ const closedDateRange = ref<[string, string]>(defaultClosedRange());
 const starting = ref(false);
 const stopping = ref(false);
 const autoStartSaving = ref(false);
+const clearingLocal = ref(false);
 
 const overview = reactive<AccountOverview>({
   opens: [],
@@ -1318,6 +1310,8 @@ const pendingLocalRows = computed<LocalOrderRow[]>(() =>
     closeTime: null,
     windowEnd: row.windowEnd,
     exchangeOrdId: row.exchOrdId,
+    clOrdId: row.clOrdId,
+    signalMs: parseOptionalNum(row.signalMs),
     onExchange: row.onExchange === true || String(row.exchOrdId ?? '').trim() !== '',
     localHoldReason: row.localHoldReason != null && String(row.localHoldReason).trim() !== ''
       ? String(row.localHoldReason).trim()
@@ -1404,6 +1398,17 @@ const localOrdersTableWrapRef = ref<HTMLElement | null>(null);
 const localOrdersTableMaxHeight = ref(520);
 let localOrdersTableRo: ResizeObserver | null = null;
 
+function syncLocalOrderOpsBackdrop() {
+  const root = localOrdersTableWrapRef.value;
+  if (!root) return;
+  const nodes = root.querySelectorAll<HTMLElement>('.el-table__fixed-right, .el-table__fixed-right-patch');
+  nodes.forEach((el) => {
+    const r = el.getBoundingClientRect();
+    el.style.setProperty('--ops-left', `${Math.round(r.left)}px`);
+    el.style.setProperty('--ops-top', `${Math.round(r.top)}px`);
+  });
+}
+
 function bindLocalOrdersTableHeight() {
   localOrdersTableRo?.disconnect();
   localOrdersTableRo = null;
@@ -1412,6 +1417,7 @@ function bindLocalOrdersTableHeight() {
   const apply = () => {
     const h = Math.floor(el.clientHeight);
     if (h > 80) localOrdersTableMaxHeight.value = h;
+    syncLocalOrderOpsBackdrop();
   };
   localOrdersTableRo = new ResizeObserver(apply);
   localOrdersTableRo.observe(el);
@@ -1525,18 +1531,26 @@ const occupancyPendingCount = computed(() =>
 
 const occupancyUsed = computed(() => positionSummary.value.count + occupancyPendingCount.value);
 
-const occupancyTicks = computed(() => {
+type OccupancyTick = {
+  kind: 'open' | 'pending' | 'off';
+  row?: LocalOrderRow;
+};
+
+const occupancyTicks = computed((): OccupancyTick[] => {
   const max = Math.max(1, liveMaxOpen.value);
-  const opens = Math.max(0, Math.min(max, positionSummary.value.count));
-  const pending = Math.max(0, Math.min(max - opens, occupancyPendingCount.value));
-  return Array.from({ length: max }, (_, i) => {
-    if (i < opens) return 'open' as const;
-    if (i < opens + pending) return 'pending' as const;
-    return 'off' as const;
-  });
+  const opens = openLocalRows.value.slice(0, max);
+  const pending = pendingLocalRows.value
+    .filter((r) => countsTowardLiveMaxOpen(r))
+    .slice(0, Math.max(0, max - opens.length));
+  const ticks: OccupancyTick[] = [
+    ...opens.map((row) => ({ kind: 'open' as const, row })),
+    ...pending.map((row) => ({ kind: 'pending' as const, row })),
+  ];
+  while (ticks.length < max) ticks.push({ kind: 'off' });
+  return ticks;
 });
 
-const occupancyTickCols = computed(() => Math.max(1, Math.ceil(occupancyTicks.value.length / 2)));
+const occupancyTickCols = computed(() => 4);
 
 type GlassMetric = {
   key: string;
@@ -1573,7 +1587,7 @@ const glassMetrics = computed<GlassMetric[]>(() => {
       key: 'win',
       title: '胜率',
       caption: `样本 ${stats.total}`,
-      amount: stats.winRateText,
+      amount: '',
       percentText: fmtPct(winPct),
       ring: donutRing(winPct, '#2EAE96', track),
       tone: 'teal',
@@ -1582,7 +1596,7 @@ const glassMetrics = computed<GlassMetric[]>(() => {
       key: 'long',
       title: '多单胜率',
       caption: `多单 ${side.longTotal}`,
-      amount: longPct == null ? '—' : `${longPct.toFixed(1)}%`,
+      amount: '',
       percentText: fmtPct(longPct),
       ring: donutRing(longPct, '#3FBFAB', track),
       tone: 'teal',
@@ -1591,7 +1605,7 @@ const glassMetrics = computed<GlassMetric[]>(() => {
       key: 'short',
       title: '空单胜率',
       caption: `空单 ${side.shortTotal}`,
-      amount: shortPct == null ? '—' : `${shortPct.toFixed(1)}%`,
+      amount: '',
       percentText: fmtPct(shortPct),
       ring: donutRing(shortPct, '#1F7A6C', track),
       tone: 'teal',
@@ -1599,7 +1613,7 @@ const glassMetrics = computed<GlassMetric[]>(() => {
     {
       key: 'cash',
       title: '现金占比',
-      caption: '可用现金 / 账面权益',
+      caption: '',
       amount: formatMoney(cash),
       percentText: fmtPct(cashPct),
       ring: donutRing(cashPct, '#5BB8A8', track),
@@ -1608,6 +1622,38 @@ const glassMetrics = computed<GlassMetric[]>(() => {
   ];
 });
 
+function hasChineseText(s: string): boolean {
+  return /[\u4e00-\u9fff]/.test(s);
+}
+
+/** 只展示中文状态说明；扫描心跳等英文 lastEvent / lastError 不进「状态与控制」。 */
+const controlStatusNote = computed(() => {
+  const err = String(overview.lastError || '').trim();
+  if (err && hasChineseText(err)) return err;
+  if (overview.breakerTripped) {
+    const reason = String(overview.breakerReason || '').trim();
+    return '日亏损熔断已触发' + (reason ? '：' + reason : '');
+  }
+  const ev = String(overview.lastEvent || '').trim();
+  if (ev && ev !== 'ok' && hasChineseText(ev)) return ev;
+  return '';
+});
+
+const controlStatusNoteIsError = computed(() => {
+  const err = String(overview.lastError || '').trim();
+  if (err && hasChineseText(err)) return true;
+  return !!overview.breakerTripped;
+});
+
+/** 圈里已有百分比时，不再在下方重复渲染 0.0% 这类百分比；现金等非百分比数值保留。 */
+function showMetricAmount(m: { amount?: string; percentText?: string }): boolean {
+  const a = String(m.amount || '').trim();
+  if (!a || a === '—') return false;
+  const looksPct = /%\s*$/.test(a) || /^-?\d+(\.\d+)?%$/.test(a);
+  const holeHasPct = /%/.test(String(m.percentText || '')) || String(m.percentText || '').trim() === '—';
+  if (looksPct && holeHasPct) return false;
+  return true;
+}
 
 watch(
   () => sortedLocalOrders.value.length,
@@ -1711,29 +1757,35 @@ async function manualCloseOpen(row: LocalOrderRow) {
   }
 }
 
-async function loadOverview(opts?: { refresh?: boolean }) {
+async function loadOverview(opts?: { refresh?: boolean; includeClosed?: boolean }) {
+  const includeClosed = opts?.includeClosed !== false;
   const range = closedDateRange.value;
   const startTime =
     Array.isArray(range) && range[0] ? range[0] : dayjs().startOf('month').format('YYYY-MM-DD');
   const endTime = Array.isArray(range) && range[1] ? range[1] : dayjs().format('YYYY-MM-DD');
   const res = await post<{ data: AccountOverview }>({
     url: '/okx/okxShare100LiveOverview',
-    data: { startTime, endTime, refresh: !!opts?.refresh },
+    data: { startTime, endTime, refresh: !!opts?.refresh, includeClosed },
     timeout: opts?.refresh ? 25_000 : 15_000,
   });
   const data = (res as any)?.data ?? {};
   const opens = Array.isArray(data.opens) ? data.opens : [];
   const pending = Array.isArray(data.pending) ? data.pending : [];
-  const localClosed = Array.isArray(data.localClosedOrders) ? data.localClosedOrders : [];
+  const { localClosedOrders: _ignoredClosed, ...rest } = data;
+  const localClosed = includeClosed
+    ? (Array.isArray(data.localClosedOrders) ? data.localClosedOrders : [])
+    : (Array.isArray(overview.localClosedOrders) ? overview.localClosedOrders : closedOrders.value);
   Object.assign(overview, {
-    ...data,
+    ...rest,
     opens: [...opens],
     pending: [...pending],
     localClosedOrders: [...localClosed],
     klines: data.klines ?? { symbols: [] },
   });
-  closedOrders.value = [...localClosed];
-  localOrdersEpoch.value += 1;
+  if (includeClosed) {
+    closedOrders.value = [...localClosed];
+    localOrdersEpoch.value += 1;
+  }
   if (data.ok === false && data.msg) {
     ElMessage.warning(String(data.msg));
   }
@@ -1853,6 +1905,129 @@ async function startLive() {
   }
 }
 
+function isLocalMonitoredRow(row: LocalOrderRow): boolean {
+  return statusText(row) === '本地监控';
+}
+
+function localMonitoredKey(row: LocalOrderRow): string {
+  const inst = String(row.instId ?? '').trim();
+  const sleeve = String(row.sleeve ?? '').trim();
+  const signal = row.signalMs != null ? String(row.signalMs) : String(row.openTime ?? '');
+  const exch = String(row.exchangeOrdId ?? '').trim();
+  const cl = String(row.clOrdId ?? '').trim();
+  return [inst, sleeve, signal, exch, cl].join('|');
+}
+
+function pendingSignalMsOf(row: LocalOrderRow): number | null {
+  if (row.signalMs != null && Number.isFinite(row.signalMs)) return row.signalMs;
+  const raw = row.openTime;
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  const t = Date.parse(String(raw ?? ''));
+  return Number.isFinite(t) ? t : null;
+}
+
+const clearingLocalOneKey = ref('');
+
+function isClearingOne(row: LocalOrderRow): boolean {
+  const key = localMonitoredKey(row);
+  return !!key && clearingLocalOneKey.value === key;
+}
+
+async function clearLocalMonitored() {
+  if (clearingLocal.value) return;
+  try {
+    await ElMessageBox.confirm(
+      '只清除状态为「本地监控」的挂单（尚未挂到交易所的），不会清除「持仓中」或「挂单中」，不会撤掉或平掉交易所里的仓位和挂单，也不会删除已平仓历史或扫描名单。确认清除？',
+      '清除本地监控订单',
+      {
+        type: 'warning',
+        confirmButtonText: '确认清除本地监控',
+        cancelButtonText: '取消',
+        confirmButtonClass: 'el-button--danger',
+      },
+    );
+  } catch {
+    return;
+  }
+  clearingLocal.value = true;
+  try {
+    const res = await post<{ data?: any; result?: boolean; msg?: string }>({
+      url: '/okx/okxShare100LiveClearLocalMonitored',
+      data: { confirm: true },
+      skipErrorNotify: true,
+    });
+    const data = (res as any)?.data ?? res;
+    if ((res as any)?.result === false) {
+      ElMessage.error(String((res as any)?.msg || data?.message || '清除失败'));
+      return;
+    }
+    const opens = Number(data?.releasedOpens ?? 0);
+    const pendings = Number(data?.clearedPendings ?? 0);
+    ElMessage.success(
+      data?.note
+        || `已清除本地监控挂单 ${pendings} 笔。持仓中和挂单中未改动，交易所仓位和挂单也未改动。`,
+    );
+    await refreshAll({ refresh: false, blockPage: true, includeClosed: true });
+  } catch (e: any) {
+    ElMessage.error(e?.message || '清除本地监控订单失败');
+  } finally {
+    clearingLocal.value = false;
+  }
+}
+
+async function clearOneLocalMonitored(row: LocalOrderRow) {
+  if (!isLocalMonitoredRow(row) || clearingLocal.value) return;
+  const key = localMonitoredKey(row);
+  if (!key || clearingLocalOneKey.value) return;
+  const inst = String(row.instId ?? '').trim();
+  if (!inst) {
+    ElMessage.error('缺少合约，无法清除这一条本地监控');
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      '只清除这一条本地监控，不会撤掉或平掉交易所里的仓位和挂单，也不会清掉其它本地监控订单。被清除的本通道挂单（如有单号）会写入忽略列表，对账不会再纳入监控。确认清除？',
+      '清除这一条本地监控',
+      {
+        type: 'warning',
+        confirmButtonText: '确认清除这一条',
+        cancelButtonText: '取消',
+        confirmButtonClass: 'el-button--danger',
+      },
+    );
+  } catch {
+    return;
+  }
+  clearingLocalOneKey.value = key;
+  try {
+    const res = await post<{ data?: any; result?: boolean; msg?: string }>({
+      url: '/okx/okxShare100LiveClearOneLocalMonitored',
+      data: {
+        confirm: true,
+        instId: inst,
+        sleeve: String(row.sleeve ?? '').trim() || undefined,
+        signalMs: pendingSignalMsOf(row),
+        exchOrdId: String(row.exchangeOrdId ?? '').trim() || undefined,
+        clOrdId: String(row.clOrdId ?? '').trim() || undefined,
+      },
+      skipErrorNotify: true,
+    });
+    const data = (res as any)?.data ?? res;
+    if ((res as any)?.result === false) {
+      ElMessage.error(String((res as any)?.msg || data?.message || '清除失败'));
+      return;
+    }
+    ElMessage.success(
+      data?.note || `已清除 ${inst} 这一条本地监控。交易所仓位和挂单未改动。`,
+    );
+    await refreshAll({ refresh: false, blockPage: true, includeClosed: true });
+  } catch (e: any) {
+    ElMessage.error(e?.message || '清除这一条本地监控失败');
+  } finally {
+    clearingLocalOneKey.value = '';
+  }
+}
+
 async function stopLive() {
   try {
     await ElMessageBox.confirm(
@@ -1877,17 +2052,22 @@ async function stopLive() {
 
 const pageReady = ref(false);
 
-/** 点击金额或查询：整页遮罩，只读当前账本、订单和曲线，不等交易所对账。 */
+/** 查询按钮：整页遮罩，只读当前账本、已平仓列表和曲线，不等交易所对账。 */
 function onManualRefresh() {
-  void refreshAll({ refresh: false, blockPage: true });
+  void refreshAll({ refresh: false, blockPage: true, includeClosed: true });
 }
 
-async function refreshAll(opts?: { refresh?: boolean; blockPage?: boolean }) {
+/** 点击金额：刷新权益/持仓/挂单展示，不整表同步订单，已平仓列表保持不变。 */
+function onAmountRefresh() {
+  void refreshAll({ refresh: false, blockPage: true, includeClosed: false });
+}
+
+async function refreshAll(opts?: { refresh?: boolean; blockPage?: boolean; includeClosed?: boolean }) {
   const blockPage = opts?.blockPage !== false;
   if (blockPage) loading.value = true;
   try {
     await Promise.all([
-      loadOverview({ refresh: !!opts?.refresh }),
+      loadOverview({ refresh: !!opts?.refresh, includeClosed: opts?.includeClosed }),
       loadMarketTrend(),
       loadEquitySnaps(),
     ]);
@@ -2054,38 +2234,6 @@ function emptyGraphic(text = '暂无数据') {
   ];
 }
 
-function pieWinRateOption(
-  data: Array<{ name: string; value: number }>,
-  total: number,
-  wins: number,
-  emptyText: string,
-) {
-  const rate = total === 0 ? '—' : `${((wins / total) * 100).toFixed(1)}%`;
-  return {
-    tooltip: { trigger: 'item' as const },
-    color: ['#3FBFAB', '#EE7C68'],
-    title: {
-      text: rate,
-      left: 'center',
-      top: '40%',
-      textStyle: { fontSize: 16, fontWeight: 600, color: '#3A2C24' },
-      subtext: total ? `${wins}/${total}` : '',
-      subtextStyle: { fontSize: 11, color: '#909399' },
-    },
-    series: [
-      {
-        type: 'pie' as const,
-        radius: ['46%', '72%'],
-        center: ['50%', '48%'],
-        data,
-        label: { show: false },
-        emphasis: { label: { show: true, formatter: '{b}: {c}' } },
-      },
-    ],
-    graphic: data.length ? [] : emptyGraphic(emptyText),
-  };
-}
-
 function ensureStatsCharts() {
   if (dailyCountChartRef.value && !dailyCountChart) {
     dailyCountChart = echarts.init(dailyCountChartRef.value);
@@ -2093,12 +2241,6 @@ function ensureStatsCharts() {
   }
   if (pnlRatioChartRef.value && !pnlRatioChart) {
     pnlRatioChart = echarts.init(pnlRatioChartRef.value);
-  }
-  if (longWinChartRef.value && !longWinChart) {
-    longWinChart = echarts.init(longWinChartRef.value);
-  }
-  if (shortWinChartRef.value && !shortWinChart) {
-    shortWinChart = echarts.init(shortWinChartRef.value);
   }
 }
 
@@ -2133,6 +2275,15 @@ function renderHeroEquityChart() {
         textStyle: { color: '#3A2C24' },
       },
       grid: { left: 44, right: 12, top: 16, bottom: 28 },
+      dataZoom: [
+        {
+          type: 'inside',
+          zoomOnMouseWheel: true,
+          moveOnMouseMove: true,
+          moveOnMouseWheel: false,
+          preventDefaultMouseMove: true,
+        },
+      ],
       xAxis: {
         type: 'category',
         data: labels,
@@ -2260,22 +2411,10 @@ function renderStatsCharts() {
     { notMerge: true },
   );
 
-  const sideWins = buildSideWinPies();
-  longWinChart?.setOption(
-    pieWinRateOption(sideWins.long, sideWins.longTotal, sideWins.longWin, '暂无多单'),
-    { notMerge: true },
-  );
-  shortWinChart?.setOption(
-    pieWinRateOption(sideWins.short, sideWins.shortTotal, sideWins.shortWin, '暂无空单'),
-    { notMerge: true },
-  );
-
   nextTick(() => {
     equityChart?.resize();
     dailyCountChart?.resize();
     pnlRatioChart?.resize();
-    longWinChart?.resize();
-    shortWinChart?.resize();
   });
 }
 
@@ -2288,13 +2427,9 @@ function disposeStatsCharts() {
   equityChart?.dispose();
   dailyCountChart?.dispose();
   pnlRatioChart?.dispose();
-  longWinChart?.dispose();
-  shortWinChart?.dispose();
   equityChart = null;
   dailyCountChart = null;
   pnlRatioChart = null;
-  longWinChart = null;
-  shortWinChart = null;
 }
 
 function onStatsResize() {
@@ -2302,14 +2437,13 @@ function onStatsResize() {
   if (activeTab.value !== 'stats') return;
   dailyCountChart?.resize();
   pnlRatioChart?.resize();
-  longWinChart?.resize();
-  shortWinChart?.resize();
 }
 
 watch(activeTab, async (tab) => {
   await nextTick();
   if (tab === 'localOrders') {
     bindLocalOrdersTableHeight();
+    requestAnimationFrame(() => syncLocalOrderOpsBackdrop());
     return;
   }
   renderStatsCharts();
@@ -2330,6 +2464,15 @@ watch(
 watch(filterInstId, () => {
   localPage.current = 1;
 });
+
+watch(
+  pagedLocalOrders,
+  async () => {
+    if (activeTab.value !== 'localOrders') return;
+    await nextTick();
+    requestAnimationFrame(() => syncLocalOrderOpsBackdrop());
+  },
+);
 
 watch(closedInstOptions, (opts) => {
   if (filterInstId.value && !opts.includes(filterInstId.value)) {
@@ -3206,7 +3349,6 @@ const scanVisible = ref(false);
 const scanLoading = ref(false);
 const scanError = ref('');
 const scanData = ref<ScanPayload | null>(null);
-let scanTimer: ReturnType<typeof setInterval> | null = null;
 
 
 function authHeaders(): HeadersInit {
@@ -3252,21 +3394,6 @@ function openScanDialog() {
   void loadScanLog();
 }
 
-function onScanOpened() {
-  if (scanTimer) clearInterval(scanTimer);
-  scanTimer = setInterval(() => {
-    if (scanVisible.value) void loadScanLog();
-  }, 30000);
-}
-
-function onScanClosed() {
-  if (scanTimer) {
-    clearInterval(scanTimer);
-    scanTimer = null;
-  }
-}
-
-
 onMounted(() => {
   void refreshAll({ refresh: false, blockPage: true });
   window.addEventListener('resize', onStatsResize);
@@ -3276,10 +3403,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', onStatsResize);
   disposeStatsCharts();
   disposeOverviewCharts();
-  if (scanTimer) {
-    clearInterval(scanTimer);
-    scanTimer = null;
-  }
 });
 </script>
 
@@ -3400,7 +3523,63 @@ onBeforeUnmount(() => {
 
 .okx-account-page .lp-seg {
   margin-top: 8px;
-  grid-template-rows: repeat(2, 14px);
+  width: 100%;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: unset;
+  grid-auto-rows: auto;
+  grid-auto-flow: row;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.okx-account-page .lp-seg__cell {
+  display: flex;
+  min-width: 0;
+}
+
+.okx-account-page .lp-seg__tick {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 26px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 8px;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: default;
+  box-sizing: border-box;
+}
+
+.okx-account-page .lp-seg__sym {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  color: #fff;
+}
+
+.okx-account-page .lp-seg__tick.is-clickable {
+  cursor: pointer;
+}
+
+.okx-account-page .lp-seg__tick:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.okx-account-page .lp-seg__tick.is-clickable:hover {
+  filter: brightness(1.06);
+}
+
+.okx-account-page .lp-seg__tick.is-clickable:focus-visible {
+  outline: 2px solid rgba(46, 143, 124, 0.55);
+  outline-offset: 1px;
 }
 
 .okx-account-page .lp-equity-actions {
@@ -3771,6 +3950,43 @@ onBeforeUnmount(() => {
 :deep(.el-table .row-loss > td.el-table__cell) {
   background: color-mix(in srgb, var(--okx-fall) 6%, transparent) !important;
 }
+
+/* 本地订单固定「操作」列：底层不透明（暖底 + 与页面对齐的壁纸并做同样的毛玻璃），
+   单元格不再单独上色，沿用整表表头 / 斑马纹 / 悬停 / 盈亏行规则，同行颜色一致且横向滚动不透字。
+   --ops-left/--ops-top 由 syncLocalOrderOpsBackdrop 写入，让壁纸与 #app::before 对齐。 */
+.okx-account-table-wrap :deep(.el-table__fixed-right),
+.okx-account-table-wrap :deep(.el-table__fixed-right-patch) {
+  background-color: var(--lp-warm-fallback, #e8d0b4) !important;
+  background-image: none !important;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.okx-account-table-wrap :deep(.el-table__fixed-right)::before,
+.okx-account-table-wrap :deep(.el-table__fixed-right-patch)::before {
+  content: "";
+  position: absolute;
+  left: calc(-1 * var(--ops-left, 0px));
+  top: calc(-1 * var(--ops-top, 0px));
+  width: 100vw;
+  height: 100vh;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(255, 244, 230, 0.16) 0%, rgba(232, 196, 160, 0.10) 100%),
+    url('@/assets/images/warm-interior.jpg') center / cover no-repeat;
+  filter: blur(28px) saturate(1.25);
+}
+
+.okx-account-table-wrap :deep(.el-table__fixed-right)::after,
+.okx-account-table-wrap :deep(.el-table__fixed-right-patch)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--lp-glass-shell, rgba(255, 250, 245, 0.46));
+}
 </style>
 
 <style lang="less" scoped>
@@ -4026,4 +4242,452 @@ onBeforeUnmount(() => {
 }
 
 
+
+/* 持仓占用胶囊与控制按钮不要被上排 flex 压缩裁切 */
+.okx-account-page .lp-seg,
+.okx-account-page .lp-seg-caption,
+.okx-account-page .lp-equity-actions {
+  flex-shrink: 0;
+}
+
+.okx-account-page .lp-card--controls {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: visible;
+}
+
+.okx-account-page .lp-ctrl-actions {
+  flex-shrink: 0;
+  margin-top: auto;
+  padding-top: 14px;
+}
+
+/*
+ * 交易统计排版（t72）
+ * 1) 整页先按视口百分比切成三带：上排 / 中间指标 / 下排图表，
+ *    高度 = calc(100vh - 顶栏 64px - 主区上下各 12px)，再 max-height:100%。
+ * 2) 每个面板内部再用百分比 + calc 算内边距、标题区和内容区，
+ *    不再堆死像素把内容挤扁或裁掉。
+ * 圆环保持 flex: 0 0 auto，不压瘫。
+ */
+.okx-account-page.is-stats {
+  --okx-app-header: 64px;
+  --okx-frame-gap: 12px;
+  --okx-band-gap: 0.8%;
+  --okx-band-top: 37%;
+  --okx-band-metrics: 21%;
+  --okx-band-lower: 42%;
+  height: calc(100vh - var(--okx-app-header) - (3 * var(--okx-frame-gap)));
+  max-height: 100%;
+  overflow: hidden;
+  gap: var(--okx-band-gap);
+}
+
+/* 短屏略增上排比例，保证 3×4 持仓格 / 扫描信息 / 一键停止完整 */
+@media (max-height: 960px) {
+  .okx-account-page.is-stats {
+    --okx-band-top: 41.5%;
+    --okx-band-metrics: 22%;
+    --okx-band-lower: 36.5%;
+  }
+}
+
+@media (max-height: 800px) {
+  .okx-account-page.is-stats {
+    --okx-band-top: 44%;
+    --okx-band-metrics: 22%;
+    --okx-band-lower: 34%;
+  }
+}
+
+/* ===== 整体：三带按百分比分配 ===== */
+.okx-account-page.is-stats > .lp-glass-shell:not(.lp-glass-shell--lower):not(.okx-account-metrics) {
+  flex: 0 0 calc(var(--okx-band-top) - var(--okx-band-gap) * 0.35);
+  height: calc(var(--okx-band-top) - var(--okx-band-gap) * 0.35);
+  max-height: calc(var(--okx-band-top) - var(--okx-band-gap) * 0.35);
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: calc(0.8% + 4px) calc(1.1% + 6px) calc(0.6% + 4px);
+  box-sizing: border-box;
+}
+
+.okx-account-page.is-stats > .okx-account-metrics {
+  flex: 0 0 calc(var(--okx-band-metrics) - var(--okx-band-gap) * 0.3);
+  height: calc(var(--okx-band-metrics) - var(--okx-band-gap) * 0.3);
+  max-height: calc(var(--okx-band-metrics) - var(--okx-band-gap) * 0.3);
+  min-height: 0;
+  overflow: visible;
+  padding: calc(0.7% + 4px) calc(1.1% + 6px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+}
+
+.okx-account-page.is-stats > .lp-glass-shell--lower {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  padding: calc(0.6% + 4px) calc(1.1% + 6px) calc(0.5% + 3px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ===== 上排面板内部：标题区 auto，内容区吃满剩余 ===== */
+.okx-account-page.is-stats .okx-account-head {
+  flex: 0 0 auto;
+  margin-bottom: calc(0.6% + 2px);
+}
+
+.okx-account-page.is-stats .okx-account-head .lp-glass-head__title {
+  font-size: clamp(22px, 2.6vh, 28px);
+}
+
+.okx-account-page.is-stats .okx-account-dash,
+.okx-account-page.is-stats .lp-top-row {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: calc(100% - 3.2em);
+  overflow: hidden;
+}
+
+.okx-account-page.is-stats .okx-account-dash {
+  display: flex;
+  flex-direction: column;
+}
+
+.okx-account-page.is-stats .lp-top-row.lp-top-row--with-index,
+.okx-account-page.is-stats .lp-top-row--with-index .lp-top-row__main {
+  height: 100%;
+  min-height: 0;
+  gap: calc(0.7% + 4px);
+}
+
+.okx-account-page.is-stats .lp-top-row .lp-card {
+  display: flex;
+  flex-direction: column;
+  /* 上内边距用 vh，避免按卡片宽度算百分比导致标题贴顶 */
+  padding: max(12px, calc(1.4vh + 6px)) calc(3% + 6px) calc(1.2% + 4px);
+  min-height: 0;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.okx-account-page.is-stats .lp-top-row .lp-card-kicker {
+  flex: 0 0 auto;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lp-ink);
+  line-height: 1.2;
+}
+
+.okx-account-page.is-stats .lp-card--equity,
+.okx-account-page.is-stats .lp-card--controls {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.okx-account-page.is-stats .lp-card--chart,
+.okx-account-page.is-stats .lp-card--index-combined,
+.okx-account-page.is-stats .lp-hero-chart {
+  min-height: 0 !important;
+}
+
+.okx-account-page.is-stats .lp-hero-num,
+.okx-account-page.is-stats button.lp-hero-num {
+  flex: 0 0 auto;
+  font-size: clamp(26px, 3.2vh, 36px);
+  margin-top: max(6px, calc(0.7vh + 4px));
+}
+
+.okx-account-page.is-stats .lp-seg {
+  flex: 0 0 auto;
+  margin-top: calc(0.8% + 3px);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: unset;
+  grid-auto-rows: auto;
+  grid-auto-flow: row;
+}
+
+.okx-account-page.is-stats .lp-seg__tick {
+  height: clamp(22px, calc(2.1vh + 6px), 30px);
+  border-radius: 8px;
+}
+
+.okx-account-page.is-stats .lp-seg-caption {
+  flex: 0 0 auto;
+  margin-top: calc(0.4% + 2px);
+}
+
+.okx-account-page.is-stats .lp-equity-actions {
+  flex: 0 0 auto;
+  margin-top: auto;
+  padding-top: calc(0.7% + 3px);
+}
+
+.okx-account-page.is-stats .lp-card--index-combined {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+
+.okx-account-page.is-stats .lp-card--index-combined .lp-card-kicker {
+  cursor: default;
+}
+
+.okx-account-page.is-stats .lp-card--index-combined:focus-visible {
+  outline: 2px solid rgba(46, 143, 124, 0.55);
+  outline-offset: 2px;
+}
+
+.okx-account-page.is-stats .lp-index-num {
+  font-size: clamp(22px, 2.8vh, 32px);
+  margin-top: max(6px, calc(0.7vh + 4px));
+  margin-bottom: 0;
+  line-height: 1.1;
+}
+
+.okx-account-page.is-stats .lp-index-topvol-wrap {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  /* 行内边距已对齐控制区，这里只留很小衔接，避免指数和代币空出一截 */
+  margin-top: max(2px, calc(0.2vh + 1px));
+}
+
+.okx-account-page.is-stats .lp-index-topvol,
+.okx-account-page.is-stats .lp-index-topvol__row {
+  flex: 0 0 auto;
+}
+
+.okx-account-page.is-stats .lp-index-topvol {
+  gap: 0;
+}
+
+.okx-account-page.is-stats .lp-index-topvol__row {
+  align-items: center;
+  line-height: 1.25;
+  min-height: 0;
+  padding: max(8px, calc(0.9vh + 2px)) 0;
+  box-sizing: border-box;
+}
+
+.okx-account-page.is-stats .lp-card--chart {
+  min-height: 0;
+}
+
+.okx-account-page.is-stats .lp-hero-chart {
+  flex: 1 1 auto;
+  min-height: 0 !important;
+  height: calc(100% - 1.6em);
+  margin-top: max(6px, calc(0.7vh + 4px));
+}
+
+.okx-account-page.is-stats .lp-ctrl-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: max(6px, calc(0.7vh + 4px));
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  gap: 0;
+}
+
+.okx-account-page.is-stats .lp-ctrl-row {
+  flex: 1 1 auto;
+  min-height: max-content;
+  padding: max(8px, calc(0.9vh + 2px)) 0;
+  box-sizing: border-box;
+  align-items: center;
+}
+
+.okx-account-page.is-stats .lp-ctrl-row__text,
+.okx-account-page.is-stats .lp-ctrl-row__label {
+  display: flex;
+  align-items: center;
+  line-height: 1.2;
+  margin: 0;
+}
+
+.okx-account-page.is-stats .lp-ctrl-note {
+  flex: 0 0 auto;
+  margin-top: 0;
+  padding: max(6px, calc(0.6vh + 2px)) 0;
+}
+
+.okx-account-page.is-stats .lp-ctrl-actions {
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  min-height: max-content;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: stretch;
+  padding: max(8px, calc(0.9vh + 2px)) 0 0;
+  margin-top: 0;
+  box-sizing: border-box;
+}
+
+.okx-account-page.is-stats .lp-ctrl-actions .lp-pill-btn {
+  width: 100%;
+}
+
+/* ===== 中间指标：外壳按百分比，圆环不压瘫 ===== */
+.okx-account-page.is-stats .lp-metric-row {
+  flex: 1 1 auto;
+  margin-top: 0;
+  gap: calc(0.7% + 4px);
+  height: 100%;
+  min-height: 0;
+  align-items: stretch;
+}
+
+.okx-account-page.is-stats .lp-metric {
+  height: 100%;
+  min-height: 0;
+  padding: calc(2.2% + 4px) calc(1.4% + 6px) calc(1.6% + 4px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
+
+.okx-account-page.is-stats .lp-donut {
+  flex: 0 0 auto;
+  --okx-donut: clamp(64px, 9vh, 86px);
+  width: var(--okx-donut);
+  height: var(--okx-donut);
+}
+
+.okx-account-page.is-stats .lp-donut__hole {
+  width: 67.44%;
+  height: 67.44%;
+  font-size: clamp(13px, 1.7vh, 16px);
+}
+
+.okx-account-page.is-stats .lp-metric__body {
+  flex: 0 0 auto;
+  margin-top: calc(1.2% + 3px);
+}
+
+/* 现金金额与其他指标说明（如「样本 12」）同一档，不再用突出大号金额。 */
+.okx-account-page.is-stats .lp-metric__amount {
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--lp-muted);
+}
+
+/* ===== 下排图表：标题区 auto，绘图区 calc 吃满剩余 ===== */
+.okx-account-page.is-stats .okx-account-tab-body--stats {
+  height: 100%;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: calc(0.5% + 2px);
+}
+
+.okx-account-page.is-stats .okx-account-tab-head {
+  flex: 0 0 auto;
+  gap: calc(0.5% + 4px);
+}
+
+.okx-account-page.is-stats .okx-stats-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: calc(100% - 2em);
+  gap: calc(0.7% + 4px);
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.okx-account-page.is-stats .okx-stats-card {
+  padding: calc(1.6% + 4px) calc(2.2% + 6px) calc(1.2% + 4px);
+  box-sizing: border-box;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.okx-account-page.is-stats .okx-stats-card .lp-card-kicker,
+.okx-account-page.is-stats .okx-stats-card .lp-card-hint {
+  flex: 0 0 auto;
+}
+
+.okx-account-page.is-stats .okx-stats-card .lp-card-hint,
+.okx-account-page.is-stats .okx-stats-card__hint {
+  margin-top: 0.3%;
+  margin-bottom: 0.4%;
+  line-height: 1.25;
+}
+
+.okx-account-page.is-stats .okx-stats-chart,
+.okx-account-page.is-stats .okx-stats-dual-pie {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: calc(100% - 1.6em);
+  margin-top: 0.4%;
+}
+
+.okx-account-page.is-stats .okx-stats-chart--half {
+  height: auto;
+}
+
+.okx-clear-local-btn {
+  flex-shrink: 0;
+}
+
+/* 短屏：下排两图一行均分宽度，避免 2×2 把每张图裁得过扁。 */
+@media (max-height: 960px) {
+  .okx-account-page.is-stats .okx-stats-grid {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .okx-account-page.is-stats .okx-stats-card .lp-card-hint,
+  .okx-account-page.is-stats .okx-stats-card__hint {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (max-height: 960px) {
+  .okx-account-page.is-stats .lp-metric {
+    padding: calc(1.1% + 3px) calc(1.2% + 5px) calc(0.9% + 3px);
+  }
+
+  .okx-account-page.is-stats .lp-metric__body {
+    margin-top: calc(0.7% + 2px);
+  }
+}
+
+@media (max-height: 800px) {
+  .okx-account-page.is-stats .okx-account-tab-head {
+    gap: 6px;
+  }
+
+  .okx-account-page.is-stats .lp-metric {
+    padding: calc(0.8% + 2px) calc(1% + 4px) calc(0.7% + 2px);
+  }
+}
 </style>
