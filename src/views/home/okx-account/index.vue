@@ -797,7 +797,7 @@
           正在设置止盈线，按住绿线上下拖动；松手不会改实盘，需点保存
         </span>
         <span v-else-if="chartStopDraggable || chartTpEditable" class="muted">
-          在图中右键可选「移动止损」或「设置止盈」，再拖动；保存按钮在移动中的线下方，确认后才会改账本和交易所。没有止损线时不能新增止损。
+          在图中右键可选「移动止损」「设置止盈」或「平仓」；移动后保存按钮在线下方，确认后才会改账本和交易所。没有止损线时不能新增止损。平仓会走与操作列相同的确认，取消不会下单。
         </span>
         <span v-else-if="chartOpenStopPrice != null" class="muted">图中直线为止损价</span>
         <el-button
@@ -884,6 +884,8 @@
           @save-stop="saveChartOpenStop"
           @save-take-profit="saveChartOpenTp"
           @save-entry="saveChartPendingLimit"
+          :close-position-enabled="chartCloseEnabled"
+          @close-position="onChartClosePosition"
           :detail="chartDetail"
           :chart-title="String(chartInstId || chartOrder?.instId || '')"
           show-bar-type-switcher
@@ -1878,6 +1880,12 @@ async function manualCloseOpen(row: LocalOrderRow) {
   }
 }
 
+function onChartClosePosition() {
+  const row = chartOrder.value;
+  if (!row) return;
+  void manualCloseOpen(row);
+}
+
 async function loadOverview(opts?: { refresh?: boolean; includeClosed?: boolean }) {
   const includeClosed = opts?.includeClosed !== false;
   const range = closedDateRange.value;
@@ -2730,6 +2738,9 @@ const chartOpenTpPrice = computed(() => {
   return Number.isFinite(n) && n > 0 ? n : null;
 });
 const chartTpEditable = computed(
+  () => chartSource.value === 'order' && chartOrder.value?.status === 'OPEN',
+);
+const chartCloseEnabled = computed(
   () => chartSource.value === 'order' && chartOrder.value?.status === 'OPEN',
 );
 const chartDisplayTpPrice = computed(() => {

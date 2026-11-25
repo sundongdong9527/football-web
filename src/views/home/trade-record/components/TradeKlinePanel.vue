@@ -225,6 +225,10 @@
             移动开仓价
           </button>
           <button v-if="stopMoveArmed || tpMoveArmed || entryMoveArmed" type="button" @click="disarmAllMoves()">退出移动</button>
+          <div v-if="closePositionEnabled" class="kline-panel__ctx-sep" />
+          <button v-if="closePositionEnabled" type="button" class="is-danger" @click="emitClosePosition">
+            平仓
+          </button>
         </div>
         <div
           v-for="z in srOverlayRects"
@@ -501,6 +505,8 @@ const props = withDefaults(
     entryMoveArmed?: boolean;
     entryDirty?: boolean;
     entrySaving?: boolean;
+    /** 仅「持仓中」开启：右键菜单可平仓；默认关，对照页和挂单/本地监控都不开启 */
+    closePositionEnabled?: boolean;
     /** 多/空，拖动时避免越过现价立即触发 */
     stopDragSide?: string | null;
     /** 当前价或有效触发价 */
@@ -549,6 +555,7 @@ const props = withDefaults(
     entryMoveArmed: false,
     entryDirty: false,
     entrySaving: false,
+    closePositionEnabled: false,
     stopDragSide: null,
     stopDragLimitPrice: null,
   },
@@ -695,6 +702,7 @@ const emit = defineEmits<{
   'entry-price-preview': [payload: { price: number; clamped: boolean }];
   'update:entryMoveArmed': [value: boolean];
   'save-entry': [];
+  'close-position': [];
   'update:barType': [value: ChartBarType];
   'update:selectedChartTime': [value: string | null];
   'update:drawSrMode': [value: DrawSrMode];
@@ -1538,7 +1546,13 @@ let lastContextOffset = { x: 0, y: 0 };
 const hasStopLine = computed(() => displayedStopPx() != null);
 const hasTpLine = computed(() => displayedTpPx() != null);
 const protectiveEditEnabled = computed(
-  () => !!(props.stopPriceDraggable || props.takeProfitEditable || props.entryPriceEditable),
+  () =>
+    !!(
+      props.stopPriceDraggable ||
+      props.takeProfitEditable ||
+      props.entryPriceEditable ||
+      props.closePositionEnabled
+    ),
 );
 let stopDragPointerId: number | null = null;
 let stopDragMoveRaf = 0;
@@ -2001,8 +2015,13 @@ function placeStopMoveMenu(offsetX: number, offsetY: number) {
   const h = wrap?.clientHeight ?? 240;
   stopMoveMenu.value = {
     x: Math.min(Math.max(8, offsetX), w - 160),
-    y: Math.min(Math.max(8, offsetY), h - 80),
+    y: Math.min(Math.max(8, offsetY), h - 160),
   };
+}
+
+function emitClosePosition() {
+  closeStopMoveMenu();
+  emit('close-position');
 }
 
 function onChartAreaContextMenu(e: MouseEvent) {
@@ -5618,6 +5637,14 @@ watch(
     &:disabled {
       opacity: 0.4;
       cursor: not-allowed;
+    }
+
+    &.is-danger {
+      color: #c23445;
+
+      &:hover:not(:disabled) {
+        background: #fdecee;
+      }
     }
   }
 }
