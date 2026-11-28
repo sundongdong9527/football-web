@@ -81,7 +81,7 @@
       </div>
     </header>
     <div class="kline-panel__body">
-      <div ref="chartWrapRef" class="kline-panel__chart-wrap">
+      <div ref="chartWrapRef" class="kline-panel__chart-wrap" @contextmenu="onChartAreaContextMenu">
         <div
           ref="chartRef"
           class="kline-panel__chart"
@@ -89,8 +89,147 @@
             'kline-panel__chart--with-vpr': showVolumePriceRatioChart,
             'kline-panel__chart--gestures': enableGestures,
             'kline-panel__chart--drawing': enableGestures && drawSrMode !== 'off',
+            'kline-panel__chart--stop-drag': stopPriceDraggable || takeProfitEditable || entryPriceEditable,
+            'kline-panel__chart--stop-armed': (stopPriceDraggable && stopMoveArmed) || (takeProfitEditable && tpMoveArmed) || (entryPriceEditable && entryMoveArmed),
           }"
         />
+        <div
+          v-for="z in positionZoneOverlays"
+          :key="z.id"
+          class="kline-panel__pos-zone"
+          :class="z.kind === 'profit' ? 'is-profit' : 'is-loss'"
+          :style="z.style"
+        >
+          <span v-if="z.label" class="kline-panel__pos-zone-label">{{ z.label }}</span>
+        </div>
+        <div
+          v-if="stopLineOverlay"
+          class="kline-panel__stop-line"
+          :class="{
+            'is-dragging': stopDragging,
+            'is-hover': stopLineHover,
+            'is-clamped': stopDragClamped,
+            'is-armed': stopMoveArmed,
+          }"
+          :style="stopLineOverlay.style"
+        >
+          <span class="kline-panel__stop-line-rule" />
+          <button
+            type="button"
+            class="kline-panel__stop-line-hit"
+            :title="stopLineOverlay.title"
+            @pointerdown.prevent.stop="onStopLinePointerDown"
+            @pointerenter="stopLineHover = true"
+            @pointerleave="onStopLinePointerLeave"
+            @contextmenu.prevent.stop="onProtectiveContextMenu"
+          />
+          <span class="kline-panel__stop-line-label">{{ stopLineOverlay.label }}</span>
+          <button
+            v-if="stopMoveArmed"
+            type="button"
+            class="kline-panel__line-save"
+            :class="{ 'is-flip': stopLineOverlay.flipSave }"
+            :disabled="!stopDirty || stopSaving"
+            :title="stopDirty ? '确认后才会写入账本和交易所保护单' : '止损价未改，无需保存'"
+            @pointerdown.stop
+            @pointerup.stop
+            @click.stop="emitSaveStop"
+          >
+            {{ stopSaving ? '保存中…' : '保存止损' }}
+          </button>
+        </div>
+        <div
+          v-if="tpLineOverlay"
+          class="kline-panel__stop-line kline-panel__tp-line"
+          :class="{
+            'is-dragging': tpDragging,
+            'is-hover': tpLineHover,
+            'is-clamped': tpDragClamped,
+            'is-armed': tpMoveArmed,
+          }"
+          :style="tpLineOverlay.style"
+        >
+          <span class="kline-panel__stop-line-rule" />
+          <button
+            type="button"
+            class="kline-panel__stop-line-hit"
+            :title="tpLineOverlay.title"
+            @pointerdown.prevent.stop="onTpLinePointerDown"
+            @pointerenter="tpLineHover = true"
+            @pointerleave="onTpLinePointerLeave"
+            @contextmenu.prevent.stop="onProtectiveContextMenu"
+          />
+          <span class="kline-panel__stop-line-label">{{ tpLineOverlay.label }}</span>
+          <button
+            v-if="tpMoveArmed"
+            type="button"
+            class="kline-panel__line-save kline-panel__line-save--tp"
+            :class="{ 'is-flip': tpLineOverlay.flipSave }"
+            :disabled="!tpDirty || tpSaving"
+            :title="tpDirty ? '确认后才会写入账本和交易所保护单' : '止盈价未改，无需保存'"
+            @pointerdown.stop
+            @pointerup.stop
+            @click.stop="emitSaveTp"
+          >
+            {{ tpSaving ? '保存中…' : '保存止盈' }}
+          </button>
+        </div>
+        <div
+          v-if="entryHitOverlay"
+          class="kline-panel__entry-hit"
+          :class="{
+            'is-dragging': entryDragging,
+            'is-hover': entryLineHover,
+            'is-clamped': entryDragClamped,
+            'is-armed': entryMoveArmed,
+          }"
+          :style="entryHitOverlay.style"
+        >
+          <button
+            type="button"
+            class="kline-panel__entry-hit-bar"
+            :title="entryHitOverlay.title"
+            @pointerdown.prevent.stop="onEntryLinePointerDown"
+            @pointerenter="entryLineHover = true"
+            @pointerleave="onEntryLinePointerLeave"
+            @contextmenu.prevent.stop="onProtectiveContextMenu"
+          />
+          <button
+            v-if="entryMoveArmed"
+            type="button"
+            class="kline-panel__line-save"
+            :class="{ 'is-flip': entryHitOverlay.flipSave }"
+            :disabled="!entryDirty || entrySaving"
+            :title="entryDirty ? '确认后才会改该笔交易所挂单限价' : '开仓价未改，无需保存'"
+            @pointerdown.stop
+            @pointerup.stop
+            @click.stop="emitSaveEntry"
+          >
+            {{ entrySaving ? '保存中…' : '保存开仓价' }}
+          </button>
+        </div>
+        <div
+          v-if="stopMoveMenu"
+          class="kline-panel__ctx kline-panel__ctx--stop"
+          :style="{ left: `${stopMoveMenu.x}px`, top: `${stopMoveMenu.y}px` }"
+          @pointerdown.stop
+          @contextmenu.prevent.stop
+        >
+          <button v-if="stopPriceDraggable && hasStopLine" type="button" @click="armStopMoveFromMenu">
+            移动止损线
+          </button>
+          <button v-if="takeProfitEditable" type="button" @click="armTpMoveFromMenu">
+            {{ hasTpLine ? '移动止盈线' : '设置止盈线' }}
+          </button>
+          <button v-if="entryPriceEditable && hasEntryLine" type="button" @click="armEntryMoveFromMenu">
+            移动开仓价
+          </button>
+          <button v-if="stopMoveArmed || tpMoveArmed || entryMoveArmed" type="button" @click="disarmAllMoves()">退出移动</button>
+          <div v-if="closePositionEnabled" class="kline-panel__ctx-sep" />
+          <button v-if="closePositionEnabled" type="button" class="is-danger" @click="emitClosePosition">
+            平仓
+          </button>
+        </div>
         <div
           v-for="z in srOverlayRects"
           :key="z.id"
@@ -209,6 +348,7 @@ const PEAK_MIX_LINE_COLOR = '#A888C8';
 const HIGH_SPREAD_PEAK_COLOR = '#e0a05a';
 const GUIDE_PRICE_LINE_COLOR = '#C9A227';
 const STOP_PRICE_LINE_COLOR = '#E05C4A';
+const TAKE_PROFIT_LINE_COLOR = '#2EAE96';
 /** 前端峰谷折线摆动窗口（左右各 N 根） */
 const PEAK_ZIGZAG_SWING = 3;
 /** 默认展示更宽区间，避免进入页面时K线过于放大 */
@@ -339,6 +479,38 @@ const props = withDefaults(
     /** 在 K 线上再画一条水平止损价位线（如持仓订单止损） */
     stopPrice?: number | string | null;
     stopPriceLabel?: string;
+    /** 仅持仓已有止损线时开启：可上下拖动该线；默认关，官方对照页不受影响 */
+    stopPriceDraggable?: boolean;
+    /** 由父页控制是否处于「移动止损」模式（右键进入） */
+    stopMoveArmed?: boolean;
+    /** 在 K 线上画一条水平止盈价位线 */
+    takeProfitPrice?: number | string | null;
+    takeProfitPriceLabel?: string;
+    /** 持仓曲线允许右键设置/移动止盈（默认可关，对照页不开启） */
+    takeProfitEditable?: boolean;
+    /** 由父页控制是否处于「设置/移动止盈」模式 */
+    tpMoveArmed?: boolean;
+    /** 持仓入场价（开仓均价）；对照页不传 */
+    entryPrice?: number | string | null;
+    /** 以入场价画红绿区与入场线；默认关，官方对照页不受影响 */
+    showPositionZones?: boolean;
+    /** 止损草稿相对已保存价有改动（线旁保存按钮） */
+    stopDirty?: boolean;
+    stopSaving?: boolean;
+    /** 止盈草稿相对已保存价有改动（线旁保存按钮） */
+    tpDirty?: boolean;
+    tpSaving?: boolean;
+    /** 仅「挂单中」开启：右键后可移动开仓限价；默认关，对照页和持仓中都不开启 */
+    entryPriceEditable?: boolean;
+    entryMoveArmed?: boolean;
+    entryDirty?: boolean;
+    entrySaving?: boolean;
+    /** 仅「持仓中」开启：右键菜单可平仓；默认关，对照页和挂单/本地监控都不开启 */
+    closePositionEnabled?: boolean;
+    /** 多/空，拖动时避免越过现价立即触发 */
+    stopDragSide?: string | null;
+    /** 当前价或有效触发价 */
+    stopDragLimitPrice?: number | string | null;
   }>(),
   {
     chartTitle: '',
@@ -367,6 +539,25 @@ const props = withDefaults(
     guidePriceLabel: '开仓价',
     stopPrice: null,
     stopPriceLabel: '止损',
+    stopPriceDraggable: false,
+    stopMoveArmed: false,
+    takeProfitPrice: null,
+    takeProfitPriceLabel: '止盈',
+    takeProfitEditable: false,
+    tpMoveArmed: false,
+    entryPrice: null,
+    showPositionZones: false,
+    stopDirty: false,
+    stopSaving: false,
+    tpDirty: false,
+    tpSaving: false,
+    entryPriceEditable: false,
+    entryMoveArmed: false,
+    entryDirty: false,
+    entrySaving: false,
+    closePositionEnabled: false,
+    stopDragSide: null,
+    stopDragLimitPrice: null,
   },
 );
 
@@ -502,6 +693,16 @@ function buildLegendSelected(): Record<string, boolean> {
 
 const emit = defineEmits<{
   analyze: [];
+  'stop-price-preview': [payload: { price: number; clamped: boolean }];
+  'update:stopMoveArmed': [value: boolean];
+  'take-profit-preview': [payload: { price: number; clamped: boolean }];
+  'update:tpMoveArmed': [value: boolean];
+  'save-stop': [];
+  'save-take-profit': [];
+  'entry-price-preview': [payload: { price: number; clamped: boolean }];
+  'update:entryMoveArmed': [value: boolean];
+  'save-entry': [];
+  'close-position': [];
   'update:barType': [value: ChartBarType];
   'update:selectedChartTime': [value: string | null];
   'update:drawSrMode': [value: DrawSrMode];
@@ -1127,8 +1328,9 @@ defineExpose({
   playAppendLoadAnimation,
 });
 
-/** 追加后走一轮 ECharts 入场动画（非视口平移） */
+/** 仅首次加载可走一轮 ECharts 入场动画；追加/重绘不再播 520ms。 */
 let pendingLoadAnimation = false;
+let klineEntered = false;
 
 function unwrapZoomPercent(raw: unknown, fallback: number): number {
   if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
@@ -1305,6 +1507,736 @@ function pixelToPrice(offsetY: number): number | null {
   } catch {
     return null;
   }
+}
+
+const draftStopPx = ref<number | null>(null);
+const stopDragging = ref(false);
+const stopLineHover = ref(false);
+const stopDragClamped = ref(false);
+const stopMoveArmedLocal = ref(false);
+const stopMoveArmed = computed({
+  get: () => (props.stopPriceDraggable ? stopMoveArmedLocal.value : false),
+  set: (v: boolean) => {
+    const next = !!v && !!props.stopPriceDraggable;
+    if (stopMoveArmedLocal.value === next) return;
+    stopMoveArmedLocal.value = next;
+    emit('update:stopMoveArmed', next);
+  },
+});
+const stopMoveMenu = ref<{ x: number; y: number } | null>(null);
+const draftTpPx = ref<number | null>(null);
+const tpDragging = ref(false);
+const tpLineHover = ref(false);
+const tpDragClamped = ref(false);
+const tpMoveArmedLocal = ref(false);
+const tpMoveArmed = computed({
+  get: () => (props.takeProfitEditable ? tpMoveArmedLocal.value : false),
+  set: (v: boolean) => {
+    const next = !!v && !!props.takeProfitEditable;
+    if (tpMoveArmedLocal.value === next) return;
+    tpMoveArmedLocal.value = next;
+    emit('update:tpMoveArmed', next);
+  },
+});
+let tpDragPointerId: number | null = null;
+let tpDragMoveRaf = 0;
+let tpDragLastY = 0;
+let lastContextPrice: number | null = null;
+let lastContextOffset = { x: 0, y: 0 };
+
+const hasStopLine = computed(() => displayedStopPx() != null);
+const hasTpLine = computed(() => displayedTpPx() != null);
+const protectiveEditEnabled = computed(
+  () =>
+    !!(
+      props.stopPriceDraggable ||
+      props.takeProfitEditable ||
+      props.entryPriceEditable ||
+      props.closePositionEnabled
+    ),
+);
+let stopDragPointerId: number | null = null;
+let stopDragMoveRaf = 0;
+let stopDragLastY = 0;
+
+function displayedStopPx(): number | null {
+  const draft = draftStopPx.value;
+  if (draft != null && Number.isFinite(draft)) return draft;
+  return normalizeNumber(props.stopPrice);
+}
+
+function clampDragStopPrice(raw: number): { price: number; clamped: boolean } {
+  if (!Number.isFinite(raw) || raw <= 0) return { price: raw, clamped: true };
+  const limit = normalizeNumber(props.stopDragLimitPrice);
+  const side = String(props.stopDragSide || '').trim().toUpperCase();
+  if (limit == null || !(limit > 0)) return { price: raw, clamped: false };
+  const isShort = side === 'SHORT' || side === 'SELL';
+  const tick = Math.max(Math.abs(limit) * 1e-6, 1e-8);
+  if (isShort) {
+    if (raw <= limit) return { price: limit + tick, clamped: true };
+    return { price: raw, clamped: false };
+  }
+  if (raw >= limit) return { price: limit - tick, clamped: true };
+  return { price: raw, clamped: false };
+}
+
+function syncDraftStopFromProp() {
+  if (stopDragging.value) return;
+  draftStopPx.value = normalizeNumber(props.stopPrice);
+  stopDragClamped.value = false;
+}
+
+function displayedTpPx(): number | null {
+  const draft = draftTpPx.value;
+  if (draft != null && Number.isFinite(draft)) return draft;
+  return normalizeNumber(props.takeProfitPrice);
+}
+
+function clampDragTpPrice(raw: number): { price: number; clamped: boolean } {
+  if (!Number.isFinite(raw) || raw <= 0) return { price: raw, clamped: true };
+  const limit = normalizeNumber(props.stopDragLimitPrice);
+  const side = String(props.stopDragSide || '').trim().toUpperCase();
+  if (limit == null || !(limit > 0)) return { price: raw, clamped: false };
+  const isShort = side === 'SHORT' || side === 'SELL';
+  const tick = Math.max(Math.abs(limit) * 1e-6, 1e-8);
+  if (isShort) {
+    if (raw >= limit) return { price: limit - tick, clamped: true };
+    return { price: raw, clamped: false };
+  }
+  if (raw <= limit) return { price: limit + tick, clamped: true };
+  return { price: raw, clamped: false };
+}
+
+function defaultTpPrice(): number | null {
+  if (lastContextPrice != null && lastContextPrice > 0) {
+    return clampDragTpPrice(lastContextPrice).price;
+  }
+  const limit = normalizeNumber(props.stopDragLimitPrice);
+  const side = String(props.stopDragSide || '').trim().toUpperCase();
+  if (limit == null || !(limit > 0)) return null;
+  const isShort = side === 'SHORT' || side === 'SELL';
+  return clampDragTpPrice(isShort ? limit * 0.99 : limit * 1.01).price;
+}
+
+function syncDraftTpFromProp() {
+  if (tpDragging.value) return;
+  draftTpPx.value = normalizeNumber(props.takeProfitPrice);
+  tpDragClamped.value = false;
+}
+
+const stopLineOverlay = computed(() => {
+  if (!props.stopPriceDraggable) return null;
+  const px = displayedStopPx();
+  if (px == null) return null;
+  const y = priceToPixelY(px);
+  if (y == null || !plotRect.value?.width) return null;
+  const labelName = String(props.stopPriceLabel || '止损').trim() || '止损';
+  return {
+    style: {
+      left: `${plotRect.value.left}px`,
+      width: `${plotRect.value.width}px`,
+      top: `${y}px`,
+    },
+    label: `${labelName} ${formatPrice(px)}`,
+    title: stopMoveArmed.value
+      ? '按住上下拖动调整止损，松开后需点保存才会改账本和交易所'
+      : '右键打开菜单可移动止损，点保存后才会改账本和交易所',
+    flipSave: shouldFlipLineSave(y),
+  };
+});
+
+const tpLineOverlay = computed(() => {
+  if (!props.takeProfitEditable && normalizeNumber(props.takeProfitPrice) == null && draftTpPx.value == null) {
+    return null;
+  }
+  const px = displayedTpPx();
+  if (px == null) return null;
+  const y = priceToPixelY(px);
+  if (y == null || !plotRect.value?.width) return null;
+  const labelName = String(props.takeProfitPriceLabel || '止盈').trim() || '止盈';
+  return {
+    style: {
+      left: `${plotRect.value.left}px`,
+      width: `${plotRect.value.width}px`,
+      top: `${y}px`,
+    },
+    label: `${labelName} ${formatPrice(px)}`,
+    title: tpMoveArmed.value
+      ? '按住上下拖动调整止盈，松开后需点保存才会改账本和交易所'
+      : '右键打开菜单可设置或移动止盈，点保存后才会改账本和交易所',
+    flipSave: shouldFlipLineSave(y),
+  };
+});
+
+function isShortProtectiveSide(): boolean {
+  const side = String(props.stopDragSide || '').trim().toUpperCase();
+  return side === 'SHORT' || side === 'SELL';
+}
+
+function resolvedEntryPx(): number | null {
+  if (!props.showPositionZones) return null;
+  const fromProp = normalizeNumber(props.entryPrice);
+  if (fromProp != null && fromProp > 0) return fromProp;
+  const fromDetail = normalizeNumber(props.detail?.openPrice);
+  return fromDetail != null && fromDetail > 0 ? fromDetail : null;
+}
+
+function shouldFlipLineSave(y: number): boolean {
+  const rect = plotRect.value;
+  if (!rect?.height) return false;
+  return y + 44 > rect.top + rect.height;
+}
+
+function zoneStyleBetween(y0: number, y1: number): Record<string, string> | null {
+  const rect = plotRect.value;
+  if (!rect?.width || !rect.height) return null;
+  const topBound = rect.top;
+  const botBound = rect.top + rect.height;
+  const top = Math.max(topBound, Math.min(y0, y1));
+  const bot = Math.min(botBound, Math.max(y0, y1));
+  if (!(bot - top > 1)) return null;
+  return {
+    left: `${rect.left}px`,
+    width: `${rect.width}px`,
+    top: `${top}px`,
+    height: `${bot - top}px`,
+  };
+}
+
+function isProfitSideOfEntry(price: number, entry: number): boolean {
+  if (!Number.isFinite(price) || !Number.isFinite(entry)) return false;
+  return isShortProtectiveSide() ? price < entry : price > entry;
+}
+
+function moreFavorablePrice(a: number, b: number): number {
+  return isShortProtectiveSide() ? Math.min(a, b) : Math.max(a, b);
+}
+
+const positionZoneOverlays = computed(() => {
+  if (!props.showPositionZones) return [] as Array<{ id: string; kind: 'profit' | 'loss'; style: Record<string, string>; label: string }>;
+  const entry = resolvedEntryPx();
+  if (entry == null) return [];
+  const yEntry = priceToPixelY(entry);
+  if (yEntry == null) return [];
+  const zones: Array<{ id: string; kind: 'profit' | 'loss'; style: Record<string, string>; label: string }> = [];
+  const sl = displayedStopPx();
+  if (sl != null && sl !== entry) {
+    const ySl = priceToPixelY(sl);
+    if (ySl != null) {
+      const style = zoneStyleBetween(yEntry, ySl);
+      if (style) zones.push({ id: 'loss', kind: 'loss', style, label: '止损区' });
+    }
+  }
+  const tp = displayedTpPx();
+  const last = normalizeNumber(props.stopDragLimitPrice);
+  let profitEnd: number | null = null;
+  if (tp != null && tp !== entry) profitEnd = tp;
+  if (last != null && last > 0 && isProfitSideOfEntry(last, entry)) {
+    profitEnd = profitEnd == null ? last : moreFavorablePrice(profitEnd, last);
+  }
+  if (profitEnd != null && profitEnd !== entry) {
+    const yProf = priceToPixelY(profitEnd);
+    if (yProf != null) {
+      const style = zoneStyleBetween(yEntry, yProf);
+      if (style) zones.push({ id: 'profit', kind: 'profit', style, label: '盈利区' });
+    }
+  }
+  return zones;
+});
+
+function emitSaveStop() {
+  if (!props.stopDirty || props.stopSaving) return;
+  emit('save-stop');
+}
+
+function emitSaveTp() {
+  if (!props.tpDirty || props.tpSaving) return;
+  emit('save-take-profit');
+}
+
+function emitSaveEntry() {
+  if (!props.entryDirty || props.entrySaving) return;
+  emit('save-entry');
+}
+
+const draftEntryPx = ref<number | null>(null);
+const entryDragging = ref(false);
+const entryLineHover = ref(false);
+const entryDragClamped = ref(false);
+const entryMoveArmedLocal = ref(false);
+const entryMoveArmed = computed({
+  get: () => (props.entryPriceEditable ? entryMoveArmedLocal.value : false),
+  set: (v: boolean) => {
+    const next = !!v && !!props.entryPriceEditable;
+    if (entryMoveArmedLocal.value === next) return;
+    entryMoveArmedLocal.value = next;
+    emit('update:entryMoveArmed', next);
+  },
+});
+let entryDragPointerId: number | null = null;
+let entryDragMoveRaf = 0;
+let entryDragLastY = 0;
+
+function displayedEntryPx(): number | null {
+  const draft = draftEntryPx.value;
+  if (draft != null && Number.isFinite(draft)) return draft;
+  return normalizeNumber(props.guidePrice);
+}
+
+const hasEntryLine = computed(() => displayedEntryPx() != null);
+
+function clampDragEntryPrice(raw: number): { price: number; clamped: boolean } {
+  if (!Number.isFinite(raw) || raw <= 0) return { price: raw, clamped: true };
+  const limit = normalizeNumber(props.stopDragLimitPrice);
+  const side = String(props.stopDragSide || '').trim().toUpperCase();
+  if (limit == null || !(limit > 0)) return { price: raw, clamped: false };
+  const isShort = side === 'SHORT' || side === 'SELL';
+  const tick = Math.max(Math.abs(limit) * 1e-6, 1e-8);
+  if (isShort) {
+    if (raw <= limit) return { price: limit + tick, clamped: true };
+    return { price: raw, clamped: false };
+  }
+  if (raw >= limit) return { price: limit - tick, clamped: true };
+  return { price: raw, clamped: false };
+}
+
+function syncDraftEntryFromProp() {
+  if (entryDragging.value) return;
+  draftEntryPx.value = normalizeNumber(props.guidePrice);
+  entryDragClamped.value = false;
+}
+
+const entryHitOverlay = computed(() => {
+  if (!props.entryPriceEditable) return null;
+  const px = displayedEntryPx();
+  if (px == null) return null;
+  const y = priceToPixelY(px);
+  if (y == null || !plotRect.value?.width) return null;
+  return {
+    style: {
+      left: `${plotRect.value.left}px`,
+      width: `${plotRect.value.width}px`,
+      top: `${y}px`,
+    },
+    title: entryMoveArmed.value
+      ? '按住上下拖动调整开仓限价，松开后需点保存才会改该笔交易所挂单'
+      : '右键打开菜单可移动开仓价，点保存后才会改该笔交易所挂单限价',
+    flipSave: shouldFlipLineSave(y),
+  };
+});
+
+function patchGuideLineSeries(price: number) {
+  const c = chart.value;
+  const dates = axisDatesRef.value;
+  if (!c || !dates.length || !Number.isFinite(price)) return;
+  const labelName = String(props.guidePriceLabel || '开仓价').trim() || '开仓价';
+  try {
+    c.setOption(
+      {
+        series: [
+          {
+            id: 'guide-price-line',
+            data: dates.map(() => price),
+            endLabel: { show: true, formatter: `${labelName} ${formatPrice(price)}` },
+          },
+        ],
+      },
+      { lazyUpdate: true },
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
+function applyDragEntryAtY(offsetY: number) {
+  const raw = pixelToPrice(offsetY);
+  if (raw == null) return;
+  const next = clampDragEntryPrice(raw);
+  draftEntryPx.value = next.price;
+  entryDragClamped.value = next.clamped;
+  patchGuideLineSeries(next.price);
+  emit('entry-price-preview', { price: next.price, clamped: next.clamped });
+}
+
+function armEntryMove() {
+  if (!props.entryPriceEditable || displayedEntryPx() == null) return;
+  closeStopMoveMenu();
+  if (stopMoveArmed.value) disarmStopMove();
+  if (tpMoveArmed.value) disarmTpMove();
+  entryMoveArmed.value = true;
+}
+
+function armEntryMoveFromMenu() {
+  armEntryMove();
+}
+
+function disarmEntryMove() {
+  closeStopMoveMenu();
+  if (entryDragging.value) {
+    onEntryLinePointerUp({ pointerId: entryDragPointerId ?? 0 } as PointerEvent);
+  }
+  entryMoveArmed.value = false;
+}
+
+function onEntryLinePointerDown(e: PointerEvent) {
+  if (!props.entryPriceEditable || !entryMoveArmed.value || e.button !== 0) return;
+  const wrap = chartWrapRef.value;
+  if (!wrap) return;
+  const rect = wrap.getBoundingClientRect();
+  entryDragging.value = true;
+  entryLineHover.value = true;
+  entryDragPointerId = e.pointerId;
+  entryDragLastY = e.clientY - rect.top;
+  setInsideMoveOnMouseMove(false);
+  applyDragEntryAtY(entryDragLastY);
+  window.addEventListener('pointermove', onEntryLinePointerMove);
+  window.addEventListener('pointerup', onEntryLinePointerUp);
+  window.addEventListener('pointercancel', onEntryLinePointerUp);
+}
+
+function onEntryLinePointerMove(e: PointerEvent) {
+  if (!entryDragging.value) return;
+  const wrap = chartWrapRef.value;
+  if (!wrap) return;
+  const rect = wrap.getBoundingClientRect();
+  entryDragLastY = e.clientY - rect.top;
+  if (entryDragMoveRaf) return;
+  entryDragMoveRaf = requestAnimationFrame(() => {
+    entryDragMoveRaf = 0;
+    applyDragEntryAtY(entryDragLastY);
+  });
+}
+
+function onEntryLinePointerUp(e: PointerEvent) {
+  if (entryDragPointerId != null && e.pointerId !== entryDragPointerId && e.pointerId !== 0) return;
+  if (entryDragMoveRaf) {
+    cancelAnimationFrame(entryDragMoveRaf);
+    entryDragMoveRaf = 0;
+    applyDragEntryAtY(entryDragLastY);
+  }
+  entryDragging.value = false;
+  entryDragPointerId = null;
+  setInsideMoveOnMouseMove(true);
+  window.removeEventListener('pointermove', onEntryLinePointerMove);
+  window.removeEventListener('pointerup', onEntryLinePointerUp);
+  window.removeEventListener('pointercancel', onEntryLinePointerUp);
+}
+
+function onEntryLinePointerLeave() {
+  if (!entryDragging.value) entryLineHover.value = false;
+}
+
+function setInsideMoveOnMouseMove(enabled: boolean) {
+  const c = chart.value;
+  if (!c) return;
+  try {
+    c.setOption(
+      {
+        dataZoom: [
+          {
+            type: 'inside',
+            moveOnMouseMove: enabled && !props.enableGestures && !stopDragging.value && !tpDragging.value && !entryDragging.value,
+          },
+        ],
+      },
+      { lazyUpdate: true },
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
+function patchStopLineSeries(price: number) {
+  const c = chart.value;
+  const dates = axisDatesRef.value;
+  if (!c || !dates.length || !Number.isFinite(price)) return;
+  const labelName = String(props.stopPriceLabel || '止损').trim() || '止损';
+  try {
+    c.setOption(
+      {
+        series: [
+          {
+            id: 'stop-price-line',
+            data: dates.map(() => price),
+            endLabel: { show: false, formatter: `${labelName} ${formatPrice(price)}` },
+          },
+        ],
+      },
+      { lazyUpdate: true },
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
+function applyDragStopAtY(offsetY: number) {
+  const raw = pixelToPrice(offsetY);
+  if (raw == null) return;
+  const next = clampDragStopPrice(raw);
+  draftStopPx.value = next.price;
+  stopDragClamped.value = next.clamped;
+  patchStopLineSeries(next.price);
+  emit('stop-price-preview', { price: next.price, clamped: next.clamped });
+}
+
+function closeStopMoveMenu() {
+  stopMoveMenu.value = null;
+}
+
+function armStopMove() {
+  if (!props.stopPriceDraggable) return;
+  closeStopMoveMenu();
+  if (tpMoveArmed.value) disarmTpMove();
+  if (entryMoveArmed.value) disarmEntryMove();
+  stopMoveArmed.value = true;
+}
+
+function armStopMoveFromMenu() {
+  armStopMove();
+}
+
+function disarmStopMove() {
+  closeStopMoveMenu();
+  if (stopDragging.value) {
+    onStopLinePointerUp({ pointerId: stopDragPointerId ?? 0 } as PointerEvent);
+  }
+  stopMoveArmed.value = false;
+}
+
+function isNearStopLine(offsetY: number, slop = 14): boolean {
+  const px = displayedStopPx();
+  if (px == null) return false;
+  const y = priceToPixelY(px);
+  return y != null && Math.abs(offsetY - y) <= slop;
+}
+
+function placeStopMoveMenu(offsetX: number, offsetY: number) {
+  const wrap = chartWrapRef.value;
+  const w = wrap?.clientWidth ?? 320;
+  const h = wrap?.clientHeight ?? 240;
+  stopMoveMenu.value = {
+    x: Math.min(Math.max(8, offsetX), w - 160),
+    y: Math.min(Math.max(8, offsetY), h - 160),
+  };
+}
+
+function emitClosePosition() {
+  closeStopMoveMenu();
+  emit('close-position');
+}
+
+function onChartAreaContextMenu(e: MouseEvent) {
+  if (!protectiveEditEnabled.value) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const wrap = chartWrapRef.value;
+  if (!wrap) return;
+  const rect = wrap.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+  lastContextOffset = { x, y };
+  const raw = pixelToPrice(y);
+  lastContextPrice = raw != null && raw > 0 ? raw : null;
+  placeStopMoveMenu(x, y);
+}
+
+function onProtectiveContextMenu(e: MouseEvent) {
+  if (!protectiveEditEnabled.value) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const wrap = chartWrapRef.value;
+  if (!wrap) return;
+  const rect = wrap.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+  lastContextOffset = { x, y };
+  const raw = pixelToPrice(y);
+  lastContextPrice = raw != null && raw > 0 ? raw : lastContextPrice;
+  placeStopMoveMenu(x, y);
+}
+
+function armTpMove() {
+  if (!props.takeProfitEditable) return;
+  closeStopMoveMenu();
+  if (stopMoveArmed.value) disarmStopMove();
+  if (entryMoveArmed.value) disarmEntryMove();
+  if (displayedTpPx() == null) {
+    const init = defaultTpPrice();
+    if (init == null) return;
+    draftTpPx.value = init;
+    tpDragClamped.value = clampDragTpPrice(init).clamped;
+    patchTpLineSeries(init);
+    emit('take-profit-preview', { price: init, clamped: tpDragClamped.value });
+  }
+  tpMoveArmed.value = true;
+}
+
+function armTpMoveFromMenu() {
+  armTpMove();
+}
+
+function disarmTpMove() {
+  closeStopMoveMenu();
+  if (tpDragging.value) {
+    onTpLinePointerUp({ pointerId: tpDragPointerId ?? 0 } as PointerEvent);
+  }
+  tpMoveArmed.value = false;
+}
+
+function disarmAllMoves() {
+  disarmStopMove();
+  disarmTpMove();
+  disarmEntryMove();
+}
+
+function patchTpLineSeries(price: number) {
+  const c = chart.value;
+  const dates = axisDatesRef.value;
+  if (!c || !dates.length || !Number.isFinite(price)) return;
+  const labelName = String(props.takeProfitPriceLabel || '止盈').trim() || '止盈';
+  try {
+    c.setOption(
+      {
+        series: [
+          {
+            id: 'take-profit-line',
+            data: dates.map(() => price),
+            endLabel: { show: false, formatter: `${labelName} ${formatPrice(price)}` },
+          },
+        ],
+      },
+      { lazyUpdate: true },
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
+function applyDragTpAtY(offsetY: number) {
+  const raw = pixelToPrice(offsetY);
+  if (raw == null) return;
+  const next = clampDragTpPrice(raw);
+  draftTpPx.value = next.price;
+  tpDragClamped.value = next.clamped;
+  patchTpLineSeries(next.price);
+  emit('take-profit-preview', { price: next.price, clamped: next.clamped });
+}
+
+function onTpLinePointerDown(e: PointerEvent) {
+  if (!props.takeProfitEditable || !tpMoveArmed.value || e.button !== 0) return;
+  const wrap = chartWrapRef.value;
+  if (!wrap) return;
+  const rect = wrap.getBoundingClientRect();
+  tpDragging.value = true;
+  tpLineHover.value = true;
+  tpDragPointerId = e.pointerId;
+  tpDragLastY = e.clientY - rect.top;
+  setInsideMoveOnMouseMove(false);
+  applyDragTpAtY(tpDragLastY);
+  window.addEventListener('pointermove', onTpLinePointerMove);
+  window.addEventListener('pointerup', onTpLinePointerUp);
+  window.addEventListener('pointercancel', onTpLinePointerUp);
+}
+
+function onTpLinePointerMove(e: PointerEvent) {
+  if (!tpDragging.value) return;
+  if (tpDragPointerId != null && e.pointerId !== tpDragPointerId) return;
+  const wrap = chartWrapRef.value;
+  if (!wrap) return;
+  const rect = wrap.getBoundingClientRect();
+  tpDragLastY = e.clientY - rect.top;
+  if (tpDragMoveRaf) return;
+  tpDragMoveRaf = requestAnimationFrame(() => {
+    tpDragMoveRaf = 0;
+    if (tpDragging.value) applyDragTpAtY(tpDragLastY);
+  });
+}
+
+function onTpLinePointerUp(e: PointerEvent) {
+  if (tpDragPointerId != null && e.pointerId !== tpDragPointerId) return;
+  if (tpDragMoveRaf) {
+    cancelAnimationFrame(tpDragMoveRaf);
+    tpDragMoveRaf = 0;
+    applyDragTpAtY(tpDragLastY);
+  }
+  tpDragging.value = false;
+  tpDragPointerId = null;
+  tpLineHover.value = false;
+  setInsideMoveOnMouseMove(true);
+  window.removeEventListener('pointermove', onTpLinePointerMove);
+  window.removeEventListener('pointerup', onTpLinePointerUp);
+  window.removeEventListener('pointercancel', onTpLinePointerUp);
+}
+
+function onTpLinePointerLeave() {
+  if (!tpDragging.value) tpLineHover.value = false;
+}
+
+function onStopMoveKeyDown(e: KeyboardEvent) {
+  if (!protectiveEditEnabled.value) return;
+  if (e.key !== 'Escape') return;
+  const el = e.target as HTMLElement | null;
+  const tag = el?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
+  if (stopMoveMenu.value) {
+    closeStopMoveMenu();
+    e.preventDefault();
+    return;
+  }
+  if (stopMoveArmed.value || stopDragging.value || tpMoveArmed.value || tpDragging.value || entryMoveArmed.value || entryDragging.value) {
+    e.preventDefault();
+    disarmAllMoves();
+  }
+}
+
+function onStopLinePointerDown(e: PointerEvent) {
+  if (!props.stopPriceDraggable || !stopMoveArmed.value || e.button !== 0) return;
+  const wrap = chartWrapRef.value;
+  if (!wrap) return;
+  const rect = wrap.getBoundingClientRect();
+  stopDragging.value = true;
+  stopLineHover.value = true;
+  stopDragPointerId = e.pointerId;
+  stopDragLastY = e.clientY - rect.top;
+  setInsideMoveOnMouseMove(false);
+  applyDragStopAtY(stopDragLastY);
+  window.addEventListener('pointermove', onStopLinePointerMove);
+  window.addEventListener('pointerup', onStopLinePointerUp);
+  window.addEventListener('pointercancel', onStopLinePointerUp);
+}
+
+function onStopLinePointerMove(e: PointerEvent) {
+  if (!stopDragging.value) return;
+  if (stopDragPointerId != null && e.pointerId !== stopDragPointerId) return;
+  const wrap = chartWrapRef.value;
+  if (!wrap) return;
+  const rect = wrap.getBoundingClientRect();
+  stopDragLastY = e.clientY - rect.top;
+  if (stopDragMoveRaf) return;
+  stopDragMoveRaf = requestAnimationFrame(() => {
+    stopDragMoveRaf = 0;
+    if (stopDragging.value) applyDragStopAtY(stopDragLastY);
+  });
+}
+
+function onStopLinePointerUp(e: PointerEvent) {
+  if (stopDragPointerId != null && e.pointerId !== stopDragPointerId) return;
+  if (stopDragMoveRaf) {
+    cancelAnimationFrame(stopDragMoveRaf);
+    stopDragMoveRaf = 0;
+    applyDragStopAtY(stopDragLastY);
+  }
+  stopDragging.value = false;
+  stopDragPointerId = null;
+  stopLineHover.value = false;
+  setInsideMoveOnMouseMove(true);
+  window.removeEventListener('pointermove', onStopLinePointerMove);
+  window.removeEventListener('pointerup', onStopLinePointerUp);
+  window.removeEventListener('pointercancel', onStopLinePointerUp);
+}
+
+function onStopLinePointerLeave() {
+  if (!stopDragging.value) stopLineHover.value = false;
 }
 
 function closeCtxMenu() {
@@ -1538,8 +2470,11 @@ function onZrContextMenu(e: {
 }
 
 function onDocPointerDownCloseCtx(e: PointerEvent) {
-  if (!ctxMenu.value) return;
   const t = e.target as HTMLElement | null;
+  if (stopMoveMenu.value && !t?.closest?.('.kline-panel__ctx--stop')) {
+    closeStopMoveMenu();
+  }
+  if (!ctxMenu.value) return;
   if (t?.closest?.('.kline-panel__ctx')) return;
   closeCtxMenu();
 }
@@ -2355,6 +3290,7 @@ function onChartDataZoom() {
   // 必须保留锚点/可见根数，否则追加 K 线后只能靠百分比，容易把最大缩放冲掉
   if (cur) pendingDataZoom = { ...cur, lockByTime: false, lockByAnchor: true };
   refreshSrOverlays();
+  refreshPlotRect();
 }
 
 function normalizeNumber(value: number | string | null | undefined): number | null {
@@ -3273,7 +4209,7 @@ function buildOption(detail: TradeDetail | null) {
         ? (() => {
             const lows = realBars.map((b) => b.low);
             const highs = realBars.map((b) => b.high);
-            const extras = [normalizeNumber(props.guidePrice), normalizeNumber(props.stopPrice)].filter(
+            const extras = [normalizeNumber(props.guidePrice), displayedEntryPx(), displayedStopPx(), displayedTpPx(), resolvedEntryPx()].filter(
               (v): v is number => v != null && Number.isFinite(v),
             );
             let lo = Math.min(...lows);
@@ -3355,9 +4291,9 @@ function buildOption(detail: TradeDetail | null) {
           data: [{ xAxis: selectedAxisTime }],
         }
       : undefined;
-  const guidePx = normalizeNumber(props.guidePrice);
+  const guidePx = displayedEntryPx() ?? normalizeNumber(props.guidePrice);
   const guideLabel = String(props.guidePriceLabel || '开仓价').trim() || '开仓价';
-  const stopPx = normalizeNumber(props.stopPrice);
+  const stopPx = displayedStopPx();
   const stopLabel = String(props.stopPriceLabel || '止损').trim() || '止损';
 
   const chartSeries: Record<string, unknown>[] = [
@@ -3379,6 +4315,7 @@ function buildOption(detail: TradeDetail | null) {
     ...(guidePx != null && Number.isFinite(guidePx)
       ? [
           {
+            id: 'guide-price-line',
             name: '开仓价',
             type: 'line',
             xAxisIndex: 0,
@@ -3405,6 +4342,7 @@ function buildOption(detail: TradeDetail | null) {
     ...(stopPx != null && Number.isFinite(stopPx)
       ? [
           {
+            id: 'stop-price-line',
             name: '止损',
             type: 'line',
             xAxisIndex: 0,
@@ -3417,9 +4355,36 @@ function buildOption(detail: TradeDetail | null) {
             animation: false,
             lineStyle: { color: STOP_PRICE_LINE_COLOR, width: 1.75, type: 'dashed' },
             endLabel: {
-              show: true,
+              show: !props.stopPriceDraggable,
               formatter: `${stopLabel} ${formatPrice(stopPx)}`,
               color: STOP_PRICE_LINE_COLOR,
+              fontSize: 11,
+              fontWeight: 600,
+            },
+            z: 8,
+            tooltip: { show: false },
+          },
+        ]
+      : []),
+    ...(displayedTpPx() != null && Number.isFinite(displayedTpPx() as number)
+      ? [
+          {
+            id: 'take-profit-line',
+            name: '止盈',
+            type: 'line',
+            xAxisIndex: 0,
+            yAxisIndex: 0,
+            data: dates.map(() => displayedTpPx()),
+            connectNulls: true,
+            showSymbol: false,
+            silent: true,
+            clip: false,
+            animation: false,
+            lineStyle: { color: TAKE_PROFIT_LINE_COLOR, width: 1.75, type: 'dashed' },
+            endLabel: {
+              show: !props.takeProfitEditable,
+              formatter: `${String(props.takeProfitPriceLabel || '止盈').trim() || '止盈'} ${formatPrice(displayedTpPx() as number)}`,
+              color: TAKE_PROFIT_LINE_COLOR,
               fontSize: 11,
               fontWeight: 600,
             },
@@ -3716,7 +4681,7 @@ function buildOption(detail: TradeDetail | null) {
         animation: false,
         zoomOnMouseWheel: true,
         // 手势模式自己管平移；画区时也关掉，避免拖选被抢走
-        moveOnMouseMove: !props.enableGestures,
+        moveOnMouseMove: !props.enableGestures && !stopDragging.value && !tpDragging.value,
         moveOnMouseWheel: false,
         ...(dataZoomRange
           ? { start: dataZoomRange.start, end: dataZoomRange.end }
@@ -3823,8 +4788,9 @@ function render() {
     const cur = captureDataZoom();
     if (cur) pendingDataZoom = { ...cur, lockByTime: false, lockByAnchor: true };
   }
-  const withLoadAnim = pendingLoadAnimation;
+  const withLoadAnim = pendingLoadAnimation && !klineEntered;
   pendingLoadAnimation = false;
+  klineEntered = true;
   const option = buildOption(props.detail) as Record<string, unknown>;
   // buildOption 内已按 pendingDataZoom 写入 dataZoom；这里取出用于 setOption 后再钉一次
   const pin = (() => {
@@ -3869,12 +4835,15 @@ function render() {
 
 function scheduleRender() {
   if (renderRaf) cancelAnimationFrame(renderRaf);
+  // Two frames: collapse prop bursts when the parent opens a curve (detail + stop/tp/entry).
   renderRaf = requestAnimationFrame(() => {
-    renderRaf = 0;
-    render();
-    if (!preserveDataZoom.value) {
-      focusBarByTime(focusAnchorTime.value ?? undefined);
-    }
+    renderRaf = requestAnimationFrame(() => {
+      renderRaf = 0;
+      render();
+      if (!preserveDataZoom.value) {
+        focusBarByTime(focusAnchorTime.value ?? undefined);
+      }
+    });
   });
 }
 
@@ -3883,6 +4852,7 @@ onMounted(() => {
   chart.value = echarts.init(chartRef.value, undefined, { renderer: 'canvas' });
   bindChartSelectHandlers();
   window.addEventListener('keydown', onGestureKeyDown);
+  window.addEventListener('keydown', onStopMoveKeyDown);
   document.addEventListener('pointerdown', onDocPointerDownCloseCtx, true);
   render();
   ro = new ResizeObserver(() => {
@@ -3904,7 +4874,10 @@ onBeforeUnmount(() => {
   srOverlayRaf = 0;
   pendingLoadAnimation = false;
   onBracketDragEnd();
+  onStopLinePointerUp({ pointerId: stopDragPointerId ?? 0 } as PointerEvent);
   window.removeEventListener('keydown', onGestureKeyDown);
+  window.removeEventListener('keydown', onStopMoveKeyDown);
+  disarmAllMoves();
   document.removeEventListener('pointerdown', onDocPointerDownCloseCtx, true);
   detachDocDrawListeners();
   unbindChartSelectHandlers();
@@ -3965,14 +4938,6 @@ watch(
 );
 
 watch(
-  () => props.drawSrMode,
-  () => {
-    clearDraftGraphic();
-    scheduleRender();
-  },
-);
-
-watch(
   () => props.enableGestures,
   (on) => {
     if (on) bindChartGestureHandlers();
@@ -3982,15 +4947,9 @@ watch(
 );
 
 watch(
-  () => props.selectedChartTime,
-  () => {
-    scheduleRender();
-  },
-);
-
-watch(
-  () => props.overlayTradeFills,
-  () => {
+  () => [props.drawSrMode, props.selectedChartTime, props.overlayTradeFills] as const,
+  (next, prev) => {
+    if (!prev || next[0] !== prev[0]) clearDraftGraphic();
     scheduleRender();
   },
   { deep: true },
@@ -4002,6 +4961,99 @@ watch(
     emit('update:selectedChartTime', null);
     preserveDataZoom.value = false;
     pendingDataZoom = null;
+  },
+);
+
+watch(
+  () => props.stopPrice,
+  () => {
+    syncDraftStopFromProp();
+    if (!stopDragging.value) scheduleRender();
+  },
+);
+
+watch(
+  () => props.stopPriceDraggable,
+  (on) => {
+    if (!on) {
+      onStopLinePointerUp({ pointerId: stopDragPointerId ?? 0 } as PointerEvent);
+      stopLineHover.value = false;
+      disarmStopMove();
+    }
+    syncDraftStopFromProp();
+    scheduleRender();
+  },
+);
+
+watch(
+  () => props.stopMoveArmed,
+  (v) => {
+    const want = !!v && !!props.stopPriceDraggable;
+    if (want === stopMoveArmedLocal.value) return;
+    if (want) armStopMove();
+    else disarmStopMove();
+  },
+);
+
+watch(
+  () => props.takeProfitPrice,
+  () => {
+    syncDraftTpFromProp();
+    if (!tpDragging.value) scheduleRender();
+  },
+);
+
+watch(
+  () => props.takeProfitEditable,
+  (on) => {
+    if (!on) {
+      onTpLinePointerUp({ pointerId: tpDragPointerId ?? 0 } as PointerEvent);
+      tpLineHover.value = false;
+      disarmTpMove();
+    }
+    syncDraftTpFromProp();
+    scheduleRender();
+  },
+);
+
+watch(
+  () => props.guidePrice,
+  () => {
+    syncDraftEntryFromProp();
+    if (!entryDragging.value) scheduleRender();
+  },
+);
+
+watch(
+  () => props.entryPriceEditable,
+  (on) => {
+    if (!on) {
+      onEntryLinePointerUp({ pointerId: entryDragPointerId ?? 0 } as PointerEvent);
+      entryLineHover.value = false;
+      disarmEntryMove();
+    }
+    syncDraftEntryFromProp();
+    scheduleRender();
+  },
+);
+
+watch(
+  () => props.entryMoveArmed,
+  (v) => {
+    const want = !!v && !!props.entryPriceEditable;
+    if (want === entryMoveArmedLocal.value) return;
+    if (want) armEntryMove();
+    else disarmEntryMove();
+  },
+);
+
+watch(
+  () => props.tpMoveArmed,
+  (v) => {
+    const want = !!v && !!props.takeProfitEditable;
+    if (want === tpMoveArmedLocal.value) return;
+    if (want) armTpMove();
+    else disarmTpMove();
   },
 );
 </script>
@@ -4031,8 +5083,8 @@ watch(
     pointer-events: none;
     border-radius: inherit;
     background: var(--lp-glass-shell, rgba(255, 250, 245, 0.46));
-    backdrop-filter: blur(28px) saturate(1.25);
-    -webkit-backdrop-filter: blur(28px) saturate(1.25);
+    backdrop-filter: blur(12px) saturate(1.15);
+    -webkit-backdrop-filter: blur(12px) saturate(1.15);
   }
 
   > * {
@@ -4314,6 +5366,196 @@ watch(
   }
 }
 
+.kline-panel__stop-line {
+  position: absolute;
+  z-index: 9;
+  height: 0;
+  pointer-events: none;
+  transform: translateY(-1px);
+}
+
+.kline-panel__stop-line-rule {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -1px;
+  border-top: 2px dashed transparent;
+  pointer-events: none;
+}
+
+.kline-panel__stop-line-hit {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -12px;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: default;
+  pointer-events: none;
+}
+
+.kline-panel__stop-line.is-armed .kline-panel__stop-line-hit {
+  cursor: ns-resize;
+  pointer-events: auto;
+}
+
+.kline-panel__stop-line-label {
+  position: absolute;
+  right: 4px;
+  top: -16px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  color: #e05c4a;
+  background: rgba(255, 250, 247, 0.92);
+  border: 1px solid rgba(224, 92, 74, 0.35);
+  box-shadow: 0 2px 8px rgba(90, 58, 36, 0.08);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.kline-panel__stop-line.is-hover .kline-panel__stop-line-rule,
+.kline-panel__stop-line.is-dragging .kline-panel__stop-line-rule,
+.kline-panel__stop-line.is-armed .kline-panel__stop-line-rule {
+  border-top-color: #e05c4a;
+}
+
+.kline-panel__stop-line.is-armed .kline-panel__stop-line-label,
+.kline-panel__stop-line.is-dragging .kline-panel__stop-line-label,
+.kline-panel__stop-line.is-hover.is-armed .kline-panel__stop-line-label {
+  background: rgba(14, 203, 129, 0.12);
+  border-color: rgba(46, 174, 150, 0.45);
+}
+
+.kline-panel__stop-line.is-clamped .kline-panel__stop-line-label {
+  color: #c0392b;
+  border-color: rgba(192, 57, 43, 0.45);
+  background: rgba(255, 236, 232, 0.95);
+}
+
+.kline-panel__tp-line .kline-panel__stop-line-label {
+  color: #1e8a6f;
+  border-color: rgba(46, 174, 150, 0.4);
+}
+
+.kline-panel__tp-line.is-armed .kline-panel__stop-line-rule,
+.kline-panel__tp-line.is-hover .kline-panel__stop-line-rule,
+.kline-panel__tp-line.is-dragging .kline-panel__stop-line-rule {
+  border-top-color: #2eae96;
+}
+
+.kline-panel__tp-line.is-armed .kline-panel__stop-line-label,
+.kline-panel__tp-line.is-dragging .kline-panel__stop-line-label,
+.kline-panel__tp-line.is-hover.is-armed .kline-panel__stop-line-label {
+  background: rgba(14, 203, 129, 0.12);
+  border-color: rgba(46, 174, 150, 0.45);
+  color: #1e8a6f;
+}
+
+.kline-panel__pos-zone {
+  position: absolute;
+  z-index: 6;
+  pointer-events: none;
+  box-sizing: border-box;
+  border-left: 0;
+  border-right: 0;
+}
+
+.kline-panel__pos-zone.is-profit {
+  background: rgba(46, 174, 150, 0.14);
+}
+
+.kline-panel__pos-zone.is-loss {
+  background: rgba(224, 92, 74, 0.14);
+}
+
+.kline-panel__pos-zone-label {
+  position: absolute;
+  left: 8px;
+  top: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  text-shadow: 0 1px 0 rgba(255, 253, 250, 0.7);
+}
+
+.kline-panel__pos-zone.is-profit .kline-panel__pos-zone-label {
+  color: rgba(30, 138, 111, 0.85);
+}
+
+.kline-panel__pos-zone.is-loss .kline-panel__pos-zone-label {
+  color: rgba(192, 70, 58, 0.85);
+}
+
+.kline-panel__line-save {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  z-index: 11;
+  margin: 0;
+  padding: 3px 10px;
+  border: 1px solid rgba(46, 174, 150, 0.55);
+  border-radius: 8px;
+  background: rgba(46, 174, 150, 0.92);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 4px 12px rgba(46, 174, 150, 0.22);
+}
+
+.kline-panel__line-save:hover:not(:disabled) {
+  background: #249883;
+}
+
+.kline-panel__line-save:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.kline-panel__line-save.is-flip {
+  top: auto;
+  bottom: 8px;
+}
+
+.kline-panel__entry-hit {
+  position: absolute;
+  z-index: 9;
+  height: 0;
+  pointer-events: none;
+  transform: translateY(-1px);
+}
+
+.kline-panel__entry-hit-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -12px;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: default;
+  pointer-events: none;
+}
+
+.kline-panel__entry-hit.is-armed .kline-panel__entry-hit-bar {
+  cursor: ns-resize;
+  pointer-events: auto;
+}
+
 .kline-panel__draft-sr {
   position: absolute;
   z-index: 5;
@@ -4385,6 +5627,14 @@ watch(
     &:disabled {
       opacity: 0.4;
       cursor: not-allowed;
+    }
+
+    &.is-danger {
+      color: #c23445;
+
+      &:hover:not(:disabled) {
+        background: #fdecee;
+      }
     }
   }
 }
