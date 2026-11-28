@@ -1328,8 +1328,9 @@ defineExpose({
   playAppendLoadAnimation,
 });
 
-/** 追加后走一轮 ECharts 入场动画（非视口平移） */
+/** 仅首次加载可走一轮 ECharts 入场动画；追加/重绘不再播 520ms。 */
 let pendingLoadAnimation = false;
+let klineEntered = false;
 
 function unwrapZoomPercent(raw: unknown, fallback: number): number {
   if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
@@ -4787,8 +4788,9 @@ function render() {
     const cur = captureDataZoom();
     if (cur) pendingDataZoom = { ...cur, lockByTime: false, lockByAnchor: true };
   }
-  const withLoadAnim = pendingLoadAnimation;
+  const withLoadAnim = pendingLoadAnimation && !klineEntered;
   pendingLoadAnimation = false;
+  klineEntered = true;
   const option = buildOption(props.detail) as Record<string, unknown>;
   // buildOption 内已按 pendingDataZoom 写入 dataZoom；这里取出用于 setOption 后再钉一次
   const pin = (() => {
@@ -4833,12 +4835,15 @@ function render() {
 
 function scheduleRender() {
   if (renderRaf) cancelAnimationFrame(renderRaf);
+  // Two frames: collapse prop bursts when the parent opens a curve (detail + stop/tp/entry).
   renderRaf = requestAnimationFrame(() => {
-    renderRaf = 0;
-    render();
-    if (!preserveDataZoom.value) {
-      focusBarByTime(focusAnchorTime.value ?? undefined);
-    }
+    renderRaf = requestAnimationFrame(() => {
+      renderRaf = 0;
+      render();
+      if (!preserveDataZoom.value) {
+        focusBarByTime(focusAnchorTime.value ?? undefined);
+      }
+    });
   });
 }
 
@@ -4933,14 +4938,6 @@ watch(
 );
 
 watch(
-  () => props.drawSrMode,
-  () => {
-    clearDraftGraphic();
-    scheduleRender();
-  },
-);
-
-watch(
   () => props.enableGestures,
   (on) => {
     if (on) bindChartGestureHandlers();
@@ -4950,15 +4947,9 @@ watch(
 );
 
 watch(
-  () => props.selectedChartTime,
-  () => {
-    scheduleRender();
-  },
-);
-
-watch(
-  () => props.overlayTradeFills,
-  () => {
+  () => [props.drawSrMode, props.selectedChartTime, props.overlayTradeFills] as const,
+  (next, prev) => {
+    if (!prev || next[0] !== prev[0]) clearDraftGraphic();
     scheduleRender();
   },
   { deep: true },
@@ -5092,8 +5083,8 @@ watch(
     pointer-events: none;
     border-radius: inherit;
     background: var(--lp-glass-shell, rgba(255, 250, 245, 0.46));
-    backdrop-filter: blur(28px) saturate(1.25);
-    -webkit-backdrop-filter: blur(28px) saturate(1.25);
+    backdrop-filter: blur(12px) saturate(1.15);
+    -webkit-backdrop-filter: blur(12px) saturate(1.15);
   }
 
   > * {
@@ -5521,7 +5512,6 @@ watch(
   cursor: pointer;
   pointer-events: auto;
   box-shadow: 0 4px 12px rgba(46, 174, 150, 0.22);
-  backdrop-filter: blur(8px);
 }
 
 .kline-panel__line-save:hover:not(:disabled) {

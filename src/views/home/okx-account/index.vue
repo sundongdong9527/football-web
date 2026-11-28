@@ -1,5 +1,5 @@
 <template>
-  <div class="okx-account-page lp-glass-page" :class="{ 'is-orders': activeTab === 'localOrders', 'is-stats': activeTab === 'stats' }" v-loading="loading" element-loading-text="正在刷新…">
+  <div class="okx-account-page lp-glass-page" :class="{ 'is-orders': activeTab === 'localOrders', 'is-stats': activeTab === 'stats' }" v-loading="loading || amountRefreshing" element-loading-text="正在刷新…">
     <div class="lp-glass-shell">
       <header class="lp-glass-head lp-glass-head--title-only okx-account-head">
         <div class="okx-account-head__left">
@@ -89,9 +89,9 @@
           <button
             type="button"
             class="lp-hero-num"
-            :disabled="loading"
-            title="点击刷新最新数据"
-            aria-label="点击刷新最新数据"
+            :disabled="loading || amountRefreshing"
+            title="点击刷新账面金额、持仓和挂单"
+            aria-label="点击刷新账面金额、持仓和挂单"
             @click="onAmountRefresh"
           >
             {{ formatMoney(usdtTotalEq) }}
@@ -734,9 +734,6 @@
         <span v-if="chartEntryMoving" class="muted">
           正在移动开仓价，按住限价线上下拖动；松手不会改实盘，需点保存
         </span>
-        <span v-else-if="chartEntryEditable" class="muted">
-          在图中右键可选「移动开仓价」。保存按钮在线下方，确认后才会改该笔交易所挂单限价。不会改成交均价，也不会平仓。本地监控和持仓中不能改开仓价。
-        </span>
         <span v-else class="muted">挂单曲线，图中直线为开仓限价</span>
         <el-button
           v-if="chartEntryMoving"
@@ -790,16 +787,6 @@
         <span :class="toneClass(rowNetForDetail(chartOrder))">
           {{ chartOrder.status === 'OPEN' ? '未实现' : '盈亏' }} {{ fmtNum(rowNetForDetail(chartOrder), 2) }}
         </span>
-        <span v-if="chartStopMoving" class="muted">
-          正在移动止损线，按住红线上下拖动；松手不会改实盘，需点保存
-        </span>
-        <span v-else-if="chartTpMoving" class="muted">
-          正在设置止盈线，按住绿线上下拖动；松手不会改实盘，需点保存
-        </span>
-        <span v-else-if="chartStopDraggable || chartTpEditable" class="muted">
-          在图中右键可选「移动止损」「设置止盈」或「平仓」；移动后保存按钮在线下方，确认后才会改账本和交易所。没有止损线时不能新增止损。平仓会走与操作列相同的确认，取消不会下单。
-        </span>
-        <span v-else-if="chartOpenStopPrice != null" class="muted">图中直线为止损价</span>
         <el-button
           v-if="chartStopMoving || chartTpMoving"
           size="small"
@@ -840,7 +827,6 @@
         >
           保存止盈
         </el-button>
-        <span class="muted">{{ chartOrder.closeReason || '' }}</span>
       </div>
       <div
         class="atr-chart-body"
@@ -1070,6 +1056,7 @@ const LOCAL_ORDER_TYPE = 'PAPER_NCY15_SHARE100_LOCAL';
 const LIVE_ORDER_TYPE = 'LIVE_NCY15_SHARE100';
 
 const loading = ref(false);
+const amountRefreshing = ref(false);
 const activeTab = ref<'localOrders' | 'stats'>('stats');
 const closedOrders = ref<ClosedOrderItem[]>([]);
 const filterInstId = ref('');
@@ -1332,12 +1319,12 @@ function openTimeMs(row: { openTime?: unknown }): number {
   return t.isValid() ? t.valueOf() : 0;
 }
 
-/** 开仓未满 24 小时的本地订单，弹窗默认看 5 分钟曲线。 */
+/** 开仓（挂单为信号/开仓时间）未满 12 小时的本地订单，弹窗默认看 5 分钟曲线；超过 12 小时或没有有效时间则用 4h。 */
 function defaultLocalOrderChartBar(
   row: { openTime?: unknown },
 ): '1d' | '4h' | '1h' | '15m' | '5m' {
   const ms = openTimeMs(row);
-  if (ms > 0 && Date.now() - ms <= 24 * 60 * 60 * 1000) return '5m';
+  if (ms > 0 && Date.now() - ms <= 12 * 60 * 60 * 1000) return '5m';
   return '4h';
 }
 
@@ -1795,14 +1782,15 @@ watch(closedDateRange, () => {
 
 async function onClosedDateRangeChange() {
   localPage.current = 1;
+  suppressLiveChartWatch = true;
   try {
     await loadOverview({ refresh: false });
   } catch (e: any) {
     ElMessage.warning(e?.message || '订单加载失败');
   } finally {
     await nextTick();
-    renderHeroEquityChart();
-    renderStatsCharts();
+    suppressLiveChartWatch = false;
+    scheduleLiveCharts({ hero: true, stats: true });
   }
 }
 
@@ -1886,7 +1874,7 @@ function onChartClosePosition() {
   void manualCloseOpen(row);
 }
 
-async function loadOverview(opts?: { refresh?: boolean; includeClosed?: boolean }) {
+async function loadOverview(opts?: { refresh?: boolean; includeClosed?: boolean; apply?: 'all' | 'amount' }) {
   const includeClosed = opts?.includeClosed !== false;
   const range = closedDateRange.value;
   const startTime =
@@ -1900,6 +1888,23 @@ async function loadOverview(opts?: { refresh?: boolean; includeClosed?: boolean 
   const data = (res as any)?.data ?? {};
   const opens = Array.isArray(data.opens) ? data.opens : [];
   const pending = Array.isArray(data.pending) ? data.pending : [];
+  if (opts?.apply === 'amount') {
+    Object.assign(overview, {
+      liveUsdtEq: data.liveUsdtEq,
+      cash: data.cash,
+      equity: data.equity,
+      equityMtm: data.equityMtm,
+      totalEq: data.totalEq,
+      usdtEq: data.usdtEq,
+      opens: [...opens],
+      pending: [...pending],
+      klines: data.klines ?? overview.klines ?? { symbols: [] },
+    });
+    if (data.ok === false && data.msg) {
+      ElMessage.warning(String(data.msg));
+    }
+    return;
+  }
   const { localClosedOrders: _ignoredClosed, ...rest } = data;
   const localClosed = includeClosed
     ? (Array.isArray(data.localClosedOrders) ? data.localClosedOrders : [])
@@ -2210,7 +2215,7 @@ async function cancelOneExchangePending(row: LocalOrderRow) {
 async function stopLive() {
   try {
     await ElMessageBox.confirm(
-      '停止实盘循环。已挂在交易所的限价单和保护性止损不会在停止时自动全部撤销（工作中的开仓逻辑停止扫描）。确认停止？',
+      '停止实盘循环。已挂在交易所的限价开仓单和保护性止损会在停止时一并撤销。已成交持仓不会被平掉。确认停止？',
       '停止实盘',
       { type: 'warning', confirmButtonText: '停止', cancelButtonText: '取消' },
     );
@@ -2236,28 +2241,52 @@ function onManualRefresh() {
   void refreshAll({ refresh: false, blockPage: true, includeClosed: true });
 }
 
-/** 点击金额：刷新权益/持仓/挂单展示，不整表同步订单，已平仓列表保持不变。 */
+/** 点击金额：只刷新账面金额、持仓和挂单，区域遮罩；不拉曲线、已平仓和大盘。 */
 function onAmountRefresh() {
-  void refreshAll({ refresh: false, blockPage: true, includeClosed: false });
+  void refreshAmount();
 }
 
-async function refreshAll(opts?: { refresh?: boolean; blockPage?: boolean; includeClosed?: boolean }) {
-  const blockPage = opts?.blockPage !== false;
-  if (blockPage) loading.value = true;
+async function refreshAmount() {
+  if (amountRefreshing.value) return;
+  amountRefreshing.value = true;
+  suppressLiveChartWatch = true;
   try {
-    await Promise.all([
-      loadOverview({ refresh: !!opts?.refresh, includeClosed: opts?.includeClosed }),
-      loadMarketTrend(),
-      loadEquitySnaps(),
-    ]);
+    await loadOverview({ refresh: false, includeClosed: false, apply: 'amount' });
     pageReady.value = true;
   } catch (e: any) {
     ElMessage.error(e?.message || '实盘查询失败');
   } finally {
-    loading.value = false;
     await nextTick();
-    renderHeroEquityChart();
-    renderStatsCharts();
+    suppressLiveChartWatch = false;
+    amountRefreshing.value = false;
+  }
+}
+
+async function refreshAll(opts?: {
+  refresh?: boolean;
+  blockPage?: boolean;
+  includeClosed?: boolean;
+  includeMarketTrend?: boolean;
+}) {
+  const blockPage = opts?.blockPage !== false;
+  const includeMarketTrend = opts?.includeMarketTrend !== false;
+  if (blockPage) loading.value = true;
+  suppressLiveChartWatch = true;
+  try {
+    const jobs: Promise<unknown>[] = [
+      loadOverview({ refresh: !!opts?.refresh, includeClosed: opts?.includeClosed }),
+      loadEquitySnaps(),
+    ];
+    if (includeMarketTrend) jobs.push(loadMarketTrend());
+    await Promise.all(jobs);
+    pageReady.value = true;
+  } catch (e: any) {
+    ElMessage.error(e?.message || '实盘查询失败');
+  } finally {
+    if (blockPage) loading.value = false;
+    await nextTick();
+    suppressLiveChartWatch = false;
+    scheduleLiveCharts({ hero: true, stats: true });
   }
 }
 
@@ -2423,6 +2452,36 @@ function ensureStatsCharts() {
   }
 }
 
+let liveChartRenderRaf = 0;
+let pendingHeroChartRender = false;
+let pendingStatsChartRender = false;
+let suppressLiveChartWatch = false;
+let heroChartHasOption = false;
+let statsChartsHaveOption = false;
+
+function applyStaticChartOption(chart: ECharts, option: Record<string, unknown>, first: boolean) {
+  option.animation = false;
+  option.animationDuration = 0;
+  option.animationDurationUpdate = 0;
+  chart.setOption(option, { notMerge: first, lazyUpdate: true, silent: true });
+}
+
+function scheduleLiveCharts(opts?: { hero?: boolean; stats?: boolean }) {
+  if (opts?.hero !== false) pendingHeroChartRender = true;
+  if (opts?.stats !== false) pendingStatsChartRender = true;
+  if (suppressLiveChartWatch) return;
+  if (liveChartRenderRaf) return;
+  liveChartRenderRaf = requestAnimationFrame(() => {
+    liveChartRenderRaf = 0;
+    const hero = pendingHeroChartRender;
+    const stats = pendingStatsChartRender;
+    pendingHeroChartRender = false;
+    pendingStatsChartRender = false;
+    if (hero) renderHeroEquityChart();
+    if (stats) renderStatsCharts();
+  });
+}
+
 function renderHeroEquityChart() {
   if (equityChartRef.value && !equityChart) {
     equityChart = echarts.init(equityChartRef.value);
@@ -2432,7 +2491,9 @@ function renderHeroEquityChart() {
   const equity = buildEquityCurve();
   const labels = equity.labels;
   const values = equity.values;
-  equityChart.setOption(
+  const first = !heroChartHasOption;
+  applyStaticChartOption(
+    equityChart,
     {
       tooltip: {
         trigger: 'axis',
@@ -2492,9 +2553,10 @@ function renderHeroEquityChart() {
       ],
       graphic: values.length ? [] : emptyGraphic(),
     },
-    { notMerge: true },
+    first,
   );
-  nextTick(() => equityChart?.resize());
+  heroChartHasOption = true;
+  if (first) equityChart.resize();
 }
 
 function renderStatsCharts() {
@@ -2503,8 +2565,7 @@ function renderStatsCharts() {
 
   const daily = buildDailyOpenCloseCounts();
   const hasFlat = daily.flats.some((n) => n > 0);
-  dailyCountChart?.setOption(
-    {
+  if (dailyCountChart) applyStaticChartOption(dailyCountChart, {
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
       legend: { data: hasFlat ? ['盈利', '亏损', '持平'] : ['盈利', '亏损'], top: 0, textStyle: { color: '#606266' } },
       grid: { left: 40, right: 16, top: 36, bottom: 28 },
@@ -2537,13 +2598,12 @@ function renderStatsCharts() {
       ],
       graphic: daily.dates.length ? [] : emptyGraphic(),
     },
-    { notMerge: true },
+    !statsChartsHaveOption,
   );
 
   const monthPnl = buildMonthlyDailyPnlCurve();
   const monthHasTrade = monthPnl.values.some((v) => v !== 0);
-  pnlRatioChart?.setOption(
-    {
+  if (pnlRatioChart) applyStaticChartOption(pnlRatioChart, {
       tooltip: {
         trigger: 'axis',
         valueFormatter: (v: number | string) => {
@@ -2586,15 +2646,13 @@ function renderStatsCharts() {
         },
       ],
       graphic: monthPnl.labels.length && monthHasTrade ? [] : emptyGraphic('当月暂无盈亏'),
-    },
-    { notMerge: true },
-  );
-
-  nextTick(() => {
-    equityChart?.resize();
+    }, !statsChartsHaveOption);
+  const firstStats = !statsChartsHaveOption;
+  statsChartsHaveOption = true;
+  if (firstStats) {
     dailyCountChart?.resize();
     pnlRatioChart?.resize();
-  });
+  }
 }
 
 function disposeStatsCharts() {
@@ -2609,6 +2667,8 @@ function disposeStatsCharts() {
   equityChart = null;
   dailyCountChart = null;
   pnlRatioChart = null;
+  heroChartHasOption = false;
+  statsChartsHaveOption = false;
 }
 
 function onStatsResize() {
@@ -2624,7 +2684,7 @@ watch(activeTab, async (tab) => {
     bindLocalOrdersTableHeight();
     return;
   }
-  renderStatsCharts();
+  scheduleLiveCharts({ hero: false, stats: true });
   requestAnimationFrame(() => {
     onStatsResize();
     requestAnimationFrame(onStatsResize);
@@ -2634,8 +2694,7 @@ watch(activeTab, async (tab) => {
 watch(
   () => [localClosedRows.value, bookEquityMtm.value] as const,
   () => {
-    renderHeroEquityChart();
-    if (activeTab.value === 'stats') renderStatsCharts();
+    scheduleLiveCharts({ hero: true, stats: true });
   },
 );
 
@@ -2662,7 +2721,7 @@ const bookClosedAll = ref<LocalOrderRow[]>([]);
 const equitySnaps = ref<EquitySnap[]>([]);
 
 watch(equitySnaps, () => {
-  renderHeroEquityChart();
+  scheduleLiveCharts({ hero: true, stats: false });
 });
 const detailStatusFilter = ref('');
 const detailPage = ref(1);
@@ -3514,13 +3573,18 @@ function renderOverviewCharts() {
   window.setTimeout(resizeAll, 200);
 }
 
+async function fetchEquitySnapsPayload(): Promise<EquitySnap[] | null> {
+  const res = await fetch(`/api/okx/okxShare100LiveEquity?t=${Date.now()}`, { cache: 'no-store', headers: authHeaders() });
+  if (!res.ok) return null;
+  const body = await res.json();
+  const data = body?.data ?? body;
+  return Array.isArray(data?.points) ? (data.points as EquitySnap[]) : [];
+}
+
 async function loadEquitySnaps() {
   try {
-    const res = await fetch(`/api/okx/okxShare100LiveEquity?t=${Date.now()}`, { cache: 'no-store', headers: authHeaders() });
-    if (!res.ok) return;
-    const body = await res.json();
-    const data = body?.data ?? body;
-    equitySnaps.value = Array.isArray(data?.points) ? data.points : [];
+    const points = await fetchEquitySnapsPayload();
+    if (points != null) equitySnaps.value = points;
   } catch {
     equitySnaps.value = [];
   }
@@ -3749,7 +3813,7 @@ async function openLocalOrderChart(row: LocalOrderRow) {
       barOpen: row.openTime ? formatTime(row.openTime) : null,
       symbol: shortInst(instId),
     };
-    chartBarType.value = '4h';
+    chartBarType.value = defaultLocalOrderChartBar(row);
     chartVisible.value = true;
     await fetchInstCurveDetail();
     return;
@@ -3987,6 +4051,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onStatsResize);
+  if (liveChartRenderRaf) cancelAnimationFrame(liveChartRenderRaf);
+  liveChartRenderRaf = 0;
   disposeStatsCharts();
   disposeOverviewCharts();
 });
@@ -4405,6 +4471,11 @@ onBeforeUnmount(() => {
   min-height: 0;
   overflow: hidden;
   border-radius: 18px;
+  position: relative;
+}
+
+.lp-card--equity {
+  position: relative;
 }
 
 .okx-account-tabs__label {
@@ -5035,17 +5106,36 @@ onBeforeUnmount(() => {
 }
 
 .okx-account-page.is-stats .lp-seg {
-  flex: 0 0 auto;
-  margin-top: calc(0.8% + 3px);
+  /* 方块保持适中高度；用 space-evenly 把三行均匀铺在数字和「扫描信息」之间，不拉高格子本身 */
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: max(6px, calc(0.7vh + 4px));
   grid-template-columns: repeat(4, minmax(0, 1fr));
   grid-template-rows: unset;
   grid-auto-rows: auto;
   grid-auto-flow: row;
+  align-content: space-evenly;
+  gap: max(6px, calc(0.5vh + 2px));
+}
+
+.okx-account-page.is-stats .lp-seg__cell {
+  min-height: 0;
+  height: auto;
 }
 
 .okx-account-page.is-stats .lp-seg__tick {
   height: clamp(22px, calc(2.1vh + 6px), 30px);
+  max-height: 30px;
   border-radius: 8px;
+  padding: 0 6px;
+  box-sizing: border-box;
+}
+
+.okx-account-page.is-stats .lp-seg__sym {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0;
 }
 
 .okx-account-page.is-stats .lp-seg-caption {
@@ -5056,13 +5146,13 @@ onBeforeUnmount(() => {
 .okx-account-page.is-stats .lp-equity-actions {
   flex: 0 0 auto;
   margin-top: auto;
-  padding-top: calc(0.7% + 3px);
+  padding: max(8px, calc(0.9vh + 2px)) 0 0;
 }
 
 .okx-account-page.is-stats .lp-card--index-combined {
   display: flex;
   flex-direction: column;
-  justify-content: flex-start;
+  justify-content: stretch;
   align-items: stretch;
   height: 100%;
   min-height: 0;
@@ -5088,30 +5178,45 @@ onBeforeUnmount(() => {
 }
 
 .okx-account-page.is-stats .lp-index-topvol-wrap {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  justify-content: flex-start;
-  /* 行内边距已对齐控制区，这里只留很小衔接，避免指数和代币空出一截 */
-  margin-top: max(2px, calc(0.2vh + 1px));
-}
-
-.okx-account-page.is-stats .lp-index-topvol,
-.okx-account-page.is-stats .lp-index-topvol__row {
-  flex: 0 0 auto;
+  justify-content: stretch;
+  margin-top: max(6px, calc(0.7vh + 4px));
 }
 
 .okx-account-page.is-stats .lp-index-topvol {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
   gap: 0;
 }
 
 .okx-account-page.is-stats .lp-index-topvol__row {
+  flex: 1 1 auto;
   align-items: center;
-  line-height: 1.25;
-  min-height: 0;
+  justify-content: space-between;
+  gap: 12px;
+  line-height: 1.2;
+  min-height: max-content;
   padding: max(8px, calc(0.9vh + 2px)) 0;
   box-sizing: border-box;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.45);
+}
+
+.okx-account-page.is-stats .lp-index-topvol__row:last-child {
+  border-bottom: 0;
+}
+
+.okx-account-page.is-stats .lp-index-topvol__name,
+.okx-account-page.is-stats .lp-index-topvol__pct {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
 }
 
 .okx-account-page.is-stats .lp-card--chart {
