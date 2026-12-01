@@ -2398,10 +2398,11 @@ function renderOverviewCharts() {
 
 async function loadEquitySnaps() {
   try {
-    const res = await fetch(`/reports/local-paper/equity.json?t=${Date.now()}`, { cache: 'no-store' });
+    const res = await fetch("/api/okx/okxShare100LocalPaperEquity?t=" + Date.now(), { cache: "no-store", headers: authHeaders() });
     if (!res.ok) return;
-    const data = await res.json();
-    equitySnaps.value = Array.isArray(data?.points) ? data.points : [];
+    const body = await res.json();
+    const data = body && body.data ? body.data : body;
+    equitySnaps.value = Array.isArray(data && data.points) ? data.points : [];
   } catch {
     equitySnaps.value = [];
   }

@@ -39,6 +39,7 @@
             end-placeholder="结束日期"
             value-format="YYYY-MM-DD"
             size="default"
+            clearable
             class="okx-account-date-range"
             @change="onClosedDateRangeChange"
           />
@@ -275,7 +276,7 @@
                 ></div>
               </section>
               <section class="lp-card okx-stats-card">
-                <div class="lp-card-kicker">当月每天盈亏</div>
+                <div class="lp-card-kicker">近30天盈亏</div>
                 <div ref="pnlRatioChartRef" class="okx-stats-chart"></div>
               </section>
             </div>
@@ -1079,13 +1080,8 @@ function bindEquityChartResize() {
 let dailyCountChart: ECharts | null = null;
 let pnlRatioChart: ECharts | null = null;
 
-function defaultClosedRange(): [string, string] {
-  const end = dayjs().format('YYYY-MM-DD');
-  const start = dayjs().startOf('month').format('YYYY-MM-DD');
-  return [start, end];
-}
-
-const closedDateRange = ref<[string, string]>(defaultClosedRange());
+/** 实盘日期默认空：不按月份筛选已平仓。清空时也不回退到本月。 */
+const closedDateRange = ref<[string, string] | null>(null);
 
 const starting = ref(false);
 const stopping = ref(false);
@@ -1255,9 +1251,16 @@ function configuredLimit(v: unknown, fallback: number): number {
 }
 const liveDailyLossLimit = computed(() => configuredLimit(overview.dailyLossLimit, 40));
 const liveSleeveMarginCap = computed(() => configuredLimit(overview.sleeveMarginCap, 20));
-const liveMaxOpen = computed(() => configuredLimit(overview.maxOpen, 12));
+/** 持仓格按当前策略最大持仓来画，和日期筛选无关；临时缩仓不把空格藏掉。 */
+const liveMaxOpen = computed(() => {
+  const n = configuredLimit(overview.maxOpen, 12);
+  return n >= 2 && n <= 24 ? n : 12;
+});
 
-const capitalBookLabel = computed(() => `${formatMoney(initialCapital.value)}U 书 · 滚动选币 Y15 多空 · Y规则（可同币对冲、仅浮亏且MFE<5%才让路、两阴10%且靠近极值才平、谷止损1%/涨幅10%留波动） · 硬顶${liveMaxOpen.value}仓`);
+const capitalBookLabel = computed(() => {
+  const label = String(overview.strategyLabel ?? '').trim() || '滚动选币 Y15 多空 · Y规则';
+  return `${formatMoney(initialCapital.value)}U 书 · ${label} · 硬顶${liveMaxOpen.value}仓`;
+});
 
 /** 本地 100U 书盯市权益（现金+保证金+未实现），给余额曲线 / 快照 / 现金占比用，不覆盖下单资金。 */
 const bookEquityMtm = computed(() => {
@@ -1877,9 +1880,8 @@ function onChartClosePosition() {
 async function loadOverview(opts?: { refresh?: boolean; includeClosed?: boolean; apply?: 'all' | 'amount' }) {
   const includeClosed = opts?.includeClosed !== false;
   const range = closedDateRange.value;
-  const startTime =
-    Array.isArray(range) && range[0] ? range[0] : dayjs().startOf('month').format('YYYY-MM-DD');
-  const endTime = Array.isArray(range) && range[1] ? range[1] : dayjs().format('YYYY-MM-DD');
+  const startTime = Array.isArray(range) && range[0] ? range[0] : '';
+  const endTime = Array.isArray(range) && range[1] ? range[1] : '';
   const res = await post<{ data: AccountOverview }>({
     url: '/okx/okxShare100LiveOverview',
     data: { startTime, endTime, refresh: !!opts?.refresh, includeClosed },
@@ -1926,27 +1928,8 @@ async function loadOverview(opts?: { refresh?: boolean; includeClosed?: boolean;
 }
 
 
-const LIVE_START_TIMEOUT_MS = 60_000;
 
-function isTimeoutLike(e: any): boolean {
-  const code = String(e?.code || "");
-  const msg = String(e?.message || "");
-  return code === "ECONNABORTED" || code === "ERR_CANCELED" || /timeout|timed out|aborted/i.test(msg);
-}
 
-async function fetchLiveRunning(): Promise<boolean> {
-  try {
-    const res = await post<{ data?: any }>({
-      url: "/okx/okxShare100LiveOverview",
-      data: {},
-      skipErrorNotify: true,
-    });
-    const data = (res as any)?.data ?? res;
-    return data?.running === true;
-  } catch {
-    return false;
-  }
-}
 
 async function toggleAutoStart() {
   if (autoStartSaving.value) return;
@@ -1991,7 +1974,7 @@ async function toggleAutoStart() {
 async function startLive() {
   try {
     await ElMessageBox.confirm(
-      `将在 OKX 真实账户按「滚动选币 Y15 多空 · Y规则」下单（只用 Y15，不开 NC；做多和做空；当月名单由前 3 个自然月 1D 滚动选出）。Y15 限价挂到交易所；谷/峰止损默认留 1%，涨幅超过 10% 后按涨幅的 10% 留波动（offset 变宽允许对已锁定谷/峰放松）；连续两根已收盘 4h 阴线且这两根自身跌超 10%、并且涨幅已超 10%、且收盘仍靠近入场后极值（从极值回撤不超过 25%）才按此规则平多（空单对称）；允许同币对冲，仅当前浮亏且旧仓 MFE 仍 <5% 时先平旧仓再开新信号（反向信号让路），浮盈或已达 5% 不让路、改为对冲开出。另有初始 ATR 止损与 +8R 后 50% 回撤。费率按实盘真实 taker/成交滑点，硬顶仍是 12 仓（上限不是要填满的目标）。仓位按起始资金 ${formatMoney(initialCapital.value)}U 计算（每单保证金帽 ${liveSleeveMarginCap.value}U、杠杆 2），硬顶 ${liveMaxOpen.value} 仓（上限不是要填满的目标，保证金不够则自然少开），不按账户权益加仓。账户须已是对冲模式才能启动开空。日亏损熔断 ${liveDailyLossLimit.value}U（上海时区已实现+未实现）。确认启动实盘？启动后不会把本地盘已有挂单搬过来。`,
+      '确认启动实盘交易？',
       '启动实盘',
       { type: 'warning', confirmButtonText: '启动', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger' },
     );
@@ -1999,41 +1982,25 @@ async function startLive() {
     return;
   }
   starting.value = true;
-  ElMessage.info("正在启动实盘，首次需加载K线并回看 Y15，可能需要几十秒…");
   try {
     const res = await post<{ data?: any; result?: boolean; msg?: string }>({
       url: "/okx/okxShare100LiveStart",
       data: {},
-      timeout: LIVE_START_TIMEOUT_MS,
+      timeout: 15_000,
       skipErrorNotify: true,
     });
     const data = (res as any)?.data ?? res;
     const already = data?.reason === "already-running" || data?.reason === "starting";
     if (data?.running === true || data?.started === true || already) {
+      overview.running = true;
       ElMessage.success("实盘已启动");
     } else if ((res as any)?.result === false || data?.started === false) {
       ElMessage.error(String(data?.error || data?.reason || (res as any)?.msg || "启动失败"));
     } else {
-      ElMessage.success("实盘已启动");
+      ElMessage.error(String(data?.error || data?.reason || (res as any)?.msg || "启动失败"));
     }
-    await refreshAll();
   } catch (e: any) {
-    // 后端 start 会同步加载 8 币 K 线并回看 Y15，常超过默认 15s；请求被取消后循环可能已经拉起。
-    if (isTimeoutLike(e)) {
-      let running = false;
-      for (let i = 0; i < 8 && !running; i++) {
-        await new Promise((r) => setTimeout(r, 3000));
-        running = await fetchLiveRunning();
-      }
-      if (running) {
-        ElMessage.success("实盘已启动");
-        await refreshAll();
-        return;
-      }
-      ElMessage.error("启动实盘超时，请刷新页面确认是否已经启动");
-    } else {
-      ElMessage.error(e?.message || "启动实盘失败");
-    }
+    ElMessage.error(e?.message || "启动实盘失败");
   } finally {
     starting.value = false;
   }
@@ -2110,7 +2077,7 @@ async function clearLocalMonitored() {
     } else {
       ElMessage.success(String(note));
     }
-    await refreshAll({ refresh: false, blockPage: true, includeClosed: true });
+    await refreshAll({ refresh: true, blockPage: true, includeClosed: true });
   } catch (e: any) {
     ElMessage.error(e?.message || '清除本地监控订单失败');
   } finally {
@@ -2167,7 +2134,7 @@ async function clearOneLocalMonitored(row: LocalOrderRow) {
     ElMessage.success(
       data?.note || `已清除 ${inst} 这一条本地监控。未撤交易所单，也未平掉持仓。`,
     );
-    await refreshAll({ refresh: false, blockPage: true, includeClosed: true });
+    await refreshAll({ refresh: true, blockPage: true, includeClosed: true });
   } catch (e: any) {
     ElMessage.error(e?.message || '清除这一条本地监控失败');
   } finally {
@@ -2204,7 +2171,7 @@ async function cancelOneExchangePending(row: LocalOrderRow) {
     ElMessage.success(
       data?.note || `已撤销 ${inst} 这一条交易所挂单并清除本地记录。未平掉持仓。`,
     );
-    await refreshAll({ refresh: false, blockPage: true, includeClosed: true });
+    await refreshAll({ refresh: true, blockPage: true, includeClosed: true });
   } catch (e: any) {
     ElMessage.error(e?.message || '取消这一条挂单失败');
   } finally {
@@ -2215,7 +2182,7 @@ async function cancelOneExchangePending(row: LocalOrderRow) {
 async function stopLive() {
   try {
     await ElMessageBox.confirm(
-      '停止实盘循环。已挂在交易所的限价开仓单和保护性止损会在停止时一并撤销。已成交持仓不会被平掉。确认停止？',
+      '确认停止实盘交易？已挂限价单和保护止损会撤销，持仓不会被平掉。',
       '停止实盘',
       { type: 'warning', confirmButtonText: '停止', cancelButtonText: '取消' },
     );
@@ -2225,8 +2192,9 @@ async function stopLive() {
   stopping.value = true;
   try {
     await post({ url: '/okx/okxShare100LiveStop', data: {} });
+    overview.running = false;
     ElMessage.success('实盘已停止');
-    await refreshAll();
+    await refreshAll({ blockPage: false, includeClosed: true });
   } catch (e: any) {
     ElMessage.error(e?.message || '停止实盘失败');
   } finally {
@@ -2236,7 +2204,7 @@ async function stopLive() {
 
 const pageReady = ref(false);
 
-/** 查询按钮：整页遮罩，只读当前账本、已平仓列表和曲线，不等交易所对账。 */
+/** 查询按钮：整页遮罩，只读当前账本、已平仓列表和曲线，不去交易所同步订单。 */
 function onManualRefresh() {
   void refreshAll({ refresh: false, blockPage: true, includeClosed: true });
 }
@@ -2273,12 +2241,7 @@ async function refreshAll(opts?: {
   if (blockPage) loading.value = true;
   suppressLiveChartWatch = true;
   try {
-    const jobs: Promise<unknown>[] = [
-      loadOverview({ refresh: !!opts?.refresh, includeClosed: opts?.includeClosed }),
-      loadEquitySnaps(),
-    ];
-    if (includeMarketTrend) jobs.push(loadMarketTrend());
-    await Promise.all(jobs);
+    await loadOverview({ refresh: !!opts?.refresh, includeClosed: opts?.includeClosed });
     pageReady.value = true;
   } catch (e: any) {
     ElMessage.error(e?.message || '实盘查询失败');
@@ -2288,6 +2251,12 @@ async function refreshAll(opts?: {
     suppressLiveChartWatch = false;
     scheduleLiveCharts({ hero: true, stats: true });
   }
+  const extras: Promise<unknown>[] = [loadEquitySnaps()];
+  if (includeMarketTrend) extras.push(loadMarketTrend());
+  void Promise.all(extras).then(async () => {
+    await nextTick();
+    scheduleLiveCharts({ hero: true, stats: false });
+  });
 }
 
 function closeTimeMs(row: LocalOrderRow): number {
@@ -2376,13 +2345,13 @@ function onDailyCountBarClick(params: unknown) {
   window.open(resolved.href, '_blank', 'noopener,noreferrer');
 }
 
-const monthlyPnlMonthLabel = computed(() => dayjs().format('YYYY-MM'));
+const monthlyPnlMonthLabel = computed(() => '近30天');
 
 function buildMonthlyDailyPnlCurve() {
-  const monthStart = dayjs().startOf('month');
-  const monthEnd = dayjs().endOf('month');
   const today = dayjs().startOf('day');
-  const lastDay = today.isBefore(monthEnd) ? today : monthEnd.startOf('day');
+  const monthStart = today.subtract(29, 'day');
+  const monthEnd = today.endOf('day');
+  const lastDay = today;
   const pnlByDay = new Map<string, number>();
   for (const r of localClosedRows.value) {
     const ct = dayjs(String(r.closeTime ?? ''));
@@ -2645,7 +2614,7 @@ function renderStatsCharts() {
           },
         },
       ],
-      graphic: monthPnl.labels.length && monthHasTrade ? [] : emptyGraphic('当月暂无盈亏'),
+      graphic: monthPnl.labels.length && monthHasTrade ? [] : emptyGraphic('近30天暂无盈亏'),
     }, !statsChartsHaveOption);
   const firstStats = !statsChartsHaveOption;
   statsChartsHaveOption = true;
@@ -3574,11 +3543,21 @@ function renderOverviewCharts() {
 }
 
 async function fetchEquitySnapsPayload(): Promise<EquitySnap[] | null> {
-  const res = await fetch(`/api/okx/okxShare100LiveEquity?t=${Date.now()}`, { cache: 'no-store', headers: authHeaders() });
-  if (!res.ok) return null;
-  const body = await res.json();
-  const data = body?.data ?? body;
-  return Array.isArray(data?.points) ? (data.points as EquitySnap[]) : [];
+  const ac = new AbortController();
+  const timer = window.setTimeout(() => ac.abort(), 15_000);
+  try {
+    const res = await fetch(`/api/okx/okxShare100LiveEquity?t=${Date.now()}`, {
+      cache: 'no-store',
+      headers: authHeaders(),
+      signal: ac.signal,
+    });
+    if (!res.ok) return null;
+    const body = await res.json();
+    const data = body?.data ?? body;
+    return Array.isArray(data?.points) ? (data.points as EquitySnap[]) : [];
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 async function loadEquitySnaps() {
@@ -4045,7 +4024,7 @@ function openScanDialog() {
 }
 
 onMounted(() => {
-  void refreshAll({ refresh: false, blockPage: true });
+  void refreshAll({ refresh: false, blockPage: true, includeClosed: true });
   window.addEventListener('resize', onStatsResize);
 });
 
@@ -4174,11 +4153,12 @@ onBeforeUnmount(() => {
 }
 
 .okx-account-page .lp-seg {
+  display: grid;
   margin-top: 8px;
   width: 100%;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-template-rows: unset;
-  grid-auto-rows: auto;
+  grid-template-rows: none;
+  grid-auto-rows: 26px;
   grid-auto-flow: row;
   gap: 6px;
   align-items: stretch;
@@ -4202,6 +4182,16 @@ onBeforeUnmount(() => {
   -webkit-appearance: none;
   cursor: default;
   box-sizing: border-box;
+  background: #f3e0cc;
+  box-shadow: inset 0 0 0 1px rgba(176, 130, 96, 0.45);
+}
+.okx-account-page .lp-seg__tick.is-on {
+  background: linear-gradient(180deg, #7DCEC0 0%, var(--lp-coral) 100%);
+  box-shadow: none;
+}
+.okx-account-page .lp-seg__tick.is-pending {
+  background: linear-gradient(180deg, #F0C987 0%, #D4A017 100%);
+  box-shadow: none;
 }
 
 .okx-account-page .lp-seg__sym {
@@ -5107,11 +5097,12 @@ onBeforeUnmount(() => {
 
 .okx-account-page.is-stats .lp-seg {
   /* 方块保持适中高度；用 space-evenly 把三行均匀铺在数字和「扫描信息」之间，不拉高格子本身 */
+  display: grid;
   flex: 1 1 auto;
   min-height: 0;
   margin-top: max(6px, calc(0.7vh + 4px));
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-template-rows: unset;
+  grid-template-rows: none;
   grid-auto-rows: auto;
   grid-auto-flow: row;
   align-content: space-evenly;

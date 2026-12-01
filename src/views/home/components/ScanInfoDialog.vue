@@ -88,11 +88,19 @@
               </template>
               <template v-if="universe.computedAt"> · 上次计算 {{ universe.computedAt }}（Asia/Shanghai）</template>
             </p>
-            <p v-if="universe.lookbackStart || universe.lookbackEnd || universeSourceLabel" class="lp-scan-sec__hint">
+            <p v-if="isMonthlyFreeze || universe.lookbackStart || universe.lookbackEnd || universeSourceLabel || universeFilterHint" class="lp-scan-sec__hint">
+              <template v-if="isMonthlyFreeze">
+                按月冻结 {{ universe.freezeMonth || '当月' }} 加密 cat1 名单，月中不再日更
+              </template>
+              <template v-else-if="universeModeLabel === 'rolling'">
+                滚动选币，名单按日更新
+              </template>
               <template v-if="universe.lookbackStart || universe.lookbackEnd">
+                <template v-if="isMonthlyFreeze"> · </template>
                 回看窗口 {{ universe.lookbackStart || '—' }} 至 {{ universe.lookbackEnd || '—' }}
               </template>
               <template v-if="universeSourceLabel"> · {{ universeSourceLabel }}</template>
+              <template v-if="universeFilterHint"> · {{ universeFilterHint }}</template>
             </p>
           </div>
           <div v-if="!universeList.length" class="lp-scan-empty">暂无扫描代币名单</div>
@@ -303,7 +311,12 @@
       </div>
     </template>
     <p class="lp-scan-note">
-      每天 23:00（Asia/Shanghai）按最近 90 个已收盘日自动计算活跃合约，范围包括加密、股票和黄金等大宗商品的 USDT 永续。自动入选的不可取消；可额外勾选其他合约加入扫描名单。列表中的统计同为这一窗口：日线根数、振幅超过 10% 的天数、占比、日均振幅、日均成交额。
+      <template v-if="isMonthlyFreeze">
+        当前按月冻结加密 cat1 名单（{{ universe?.freezeMonth || '当月' }}），回看上月之前的 90 个已收盘日，月中不再按日更换。自动入选的不可取消；可额外勾选其他合约加入扫描名单。列表中的统计同为这一窗口：日线根数、振幅超过 10% 的天数、占比、日均振幅、日均成交额。
+      </template>
+      <template v-else>
+        每天 23:00（Asia/Shanghai）按最近 90 个已收盘日自动计算活跃合约，范围包括加密、股票和黄金等大宗商品的 USDT 永续。自动入选的不可取消；可额外勾选其他合约加入扫描名单。列表中的统计同为这一窗口：日线根数、振幅超过 10% 的天数、占比、日均振幅、日均成交额。
+      </template>
     </p>
     <div class="lp-universe-picker__toolbar">
       <el-button type="success" class="lp-uni-btn" :loading="universeComputing" @click="recomputeUniverse">
@@ -431,6 +444,9 @@ type UniverseView = {
   computedAt?: string;
   lookbackStart?: string;
   lookbackEnd?: string;
+  freezeMonth?: string;
+  freezeAsOf?: string;
+  instCategories?: string[];
   source?: string;
   timezone?: string;
   candidates?: UniverseCandidate[];
@@ -508,9 +524,61 @@ const universeList = computed(() => {
   return rows;
 });
 
+function strategyIdLooksMonthlyFreeze(id: string): boolean {
+  return id.includes('M12YMFNA') || id.includes('Y15WF4M12YMFNA') || id.includes('M12YMF') || id.includes('Y15WF4M12YMF');
+}
+
+const headerRuleConfig = computed(() => {
+  const h = header.value as Record<string, unknown>;
+  const cfg = h.ruleConfig || h.rule_config;
+  return cfg && typeof cfg === 'object' ? (cfg as Record<string, unknown>) : null;
+});
+
+const universeModeLabel = computed(() => {
+  const h = header.value as Record<string, unknown>;
+  const fromHeader = String(h.universeMode || h.universe_mode || '').trim();
+  if (fromHeader) return fromHeader;
+  const cfg = headerRuleConfig.value;
+  if (cfg && cfg.universeMode) return String(cfg.universeMode);
+  if (h.monthlyFreezeUniverse === true || (cfg && cfg.monthlyFreeze === true)) return 'monthly_freeze';
+  return strategyIdLooksMonthlyFreeze(String(header.value.strategyId || '')) ? 'monthly_freeze' : '';
+});
+
+const isMonthlyFreeze = computed(() => {
+  const h = header.value as Record<string, unknown>;
+  if (h.monthlyFreezeUniverse === true) return true;
+  if (h.monthlyFreezeUniverse === false) return false;
+  const cfg = headerRuleConfig.value;
+  if (cfg && cfg.monthlyFreeze === true) return true;
+  if (cfg && cfg.monthlyFreeze === false) return false;
+  if (universeModeLabel.value === 'monthly_freeze') return true;
+  if (universeModeLabel.value === 'rolling') return false;
+  return strategyIdLooksMonthlyFreeze(String(header.value.strategyId || ''));
+});
+
+const universeFilterHint = computed(() => {
+  const h = header.value as Record<string, unknown>;
+  const explicit = String(h.universeFilterHint || h.ampFilterLabel || '').trim();
+  if (explicit) return explicit;
+  const cfg = headerRuleConfig.value || {};
+  const amp = String(h.ampFilter || cfg.ampFilter || 'none');
+  const bits: string[] = [];
+  if (amp === 'amp40c') bits.push('振幅大于0.40或连续两月最高则剔除');
+  else if (amp === 'amp40') bits.push('月初振幅大于0.40则剔除');
+  else if (amp === 'amp2c') bits.push('连续两月振幅最高则剔除');
+  const cooldown = Number(h.reentryCooldownHours ?? cfg.reentryCooldownHours ?? 0);
+  if (cooldown > 0) bits.push(`亏损后再入场间隔${cooldown}小时`);
+  if (h.yieldToOpposite === false || cfg.yieldToOpposite === false) bits.push('关让路');
+  if (h.noAtrHardStop === true || cfg.noAtrHardStop === true) bits.push('取消ATR硬止');
+  return bits.join('，');
+});
+
 const universeSourceLabel = computed(() => {
   const source = String(universe.value?.source || '');
   if (!source) return '';
+  if (isMonthlyFreeze.value && (source === 'startup' || source.startsWith('startup') || source === 'scheduled-23:00' || source.startsWith('scheduled-23:00') || source.startsWith('computed:') || source === 'strategy-switch' || source.startsWith('strategy-switch'))) {
+    return '来源：按月冻结名单';
+  }
   if (source === 'scheduled-23:00' || source.startsWith('scheduled-23:00')) return '来源：每日 23:00 自动计算';
   if (source === 'manual' || source.startsWith('manual')) return '来源：手动重算';
   if (source === 'startup' || source.startsWith('startup')) return '来源：启动补算';
@@ -696,7 +764,21 @@ async function saveUniverseManual() {
 function recountClose(close: any) {
   const raw = Array.isArray(close?.coins) ? close.coins : [];
   const hiddenOffList = raw.filter((row: any) => isOffMonthlyList(row)).length;
-  const coins = raw.filter((row: any) => !isOffMonthlyList(row));
+  const filtered = raw.filter((row: any) => !isOffMonthlyList(row));
+  const latest = new Map<string, any>();
+  const anonymous: any[] = [];
+  for (const row of filtered) {
+    const instId = String(row?.instId || row?.symbol || '').trim();
+    if (!instId) {
+      anonymous.push(row);
+      continue;
+    }
+    const prev = latest.get(instId);
+    if (!prev || String(row?.scannedAt || '') >= String(prev?.scannedAt || '')) {
+      latest.set(instId, row);
+    }
+  }
+  const coins = [...latest.values(), ...anonymous];
   let matchCount = 0;
   let noMatchCount = 0;
   let skipCount = 0;
@@ -790,8 +872,13 @@ const loopTagType = computed(() => {
 });
 
 const strategyLabel = computed(() => {
+  const named = String((header.value as { strategyName?: string; strategyLabel?: string }).strategyName || (header.value as { strategyLabel?: string }).strategyLabel || '').trim();
+  if (named) return named;
   const id = String(header.value.strategyId || '');
   if (!id) return '—';
+  // 必须先匹配 M12YMFNA / M12YMF，避免被更短的 M12Y / Y15WF4M12Y 前缀误判成滚动选币
+  if (id.includes('M12YMFNA') || id.includes('Y15WF4M12YMFNA')) return '按月冻结cat1 关让路取消ATR';
+  if (id.includes('M12YMF') || id.includes('Y15WF4M12YMF')) return '按月冻结cat1 关让路';
   if (id.includes('M12Y') || id.includes('Y15WF4M12Y')) return '滚动选币 Y15 多空 · Y规则';
   if (id.includes('M12K') || id.includes('V110K') || id.includes('Y15WF4M12K')) return '滚动选币 Y15 多空 · K规则';
   if (id.includes('Y15WF4') || id.includes('滚动选币')) return '滚动选币 Y15 多空';

@@ -36,7 +36,7 @@
             />
           </div>
           <el-tag v-if="labelQuery.trim() || finalMin.trim() || finalMax.trim()" type="info" effect="plain" size="large" class="atr-filter-count">
-            {{ displayRuns.length }}/{{ runs.length }}
+            {{ runTotal }}/{{ runTotalAll }}
           </el-tag>
           <button
             type="button"
@@ -208,20 +208,21 @@
 
     <div class="lp-glass-shell lp-glass-shell--lower atr-body-shell">
       <el-table
-        :data="displayRuns"
+        :data="runs"
         stripe
         border
         height="100%"
         class="atr-table"
         highlight-current-row
         :default-sort="{ prop: 'createdAt', order: 'descending' }"
+        @sort-change="onRunSortChange"
       >
         <el-table-column prop="label" label="档名" min-width="260" show-overflow-tooltip>
           <template #default="{ row }">
             <el-tag type="warning" effect="plain" class="atr-label-link" @click.stop="openOrders(row)">{{ row.label }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="createdAt" label="创建时间" min-width="168" align="center" sortable :sort-method="sortByCreatedAt">
+        <el-table-column prop="createdAt" label="创建时间" min-width="168" align="center" sortable="custom">
           <template #header>
             <el-tooltip content="本档当前结果对应回测的提交启动时间（北京时间）；无记录显示—" placement="top"><span>创建时间</span></el-tooltip>
           </template>
@@ -230,38 +231,38 @@
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="ATR止盈R" min-width="110" align="center" sortable :sort-method="sortByAtrR">
+        <el-table-column prop="backtestDays" label="回测天数" min-width="100" align="right" sortable="custom">
+          <template #header>
+            <el-tooltip content="该档回测窗口的历日天数（含起止当天）" placement="top"><span>回测天数</span></el-tooltip>
+          </template>
           <template #default="{ row }">
-            <span v-if="row.atrTakeProfitR != null">{{ formatAtrR(row.atrTakeProfitR) }}</span>
+            <span v-if="runBacktestDays(row) != null">{{ formatBacktestDays(runBacktestDays(row)) }}</span>
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="起资" min-width="90" align="right" sortable :sort-method="sortByInitial">
+        <el-table-column prop="initialCapital" label="起资" min-width="90" align="right" sortable="custom">
           <template #default="{ row }">{{ fmtNum(row.initialCapital, 0) }}</template>
         </el-table-column>
-        <el-table-column label="保证金" min-width="90" align="right" sortable :sort-method="sortByMargin">
+        <el-table-column prop="margin" label="保证金" min-width="90" align="right" sortable="custom">
           <template #default="{ row }">{{ fmtNum(row.margin, 0) }}</template>
         </el-table-column>
-        <el-table-column label="杠杆" min-width="80" align="right" sortable :sort-method="sortByLeverage">
-          <template #default="{ row }">{{ row.leverage }}×</template>
-        </el-table-column>
-        <el-table-column label="终资" min-width="100" align="right" sortable :sort-method="sortByFinal">
+        <el-table-column prop="finalCapital" label="终资" min-width="100" align="right" sortable="custom">
           <template #default="{ row }">
             <span :class="returnPctTone(row.returnPct)">{{ fmtNum(row.finalCapital, 1) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="收益%" min-width="100" align="right" sortable :sort-method="sortByReturn">
+        <el-table-column prop="returnPct" label="收益%" min-width="100" align="right" sortable="custom">
           <template #default="{ row }">
             <span :class="returnPctTone(row.returnPct)">{{ fmtPct(row.returnPct) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="胜率" min-width="90" align="right" sortable :sort-method="sortByWinRate">
+        <el-table-column prop="winRatePct" label="胜率" min-width="90" align="right" sortable="custom">
           <template #default="{ row }">
             <span :class="winRateTone(row.winRatePct)">{{ fmtNum(row.winRatePct, 1) }}%</span>
           </template>
         </el-table-column>
-        <el-table-column prop="trades" label="笔数" min-width="80" align="right" sortable />
-        <el-table-column label="持仓天数" min-width="100" align="right" sortable :sort-method="sortByAvgHold">
+        <el-table-column prop="trades" label="笔数" min-width="80" align="right" sortable="custom" />
+        <el-table-column prop="avgHoldDays" label="持仓天数" min-width="100" align="right" sortable="custom">
           <template #header>
             <el-tooltip content="平均持仓天数：各订单 (平仓时间−开仓时间)/86400 的算术平均" placement="top">
               <span>持仓天数</span>
@@ -272,29 +273,39 @@
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="回撤" min-width="90" align="right" sortable :sort-method="sortByDrawdown">
+        <el-table-column prop="maxDrawdownPct" label="回撤" min-width="90" align="right" sortable="custom">
           <template #default="{ row }">
             <span :class="drawdownTone(row.maxDrawdownPct)">{{ fmtNum(row.maxDrawdownPct, 1) }}%</span>
           </template>
         </el-table-column>
-        <el-table-column label="最大单" min-width="100" align="right" sortable :sort-method="sortByMaxWin">
+        <el-table-column label="" min-width="230" fixed="right" align="center">
           <template #default="{ row }">
-            <span class="rise">{{ fmtNum(row.maxWin, 1) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="平均单" min-width="100" align="right" sortable :sort-method="sortByAvgTrade">
-          <template #default="{ row }">
-            <span :class="tone(row.avgTrade)">{{ fmtNum(row.avgTrade, 2) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="" min-width="180" fixed="right" align="center">
-          <template #default="{ row }">
+            <el-button
+              class="atr-apply-btn"
+              link
+              type="success"
+              :disabled="!liveApplyTarget(row) || applyingRunId === row.runId"
+              :title="liveApplyTarget(row) ? undefined : applyDisabledReason(row)"
+              @click.stop="confirmApplyLiveStrategy(row)"
+            >应用</el-button>
             <el-button link type="primary" @click.stop="openHelp(row)">说明</el-button>
             <el-button link type="primary" @click.stop="openOrders(row)">订单</el-button>
             <el-button link type="danger" @click.stop="confirmDeleteRun(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
+      <div class="atr-compare-pager">
+        <el-pagination
+          v-model:current-page="runPage"
+          v-model:page-size="runPageSize"
+          :total="runTotal"
+          :page-sizes="[10, 20, 50, 100]"
+          layout="total, sizes, prev, pager, next"
+          background
+          @current-change="onRunPageChange"
+          @size-change="onRunPageSizeChange"
+        />
+      </div>
     </div>
 
     <el-dialog
@@ -578,7 +589,18 @@ type RunRow = {
   avgTrade?: number;
   approxFinalExTop5?: number;
   atrTakeProfitR?: number | null;
+  window?: string;
   description?: string;
+  backtestDays?: number | null;
+  avgHoldDays?: number | null;
+  ruleProfileId?: string | null;
+  liveStrategyKey?: string | null;
+  liveStrategyName?: string | null;
+  canApply?: boolean;
+  applyReady?: boolean;
+  cannotApplyReason?: string | null;
+  help?: RuleHelp | null;
+  ruleConfig?: Record<string, unknown> | null;
 };
 
 type OrderRow = {
@@ -824,28 +846,38 @@ function createdAtKey(v?: string | null): number {
   return Number.isFinite(t) ? t : Number.NEGATIVE_INFINITY;
 }
 
-const displayRuns = computed(() => {
-  let list = [...runs.value];
-  const q = labelQuery.value.trim().toLowerCase();
-  if (q) {
-    list = list.filter((r) => (r.label || '').toLowerCase().includes(q));
-  }
-  const lo = parseEquityBound(finalMin.value);
-  const hi = parseEquityBound(finalMax.value);
-  if (lo != null || hi != null) {
-    list = list.filter((r) => {
-      const v = Number(r.finalCapital);
-      if (!Number.isFinite(v)) return false;
-      if (lo != null && v < lo) return false;
-      if (hi != null && v > hi) return false;
-      return true;
-    });
-  }
-  list.sort((a, b) => createdAtKey(b.createdAt) - createdAtKey(a.createdAt));
-  return list;
+const runPage = ref(1);
+const runPageSize = ref(20);
+const runTotal = ref(0);
+const runTotalAll = ref(0);
+const runSortProp = ref('createdAt');
+const runSortOrder = ref<'ascending' | 'descending' | null>('descending');
+let compareReqSeq = 0;
+let filterDebounce: ReturnType<typeof setTimeout> | null = null;
+
+function onRunSortChange(payload: { prop?: string; order?: 'ascending' | 'descending' | null }) {
+  runSortProp.value = String(payload?.prop || 'createdAt');
+  runSortOrder.value = payload?.order ?? null;
+  runPage.value = 1;
+  void loadCompare();
+}
+
+function onRunPageChange() {
+  void loadCompare();
+}
+
+function onRunPageSizeChange() {
+  runPage.value = 1;
+  void loadCompare();
+}
+
+watch([labelQuery, finalMin, finalMax], () => {
+  if (filterDebounce) clearTimeout(filterDebounce);
+  filterDebounce = setTimeout(() => {
+    runPage.value = 1;
+    void loadCompare();
+  }, 300);
 });
-
-
 
 /** 根据档名 / runId 生成中文规则说明（与页面显示名对齐）。 */
 function explainRun(row: RunRow): RuleHelp {
@@ -2038,9 +2070,29 @@ function explainRun(row: RunRow): RuleHelp {
   return { key: rid || label, title: label, sections, note: note || undefined };
 }
 
+function helpFromProfile(row: RunRow): RuleHelp | null {
+  const src = row?.help;
+  if (!src || !Array.isArray(src.sections) || !src.sections.length) return null;
+  const title = String(src.title || row.label || row.runId || '说明');
+  const sections = src.sections.map((sec) => ({
+    key: String(sec.key || ''),
+    title: String(sec.title || ''),
+    lines: Array.isArray(sec.lines) ? sec.lines.map((ln) => ({ ...ln })) : [],
+  }));
+  const importedDesc = String(row.description || '').trim();
+  if (importedDesc && !sections.some((s) => s.key === 'extra')) {
+    sections.unshift({
+      key: 'extra',
+      title: '完整规则',
+      lines: [{ text: importedDesc }],
+    });
+  }
+  return { key: String(src.key || row.runId || title), title, sections, note: src.note };
+}
+
 function openHelp(row: RunRow) {
   try {
-    helpItem.value = explainRun(row);
+    helpItem.value = helpFromProfile(row) || explainRun(row);
   } catch (e: any) {
     console.error('explainRun failed', e);
     const title = String(row?.label || row?.runId || '未命名');
@@ -2271,10 +2323,48 @@ function fmtHoldDays(n?: number | null) {
   return Number(n).toFixed(2);
 }
 
-function formatAtrR(n?: number | null) {
-  if (n == null || Number.isNaN(Number(n))) return '—';
-  const v = Number(n);
-  return Number.isInteger(v) ? String(v) : String(v);
+function parseWindowBounds(raw?: string | null): { start: string; end: string } | null {
+  if (!raw) return null;
+  const dates = String(raw).match(/\d{4}-\d{2}-\d{2}/g);
+  if (!dates || dates.length < 2) return null;
+  return { start: dates[0], end: dates[1] };
+}
+
+/** 历日天数，含起止当天。例如 2026-08-27→2026-11-26 = 92。 */
+function inclusiveCalendarDays(start: string, end: string): number | null {
+  const m1 = /^(\d{4})-(\d{2})-(\d{2})$/.exec(start);
+  const m2 = /^(\d{4})-(\d{2})-(\d{2})$/.exec(end);
+  if (!m1 || !m2) return null;
+  const a = Date.UTC(Number(m1[1]), Number(m1[2]) - 1, Number(m1[3]));
+  const b = Date.UTC(Number(m2[1]), Number(m2[2]) - 1, Number(m2[3]));
+  if (!Number.isFinite(a) || !Number.isFinite(b) || b < a) return null;
+  return Math.round((b - a) / 86400000) + 1;
+}
+
+/**
+ * 该档回测窗口文本：优先行内 window（含从 compare.json 按 runId 补上的），
+ * 其次说明里「窗口/官方窗口 + 起止日」，再退回页头总窗口。
+ * 不用说明里第一对日期，避免误用选币回看窗口。
+ */
+function runWindowText(row: RunRow): string | null {
+  const w = String(row.window || '').trim();
+  if (w) return w;
+  const desc = String(row.description || '');
+  const m = desc.match(/窗口\s*(\d{4}-\d{2}-\d{2})\s*[→~\-至到]+\s*(\d{4}-\d{2}-\d{2})/);
+  if (m) return `${m[1]}→${m[2]}`;
+  const mw = String(meta.value.window || '').trim();
+  return mw || null;
+}
+
+function runBacktestDays(row: RunRow): number | null {
+  const bounds = parseWindowBounds(runWindowText(row));
+  if (!bounds) return null;
+  return inclusiveCalendarDays(bounds.start, bounds.end);
+}
+
+function formatBacktestDays(n?: number | null) {
+  if (n == null || !Number.isFinite(Number(n))) return '—';
+  return String(Math.round(Number(n)));
 }
 
 function numOrNeg(v: unknown): number {
@@ -2284,17 +2374,14 @@ function numOrNeg(v: unknown): number {
 function sortByCreatedAt(a: RunRow, b: RunRow) {
   return createdAtKey(a.createdAt) - createdAtKey(b.createdAt);
 }
-function sortByAtrR(a: RunRow, b: RunRow) {
-  return numOrNeg(a.atrTakeProfitR) - numOrNeg(b.atrTakeProfitR);
+function sortByBacktestDays(a: RunRow, b: RunRow) {
+  return numOrNeg(runBacktestDays(a)) - numOrNeg(runBacktestDays(b));
 }
 function sortByInitial(a: RunRow, b: RunRow) {
   return numOrNeg(a.initialCapital) - numOrNeg(b.initialCapital);
 }
 function sortByMargin(a: RunRow, b: RunRow) {
   return numOrNeg(a.margin) - numOrNeg(b.margin);
-}
-function sortByLeverage(a: RunRow, b: RunRow) {
-  return numOrNeg(a.leverage) - numOrNeg(b.leverage);
 }
 function sortByFinal(a: RunRow, b: RunRow) {
   return numOrNeg(a.finalCapital) - numOrNeg(b.finalCapital);
@@ -2311,11 +2398,127 @@ function sortByAvgHold(a: RunRow, b: RunRow) {
 function sortByDrawdown(a: RunRow, b: RunRow) {
   return numOrNeg(a.maxDrawdownPct) - numOrNeg(b.maxDrawdownPct);
 }
-function sortByMaxWin(a: RunRow, b: RunRow) {
-  return numOrNeg(a.maxWin) - numOrNeg(b.maxWin);
+
+type LiveApplyTarget = { key: string; name: string };
+
+const LIVE_APPLY_Y = new Set(['m12y90d3m', 'm12y_live30d', 'm12y_live1113', 'm12y_lmt1113', 'm12y_lmt3m', 'm12y']);
+const LIVE_APPLY_MF = new Set(['lmty0c1mf', 'lmty0c1mfj8']);
+const LIVE_APPLY_NA = new Set(['lmty0c1mfna', 'lmty0c1mfnaj8', 'na', 'naj8']);
+
+function shortCompareRunId(runId: string): string {
+  const s = String(runId || '').trim();
+  const i = s.lastIndexOf('_l2_');
+  return i >= 0 ? s.slice(i + 4) : s;
 }
-function sortByAvgTrade(a: RunRow, b: RunRow) {
-  return numOrNeg(a.avgTrade) - numOrNeg(b.avgTrade);
+
+function applyDisabledReason(row: Pick<RunRow, 'runId' | 'cannotApplyReason' | 'canApply' | 'applyReady'> | null | undefined): string {
+  const reason = String(row?.cannotApplyReason || '').trim();
+  return reason || '这套还不能直接切到实盘';
+}
+
+/** 优先用汇总表的规则配置：可落地且当前实盘包已支持的才能点应用。 */
+function liveApplyTarget(row: Pick<RunRow, 'runId' | 'canApply' | 'applyReady' | 'liveStrategyKey' | 'liveStrategyName'> | null | undefined): LiveApplyTarget | null {
+  if (!row) return null;
+  const keyFromRow = String(row.liveStrategyKey || '').trim();
+  const nameFromRow = String(row.liveStrategyName || '').trim();
+  if (row.canApply && row.applyReady && keyFromRow) {
+    return { key: keyFromRow, name: nameFromRow || keyFromRow };
+  }
+  if (row.canApply && row.applyReady === false) {
+    return null;
+  }
+  // 兼容尚未带回填字段的旧响应：仍按精确短 id 映射三套已在跑的包。
+  const raw = String(row.runId || '').trim();
+  if (!raw) return null;
+  const short = shortCompareRunId(raw);
+  if (LIVE_APPLY_NA.has(short) || raw === 'lmty0c1mfna') {
+    return { key: 'lmty0c1mfna', name: nameFromRow || '按月冻结cat1 关让路取消ATR' };
+  }
+  if (LIVE_APPLY_MF.has(short) || raw === 'lmty0c1mf') {
+    return { key: 'lmty0c1mf', name: nameFromRow || '按月冻结cat1 关让路' };
+  }
+  if (LIVE_APPLY_Y.has(short)) {
+    return { key: 'm12y', name: nameFromRow || '滚动选币 Y规则' };
+  }
+  return null;
+}
+
+const applyingRunId = ref('');
+
+function friendlyLiveSwitchError(err: unknown, fallback: string): string {
+  const anyErr = err as any;
+  const status = anyErr?.response?.status ?? anyErr?.status;
+  const pieces = [
+    anyErr?.response?.data?.msg,
+    anyErr?.response?.data?.message,
+    anyErr?.msg,
+    anyErr?.message,
+    typeof err === 'string' ? err : '',
+  ]
+    .map((x) => (x == null ? '' : String(x).trim()))
+    .filter(Boolean);
+  const text = pieces[0] || '';
+  const blob = `${status || ''} ${text} ${JSON.stringify(anyErr?.response?.data || {})}`.toLowerCase();
+  if (
+    status === 404
+    || status === 405
+    || status === 501
+    || /404|405|not found|no static resource|cannot post|method not allowed|未找到|不支持/.test(blob)
+  ) {
+    return '当前服务还不支持在线切换';
+  }
+  if (/持仓|挂单/.test(text)) {
+    return text;
+  }
+  if (/对不上|不能切换|写入配置失败/.test(text)) {
+    return text;
+  }
+  if (!text) {
+    return fallback;
+  }
+  // 避免把堆栈、路径、HTML 错误页直接摊给页面
+  if (/exception|stack|apache|nginx|whitelabel|java\.|\/okx\//i.test(text) || text.length > 180) {
+    return '当前服务还不支持在线切换';
+  }
+  return text;
+}
+
+async function confirmApplyLiveStrategy(row: RunRow) {
+  const target = liveApplyTarget(row);
+  if (!target) {
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确认将实盘策略切换为${target.name}？`,
+      '确认',
+      {
+        confirmButtonText: '确认',
+        cancelButtonText: '取消',
+        distinguishCancelAndClose: true,
+      },
+    );
+  } catch {
+    return;
+  }
+  applyingRunId.value = String(row.runId || '');
+  try {
+    const res = await post<ApiEnvelope<{ switched?: boolean; message?: string; strategyName?: string }>>({
+      url: '/okx/okxShare100LiveSwitchStrategy',
+      data: { runId: row.runId, strategyKey: target.key },
+      skipErrorNotify: true,
+    });
+    if (res?.result === false) {
+      ElMessage.error(friendlyLiveSwitchError(res, '当前服务还不支持在线切换'));
+      return;
+    }
+    const name = res?.data?.strategyName || target.name;
+    ElMessage.success(String(res?.data?.message || res?.msg || `已切换为${name}`));
+  } catch (e) {
+    ElMessage.error(friendlyLiveSwitchError(e, '当前服务还不支持在线切换'));
+  } finally {
+    applyingRunId.value = '';
+  }
 }
 
 async function confirmDeleteRun(row: RunRow) {
@@ -2685,15 +2888,30 @@ async function withSleeves(runId: string, list: OrderRow[]): Promise<OrderRow[]>
 
 async function loadCompare() {
   loading.value = true;
+  const seq = ++compareReqSeq;
+  const params = new URLSearchParams();
+  params.set('page', String(Math.max(1, runPage.value || 1)));
+  params.set('pageSize', String(runPageSize.value || 20));
+  const q = labelQuery.value.trim();
+  if (q) params.set('q', q);
+  const lo = finalMin.value.trim();
+  const hi = finalMax.value.trim();
+  if (lo) params.set('finalMin', lo);
+  if (hi) params.set('finalMax', hi);
+  if (runSortProp.value) params.set('sortProp', runSortProp.value);
+  if (runSortOrder.value) params.set('sortOrder', runSortOrder.value);
   try {
-    const res = await get<ApiEnvelope<ComparePayload>>({
-      url: '/okx/backtest-runs',
-    });
-    if (res?.result === false) {
-      ElMessage.error(String(res?.msg || '加载对照失败'));
-      return;
+    const res = await fetch(`/reports/atr-compare/runs?${params.toString()}`, { cache: 'no-store' });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
     }
-    const data = res?.data || {};
+    const data = (await res.json()) as ComparePayload & {
+      total?: number;
+      totalAll?: number;
+      page?: number;
+      runs?: RunRow[];
+    };
+    if (seq !== compareReqSeq) return;
     meta.value = {
       title: data.title,
       window: data.window,
@@ -2704,16 +2922,15 @@ async function loadCompare() {
     const prev = currentRun.value;
     const prevFp = prev ? runCacheFp(prev) : null;
     runs.value = nextRuns;
-    evictStaleViewCaches(nextRuns);
+    runTotal.value = Number(data.total ?? nextRuns.length) || 0;
+    runTotalAll.value = Number(data.totalAll ?? data.total ?? nextRuns.length) || 0;
+    if (Number(data.page) > 0 && Number(data.page) !== runPage.value) {
+      runPage.value = Number(data.page);
+    }
     if (prev?.runId) {
       const updated = nextRuns.find((r) => r.runId === prev.runId) || null;
       if (!updated) {
-        evictCachesForRun(prev.runId);
-        if (dialogVisible.value) dialogVisible.value = false;
-        currentRun.value = null;
-        overviewOrders.value = [];
-        orders.value = [];
-        orderTotal.value = 0;
+        // 当前页可能不含已打开的那一行，不因此关掉订单弹窗
       } else {
         currentRun.value = updated;
         if (runCacheFp(updated) !== prevFp) {
@@ -2729,9 +2946,10 @@ async function loadCompare() {
       }
     }
   } catch (e: any) {
+    if (seq !== compareReqSeq) return;
     ElMessage.error(`加载对照失败：${e?.message || e}`);
   } finally {
-    loading.value = false;
+    if (seq === compareReqSeq) loading.value = false;
   }
 }
 
@@ -3301,7 +3519,16 @@ onBeforeUnmount(() => {
 }
 .atr-body-shell .atr-table {
   flex: 1;
-  min-height: 360px;
+  min-height: 0;
+}
+.atr-compare-pager {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 8px 4px 2px;
 }
 .atr-body-card {
   border-radius: 10px;
@@ -3970,6 +4197,75 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 0;
   word-break: break-all;
+}
+
+
+/* 禁用「应用」：只灰字、不要底色。可点的保持绿色链接。 */
+.atr-table :deep(.el-button.atr-apply-btn.is-disabled),
+.atr-table :deep(.el-button.atr-apply-btn.is-disabled:hover),
+.atr-table :deep(.el-button.atr-apply-btn.is-disabled:focus),
+.atr-table :deep(.el-button.atr-apply-btn.is-link.is-disabled),
+.atr-table :deep(.el-button.atr-apply-btn.is-link.is-success.is-disabled),
+.atr-table :deep(.el-button.atr-apply-btn.is-success.is-link.is-disabled) {
+  --el-button-text-color: #8a8f99;
+  --el-button-disabled-text-color: #8a8f99;
+  --el-button-bg-color: transparent;
+  --el-button-disabled-bg-color: transparent;
+  --el-button-hover-text-color: #8a8f99;
+  --el-button-hover-link-text-color: #8a8f99;
+  --el-button-hover-bg-color: transparent;
+  color: #8a8f99 !important;
+  -webkit-text-fill-color: #8a8f99 !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  opacity: 1 !important;
+  cursor: not-allowed;
+}
+
+/* 对照表固定操作列：与实盘/本地订单表相同的不透明实色，避免玻璃透明底把后面的字透出来。
+   颜色从实盘页 .okx-account-table-wrap 操作列取样；不跟随行 hover / current-row 变色。 */
+.atr-table :deep(.el-table__fixed-right),
+.atr-table :deep(.el-table__fixed-right-patch) {
+  background-color: #f2d0aa !important;
+  background-image: none !important;
+}
+
+.atr-table :deep(th.el-table-fixed-column--right),
+.atr-table :deep(th.el-table-fixed-column--right.el-table__cell) {
+  background-color: #fef6ea !important;
+  background-image: none !important;
+}
+
+.atr-table :deep(td.el-table-fixed-column--right),
+.atr-table :deep(td.el-table-fixed-column--right.el-table__cell) {
+  background-color: #f2d0aa !important;
+  background-image: none !important;
+}
+
+.atr-table :deep(.el-table--striped .el-table__body tr.el-table__row--striped td.el-table-fixed-column--right),
+.atr-table :deep(.el-table--striped .el-table__body tr.el-table__row--striped td.el-table-fixed-column--right.el-table__cell) {
+  background-color: #f8e6d2 !important;
+}
+
+.atr-table :deep(.el-table__body tr:hover > td.el-table-fixed-column--right),
+.atr-table :deep(.el-table__body tr:hover > td.el-table-fixed-column--right.el-table__cell),
+.atr-table :deep(.el-table__body tr.hover-row > td.el-table-fixed-column--right),
+.atr-table :deep(.el-table__body tr.hover-row > td.el-table-fixed-column--right.el-table__cell),
+.atr-table :deep(.el-table__body tr.current-row > td.el-table-fixed-column--right),
+.atr-table :deep(.el-table__body tr.current-row > td.el-table-fixed-column--right.el-table__cell) {
+  background-color: #f2d0aa !important;
+  background-image: none !important;
+}
+
+.atr-table :deep(.el-table--striped .el-table__body tr.el-table__row--striped:hover > td.el-table-fixed-column--right),
+.atr-table :deep(.el-table--striped .el-table__body tr.el-table__row--striped:hover > td.el-table-fixed-column--right.el-table__cell),
+.atr-table :deep(.el-table--striped .el-table__body tr.el-table__row--striped.hover-row > td.el-table-fixed-column--right),
+.atr-table :deep(.el-table--striped .el-table__body tr.el-table__row--striped.hover-row > td.el-table-fixed-column--right.el-table__cell),
+.atr-table :deep(.el-table--striped .el-table__body tr.el-table__row--striped.current-row > td.el-table-fixed-column--right),
+.atr-table :deep(.el-table--striped .el-table__body tr.el-table__row--striped.current-row > td.el-table-fixed-column--right.el-table__cell) {
+  background-color: #f8e6d2 !important;
 }
 
 </style>
