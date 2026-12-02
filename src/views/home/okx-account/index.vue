@@ -381,7 +381,10 @@
                 </el-table-column>
                 <el-table-column label="止损 / 止盈" min-width="130">
                   <template #default="{ row }">
-                    <span v-if="row.status === 'OPEN' && (row.stop != null || row.tp != null)">
+                    <span v-if="row.status === 'OPEN' && isDeferredHardStop(row)">
+                      - / {{ row.tp != null ? formatDecimal4(row.tp) : '无' }}
+                    </span>
+                    <span v-else-if="row.status === 'OPEN' && (row.stop != null || row.tp != null)">
                       {{ formatDecimal4(row.stop) }} / {{ row.tp != null ? formatDecimal4(row.tp) : '无' }}
                     </span>
                     <span v-else class="pnl-cell pnl-cell--muted">—</span>
@@ -1024,6 +1027,7 @@ type LocalOrderRow = {
   upl?: number | null;
   uplRatio?: number | null;
   stop?: unknown;
+  hardStopDeferred?: boolean;
   tp?: unknown;
   margin?: unknown;
   windowEnd?: unknown;
@@ -1128,6 +1132,21 @@ function formatFee2(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return '—';
   const t = money2(v);
   return `${t >= 0 ? '+' : ''}${t.toFixed(2)}`;
+}
+
+function isDeferredHardStop(row: {
+  stop?: unknown;
+  openPrice?: unknown;
+  side?: unknown;
+  hardStopDeferred?: unknown;
+} | null | undefined): boolean {
+  if (!row) return false;
+  if (row.hardStopDeferred === true) return true;
+  const stop = parseOptionalNum(row.stop);
+  const entry = parseOptionalNum(row.openPrice);
+  if (stop == null || entry == null || !(entry > 0) || !Number.isFinite(stop)) return false;
+  // 与后端 isNoAtrSentinelStop 一致：空单哨兵=入场×100，多单哨兵=入场×1e-12。
+  return isLongSide(row.side) ? stop <= entry * 1e-8 : stop >= entry * 10;
 }
 
 function formatDecimal4(v: unknown): string {
@@ -1412,6 +1431,7 @@ function openRowToLocal(row: Record<string, unknown>): LocalOrderRow {
     upl: parseOptionalNum(row.upl),
     uplRatio: parseOptionalNum(row.uplRatio),
     stop: row.stop,
+    hardStopDeferred: row.hardStopDeferred === true,
     tp: row.tp,
     feeOpen: parseOptionalNum(row.feeOpen),
     feeClose: null,
@@ -2722,6 +2742,7 @@ const chartOpenStopPrice = computed(() => {
   if (chartSource.value !== 'order') return null;
   const o = chartOrder.value;
   if (!o || o.status !== 'OPEN' || o.stop == null || o.stop === '') return null;
+  if (isDeferredHardStop(o)) return null;
   const n = Number(o.stop);
   return Number.isFinite(n) ? n : null;
 });
@@ -3134,10 +3155,15 @@ async function fetchInstCurveDetail() {
   chartDetail.value = null;
   const asOf = chartScanRange.value?.asOf;
   const barOpen = chartScanRange.value?.barOpen;
-  const endAnchor = asOf && dayjs(asOf).isValid() ? dayjs(asOf) : dayjs();
-  const startAnchor = barOpen && dayjs(barOpen).isValid() ? dayjs(barOpen) : endAnchor;
+  const now = dayjs();
+  // asOf/windowEnd 只作图表标注。等待窗结束仍在未来时，不能用 asOf+1 天当查询结束时间，
+  // 否则后端按 limit 根从未来往前收，窗口会落到还没有 K 线的区间。
+  const rawStart = barOpen && dayjs(barOpen).isValid()
+    ? dayjs(barOpen)
+    : (asOf && dayjs(asOf).isValid() ? dayjs(asOf) : now);
+  const startAnchor = rawStart.isAfter(now) ? now : rawStart;
   const startTime = startAnchor.subtract(10, 'day').format('YYYY-MM-DD HH:mm:ss');
-  const endTime = (dayjs().isAfter(endAnchor) ? dayjs() : endAnchor.add(1, 'day')).format('YYYY-MM-DD HH:mm:ss');
+  const endTime = now.format('YYYY-MM-DD HH:mm:ss');
   try {
     const res = await post<{ result?: boolean; msg?: string; data?: Record<string, unknown> }>({
       url: '/okx/okxHistoryCurveDetailByStart',
@@ -3808,7 +3834,8 @@ async function openLocalOrderChart(row: LocalOrderRow) {
   chartOrderId.value = String(row.id);
   {
     const n = Number(row.stop);
-    chartDraftStopPrice.value = Number.isFinite(n) && n > 0 && row.status === 'OPEN' ? n : null;
+    chartDraftStopPrice.value =
+      Number.isFinite(n) && n > 0 && row.status === 'OPEN' && !isDeferredHardStop(row) ? n : null;
     const tp = Number(row.tp);
     chartDraftTpPrice.value = Number.isFinite(tp) && tp > 0 && row.status === 'OPEN' ? tp : null;
   }
@@ -4182,16 +4209,6 @@ onBeforeUnmount(() => {
   -webkit-appearance: none;
   cursor: default;
   box-sizing: border-box;
-  background: #f3e0cc;
-  box-shadow: inset 0 0 0 1px rgba(176, 130, 96, 0.45);
-}
-.okx-account-page .lp-seg__tick.is-on {
-  background: linear-gradient(180deg, #7DCEC0 0%, var(--lp-coral) 100%);
-  box-shadow: none;
-}
-.okx-account-page .lp-seg__tick.is-pending {
-  background: linear-gradient(180deg, #F0C987 0%, #D4A017 100%);
-  box-shadow: none;
 }
 
 .okx-account-page .lp-seg__sym {

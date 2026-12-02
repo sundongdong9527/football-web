@@ -331,11 +331,13 @@ type OverlayHit = {
   price: number;
 };
 /** 三格布局：K 线 60% / 成交量 20% / 量价比 20%（仅 showVolumePriceRatioChart 时） */
+/** 两格布局（查看曲线等）：K 线与成交量高度 7:3，预留顶部标题与底部滑块 */
 const CHART_GRID_LEFT = 88;
 const CHART_GRID_RIGHT = 28;
 const CHART_HEAD_TOP = 44;
 /** 底部滑块 + 时间轴标签预留，避免 X 轴被 dataZoom 挡住 */
 const CHART_SLIDER_BOTTOM = 56;
+const CHART_PANE_GAP = 16;
 const VPR_BAR_COLOR = '#B399E0';
 /** 开仓点前成交量均值窗口（不含开仓棒，与 NC_V15 一致） */
 const VOLUME_MA_PERIOD = 15;
@@ -3996,6 +3998,26 @@ function computeVprMean(vprBarData: Array<{ value: number } | null>): number | n
   return count > 0 ? sum / count : null;
 }
 
+/** 查看曲线两格：K 线 70%、成交量 30%（按容器可用高度计算，随窗口变化）。 */
+function buildKlineVolumeGrids() {
+  const elH = Math.max(0, Math.round(chartRef.value?.clientHeight || 0));
+  const head = CHART_HEAD_TOP;
+  const slider = CHART_SLIDER_BOTTOM;
+  const gap = CHART_PANE_GAP;
+  const usable = elH > 0 ? Math.max(240, elH - head - slider - gap) : 0;
+  if (usable > 0) {
+    const volH = Math.round(usable * 0.3);
+    return [
+      { left: CHART_GRID_LEFT, right: CHART_GRID_RIGHT, top: head, bottom: slider + volH + gap },
+      { left: CHART_GRID_LEFT, right: CHART_GRID_RIGHT, height: volH, bottom: slider },
+    ];
+  }
+  return [
+    { left: CHART_GRID_LEFT, right: CHART_GRID_RIGHT, top: head, bottom: '34%' },
+    { left: CHART_GRID_LEFT, right: CHART_GRID_RIGHT, height: '27%', bottom: slider },
+  ];
+}
+
 function buildOption(detail: TradeDetail | null) {
   const showVpr = props.showVolumePriceRatioChart;
   const source = Array.isArray(detail?.klineData) ? detail!.klineData : [];
@@ -4158,17 +4180,14 @@ function buildOption(detail: TradeDetail | null) {
         ]
       : [];
   const xZoomIndices = showVpr ? [0, 1, 2] : [0, 1];
-  /** K 线 60% + 成交量/量价比各 20%（自底向上叠放，预留底部 dataZoom） */
+  /** 三格仍为 60/20/20；两格（查看曲线）按 7:3 分配 K 线与成交量高度。 */
   const chartGrids = showVpr
     ? [
         { left: CHART_GRID_LEFT, right: CHART_GRID_RIGHT, top: CHART_HEAD_TOP, bottom: '40%' },
         { left: CHART_GRID_LEFT, right: CHART_GRID_RIGHT, bottom: '20%', height: '20%' },
         { left: CHART_GRID_LEFT, right: CHART_GRID_RIGHT, bottom: CHART_SLIDER_BOTTOM, height: '20%' },
       ]
-    : [
-        { left: CHART_GRID_LEFT, right: CHART_GRID_RIGHT, top: CHART_HEAD_TOP, bottom: 308 },
-        { left: CHART_GRID_LEFT, right: CHART_GRID_RIGHT, height: 224, bottom: CHART_SLIDER_BOTTOM },
-      ];
+    : buildKlineVolumeGrids();
   const chartXAxis = [
     {
       type: 'category' as const,
@@ -4857,6 +4876,9 @@ onMounted(() => {
   render();
   ro = new ResizeObserver(() => {
     chart.value?.resize();
+    if (!liveMode.value && !props.showVolumePriceRatioChart) {
+      chart.value?.setOption({ grid: buildKlineVolumeGrids() }, { lazyUpdate: true, silent: true });
+    }
     void nextTick(() => refreshPlotRect());
   });
   ro.observe(chartRef.value);

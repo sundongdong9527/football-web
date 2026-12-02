@@ -1999,10 +1999,15 @@ async function fetchInstCurveDetail() {
   chartDetail.value = null;
   const asOf = chartScanRange.value?.asOf;
   const barOpen = chartScanRange.value?.barOpen;
-  const endAnchor = asOf && dayjs(asOf).isValid() ? dayjs(asOf) : dayjs();
-  const startAnchor = barOpen && dayjs(barOpen).isValid() ? dayjs(barOpen) : endAnchor;
+  const now = dayjs();
+  // asOf/windowEnd 只作图表标注。等待窗结束仍在未来时，不能用 asOf+1 天当查询结束时间，
+  // 否则后端按 limit 根从未来往前收，窗口会落到还没有 K 线的区间。
+  const rawStart = barOpen && dayjs(barOpen).isValid()
+    ? dayjs(barOpen)
+    : (asOf && dayjs(asOf).isValid() ? dayjs(asOf) : now);
+  const startAnchor = rawStart.isAfter(now) ? now : rawStart;
   const startTime = startAnchor.subtract(10, 'day').format('YYYY-MM-DD HH:mm:ss');
-  const endTime = (dayjs().isAfter(endAnchor) ? dayjs() : endAnchor.add(1, 'day')).format('YYYY-MM-DD HH:mm:ss');
+  const endTime = now.format('YYYY-MM-DD HH:mm:ss');
   try {
     const res = await post<{ result?: boolean; msg?: string; data?: Record<string, unknown> }>({
       url: '/okx/okxHistoryCurveDetailByStart',

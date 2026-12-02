@@ -3,11 +3,7 @@
     <div class="lp-glass-shell">
       <div class="atr-head lp-glass-head">
         <div class="lp-glass-head__titles">
-          <h1 class="lp-glass-head__title">{{ meta.title || "ATR / 仓位回测对照" }}</h1>
-          <p v-if="meta.window || meta.universe" class="lp-glass-head__sub atr-sub">
-            <span v-if="meta.window">窗口 {{ meta.window }}</span>
-            <span v-if="meta.universe">{{ meta.universe }}</span>
-          </p>
+          <h1 class="lp-glass-head__title">{{ comparePageTitle }}</h1>
         </div>
         <div class="atr-head-actions lp-glass-head__actions">
           <el-input
@@ -208,12 +204,14 @@
 
     <div class="lp-glass-shell lp-glass-shell--lower atr-body-shell">
       <el-table
+        ref="atrTableRef"
         :data="runs"
         stripe
         border
         height="100%"
         class="atr-table"
         highlight-current-row
+        :row-class-name="liveAppliedRowClassName"
         :default-sort="{ prop: 'createdAt', order: 'descending' }"
         @sort-change="onRunSortChange"
       >
@@ -544,6 +542,7 @@
       >
         <TradeKlinePanel
           v-if="chartVisible && chartDetail"
+          class="kline-panel--inner"
           v-model:bar-type="chartBarType"
           :orders="chartTradeOrders"
           :selected-order-id="chartOrderId"
@@ -567,6 +566,7 @@ import echarts from '@/common/echarts';
 import type { ECharts } from 'echarts/core';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { get, post, del } from '@/utils/http/axios';
+import { getToken } from '@/utils/auth';
 import TradeKlinePanel from '../trade-record/components/TradeKlinePanel.vue';
 import type { TradeOrder } from '../trade-record/mockData';
 
@@ -782,6 +782,14 @@ function currentDetailKey(row: Pick<RunRow, 'runId' | 'createdAt' | 'trades' | '
 
 const loading = ref(false);
 const meta = ref<{ title?: string; window?: string; universe?: string; note?: string }>({});
+const COMPARE_PAGE_TITLE = '仓位回测对照';
+/** 顶栏只显示「仓位回测对照」，去掉接口或旧文案里的「ATR /」前缀。 */
+const comparePageTitle = computed(() => {
+  const raw = String(meta.value?.title || '').trim();
+  if (!raw) return COMPARE_PAGE_TITLE;
+  const stripped = raw.replace(/^ATR\s*\/\s*/i, '').trim();
+  return stripped || COMPARE_PAGE_TITLE;
+});
 const runs = ref<RunRow[]>([]);
 /** 档名模糊关键字（不区分大小写）；空 = 显示全部 */
 const labelQuery = ref('');
@@ -2444,6 +2452,74 @@ function liveApplyTarget(row: Pick<RunRow, 'runId' | 'canApply' | 'applyReady' |
 }
 
 const applyingRunId = ref('');
+/** 实盘当前落地策略 key，用来标出对照表里「实盘正在应用」的行。 */
+const liveAppliedStrategyKey = ref('');
+
+function canonicalLiveStrategyKey(raw: string | null | undefined): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const short = shortCompareRunId(s);
+  if (LIVE_APPLY_NA.has(s) || LIVE_APPLY_NA.has(short) || s === 'lmty0c1mfna') return 'lmty0c1mfna';
+  if (LIVE_APPLY_MF.has(s) || LIVE_APPLY_MF.has(short) || s === 'lmty0c1mf') return 'lmty0c1mf';
+  if (LIVE_APPLY_Y.has(s) || LIVE_APPLY_Y.has(short)) return 'm12y';
+  return s;
+}
+
+function rowLiveStrategyKey(row: Pick<RunRow, 'runId' | 'liveStrategyKey'> | null | undefined): string {
+  if (!row) return '';
+  const fromField = canonicalLiveStrategyKey(row.liveStrategyKey);
+  if (fromField) return fromField;
+  return canonicalLiveStrategyKey(row.runId);
+}
+
+function isLiveAppliedRun(row: Pick<RunRow, 'runId' | 'liveStrategyKey'> | null | undefined): boolean {
+  const cur = canonicalLiveStrategyKey(liveAppliedStrategyKey.value);
+  const rowKey = rowLiveStrategyKey(row);
+  return Boolean(cur && rowKey && rowKey === cur);
+}
+
+function liveAppliedRowClassName({ row }: { row: RunRow }): string {
+  return isLiveAppliedRun(row) ? 'is-live-applied' : '';
+}
+
+const atrTableRef = ref<{ $el?: HTMLElement } | null>(null);
+let atrLiveFrameRo: ResizeObserver | null = null;
+
+/** 量出主表可见行宽（不含右侧固定列），给整行矩形边框用。 */
+function syncLiveAppliedFrame() {
+  const root = atrTableRef.value?.$el;
+  if (!root) return;
+  const bodyWrap = root.querySelector('.el-table__body-wrapper') as HTMLElement | null;
+  const fixed = root.querySelector('.el-table__fixed-right') as HTMLElement | null;
+  const row = (root.querySelector('.el-table__body-wrapper tbody tr') as HTMLElement | null);
+  const fixedW = fixed ? fixed.getBoundingClientRect().width : 0;
+  let frameW = 0;
+  if (row && row.offsetWidth > 0) {
+    frameW = Math.max(0, row.offsetWidth - fixedW);
+  } else if (bodyWrap) {
+    frameW = Math.max(0, bodyWrap.clientWidth - fixedW);
+  }
+  if (frameW > 0) {
+    root.style.setProperty('--atr-live-frame-width', `${Math.round(frameW)}px`);
+  }
+  root.style.setProperty('--atr-live-fixed-width', `${Math.round(fixedW)}px`);
+}
+
+async function refreshLiveAppliedStrategy() {
+  try {
+    if (!getToken()) return;
+    const res = await get<ApiEnvelope<{ currentKey?: string; strategyKey?: string }>>({
+      url: '/okx/okxShare100LiveSwitchableStrategies',
+      skipErrorNotify: true,
+    });
+    const data = res?.data;
+    const key = canonicalLiveStrategyKey(String(data?.currentKey || data?.strategyKey || ''));
+    if (key) liveAppliedStrategyKey.value = key;
+  } catch {
+    // 对照表仍可浏览；拿不到实盘当前策略时不高亮。
+  }
+}
+
 
 function friendlyLiveSwitchError(err: unknown, fallback: string): string {
   const anyErr = err as any;
@@ -2513,6 +2589,8 @@ async function confirmApplyLiveStrategy(row: RunRow) {
       return;
     }
     const name = res?.data?.strategyName || target.name;
+    const switchedKey = canonicalLiveStrategyKey(String(res?.data?.strategyKey || target.key || ''));
+    if (switchedKey) liveAppliedStrategyKey.value = switchedKey;
     ElMessage.success(String(res?.data?.message || res?.msg || `已切换为${name}`));
   } catch (e) {
     ElMessage.error(friendlyLiveSwitchError(e, '当前服务还不支持在线切换'));
@@ -2888,6 +2966,7 @@ async function withSleeves(runId: string, list: OrderRow[]): Promise<OrderRow[]>
 
 async function loadCompare() {
   loading.value = true;
+  void refreshLiveAppliedStrategy();
   const seq = ++compareReqSeq;
   const params = new URLSearchParams();
   params.set('page', String(Math.max(1, runPage.value || 1)));
@@ -3488,9 +3567,25 @@ watch(chartBarType, () => {
 
 onMounted(() => {
   loadCompare();
+  void nextTick(() => {
+    syncLiveAppliedFrame();
+    const root = atrTableRef.value?.$el;
+    if (root && typeof ResizeObserver !== 'undefined') {
+      atrLiveFrameRo = new ResizeObserver(() => syncLiveAppliedFrame());
+      atrLiveFrameRo.observe(root);
+      const bodyWrap = root.querySelector('.el-table__body-wrapper');
+      if (bodyWrap) atrLiveFrameRo.observe(bodyWrap);
+    }
+  });
+});
+
+watch(runs, () => {
+  void nextTick(() => syncLiveAppliedFrame());
 });
 
 onBeforeUnmount(() => {
+  atrLiveFrameRo?.disconnect();
+  atrLiveFrameRo = null;
   stopProgressPolling();
   disposeOverviewCharts();
 });
@@ -4225,47 +4320,198 @@ onBeforeUnmount(() => {
 }
 
 /* 对照表固定操作列：与实盘/本地订单表相同的不透明实色，避免玻璃透明底把后面的字透出来。
-   颜色从实盘页 .okx-account-table-wrap 操作列取样；不跟随行 hover / current-row 变色。 */
+   颜色从实盘页 .okx-account-table-wrap 操作列取样。
+   与数据列一样保留隔行底色（普通 #f2d0aa、隔行 #f8e6d2，表头 #fef6ea）。
+   注意：.atr-table 与 .el-table--striped 在同一个 el-table 上，隔行规则必须写
+   tr.el-table__row--striped，不能写成 .atr-table .el-table--striped 后代（会匹配不到）。
+   鼠标落在按钮列上，或行悬停 / 当前行把这一列带起来时，不要额外变色、发光或换底，
+   只保持该行原来的隔行底色。其它数据列的行悬停保留。实盘金框（::after）不改。 */
 .atr-table :deep(.el-table__fixed-right),
 .atr-table :deep(.el-table__fixed-right-patch) {
+  background: #f2d0aa !important;
   background-color: #f2d0aa !important;
   background-image: none !important;
 }
 
 .atr-table :deep(th.el-table-fixed-column--right),
-.atr-table :deep(th.el-table-fixed-column--right.el-table__cell) {
+.atr-table :deep(th.el-table-fixed-column--right.el-table__cell),
+.atr-table :deep(.el-table__fixed-right th),
+.atr-table :deep(.el-table__fixed-right th.el-table__cell),
+.atr-table :deep(.el-table__fixed-right th:hover),
+.atr-table :deep(.el-table__fixed-right th.el-table__cell:hover),
+.atr-table :deep(th.el-table-fixed-column--right:hover) {
+  background: #fef6ea !important;
   background-color: #fef6ea !important;
   background-image: none !important;
+  box-shadow: none !important;
+  filter: none !important;
 }
 
 .atr-table :deep(td.el-table-fixed-column--right),
-.atr-table :deep(td.el-table-fixed-column--right.el-table__cell) {
-  background-color: #f2d0aa !important;
-  background-image: none !important;
-}
-
-.atr-table :deep(.el-table--striped .el-table__body tr.el-table__row--striped td.el-table-fixed-column--right),
-.atr-table :deep(.el-table--striped .el-table__body tr.el-table__row--striped td.el-table-fixed-column--right.el-table__cell) {
-  background-color: #f8e6d2 !important;
-}
-
+.atr-table :deep(td.el-table-fixed-column--right.el-table__cell),
+.atr-table :deep(.el-table__fixed-right td),
+.atr-table :deep(.el-table__fixed-right td.el-table__cell),
+.atr-table :deep(.el-table__fixed-right .el-table__body tr > td),
+.atr-table :deep(.el-table__body tr > td.el-table-fixed-column--right),
 .atr-table :deep(.el-table__body tr:hover > td.el-table-fixed-column--right),
 .atr-table :deep(.el-table__body tr:hover > td.el-table-fixed-column--right.el-table__cell),
 .atr-table :deep(.el-table__body tr.hover-row > td.el-table-fixed-column--right),
 .atr-table :deep(.el-table__body tr.hover-row > td.el-table-fixed-column--right.el-table__cell),
 .atr-table :deep(.el-table__body tr.current-row > td.el-table-fixed-column--right),
-.atr-table :deep(.el-table__body tr.current-row > td.el-table-fixed-column--right.el-table__cell) {
+.atr-table :deep(.el-table__body tr.current-row > td.el-table-fixed-column--right.el-table__cell),
+.atr-table :deep(.el-table__body tr > td.el-table-fixed-column--right.hover-cell),
+.atr-table :deep(.el-table__fixed-right .el-table__body tr:hover > td),
+.atr-table :deep(.el-table__fixed-right .el-table__body tr:hover > td.el-table__cell),
+.atr-table :deep(.el-table__fixed-right .el-table__body tr.hover-row > td),
+.atr-table :deep(.el-table__fixed-right .el-table__body tr.hover-row > td.el-table__cell),
+.atr-table :deep(.el-table__fixed-right .el-table__body tr.current-row > td),
+.atr-table :deep(.el-table__fixed-right .el-table__body tr.current-row > td.el-table__cell),
+.atr-table :deep(.el-table__fixed-right .el-table__body tr > td:hover),
+.atr-table :deep(.el-table__fixed-right .el-table__body tr > td.hover-cell),
+.atr-table :deep(.el-table__body td.el-table-fixed-column--right:hover) {
+  background: #f2d0aa !important;
   background-color: #f2d0aa !important;
   background-image: none !important;
+  box-shadow: none !important;
+  filter: none !important;
+  outline: none !important;
 }
 
-.atr-table :deep(.el-table--striped .el-table__body tr.el-table__row--striped:hover > td.el-table-fixed-column--right),
-.atr-table :deep(.el-table--striped .el-table__body tr.el-table__row--striped:hover > td.el-table-fixed-column--right.el-table__cell),
-.atr-table :deep(.el-table--striped .el-table__body tr.el-table__row--striped.hover-row > td.el-table-fixed-column--right),
-.atr-table :deep(.el-table--striped .el-table__body tr.el-table__row--striped.hover-row > td.el-table-fixed-column--right.el-table__cell),
-.atr-table :deep(.el-table--striped .el-table__body tr.el-table__row--striped.current-row > td.el-table-fixed-column--right),
-.atr-table :deep(.el-table--striped .el-table__body tr.el-table__row--striped.current-row > td.el-table-fixed-column--right.el-table__cell) {
+/* 隔行：用行 class，兼容 .atr-table 与 .el-table--striped 同元素。含 hover/current，底色不变。 */
+.atr-table :deep(.el-table__body tr.el-table__row--striped > td.el-table-fixed-column--right),
+.atr-table :deep(.el-table__body tr.el-table__row--striped > td.el-table-fixed-column--right.el-table__cell),
+.atr-table :deep(.el-table__fixed-right .el-table__body tr.el-table__row--striped > td),
+.atr-table :deep(.el-table__fixed-right .el-table__body tr.el-table__row--striped > td.el-table__cell),
+.atr-table :deep(.el-table__body tr.el-table__row--striped:hover > td.el-table-fixed-column--right),
+.atr-table :deep(.el-table__body tr.el-table__row--striped:hover > td.el-table-fixed-column--right.el-table__cell),
+.atr-table :deep(.el-table__body tr.el-table__row--striped.hover-row > td.el-table-fixed-column--right),
+.atr-table :deep(.el-table__body tr.el-table__row--striped.hover-row > td.el-table-fixed-column--right.el-table__cell),
+.atr-table :deep(.el-table__body tr.el-table__row--striped.current-row > td.el-table-fixed-column--right),
+.atr-table :deep(.el-table__body tr.el-table__row--striped.current-row > td.el-table-fixed-column--right.el-table__cell),
+.atr-table :deep(.el-table__fixed-right .el-table__body tr.el-table__row--striped:hover > td),
+.atr-table :deep(.el-table__fixed-right .el-table__body tr.el-table__row--striped:hover > td.el-table__cell),
+.atr-table :deep(.el-table__fixed-right .el-table__body tr.el-table__row--striped.hover-row > td),
+.atr-table :deep(.el-table__fixed-right .el-table__body tr.el-table__row--striped.hover-row > td.el-table__cell),
+.atr-table :deep(.el-table__fixed-right .el-table__body tr.el-table__row--striped.current-row > td),
+.atr-table :deep(.el-table__fixed-right .el-table__body tr.el-table__row--striped.current-row > td.el-table__cell),
+.atr-table :deep(.el-table__fixed-right .el-table__body tr.el-table__row--striped > td:hover),
+.atr-table :deep(.el-table__body tr.el-table__row--striped > td.el-table-fixed-column--right:hover),
+.atr-table :deep(.el-table__body tr.el-table__row--striped > td.el-table-fixed-column--right.hover-cell) {
+  background: #f8e6d2 !important;
   background-color: #f8e6d2 !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  filter: none !important;
+  outline: none !important;
+}
+
+/* 按钮列里的链接按钮：悬停/聚焦不要底色、边框或发光；文字色保留。不要盖住行的隔行底色。 */
+.atr-table :deep(.el-table__fixed-right .el-button:not(.is-disabled):hover),
+.atr-table :deep(.el-table__fixed-right .el-button:not(.is-disabled):focus),
+.atr-table :deep(td.el-table-fixed-column--right .el-button:not(.is-disabled):hover),
+.atr-table :deep(td.el-table-fixed-column--right .el-button:not(.is-disabled):focus) {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  filter: none !important;
+}
+
+/* 实盘正在应用：整行一条亮金矩形边框 + 外发光，不在单元格上描边。 */
+@keyframes atr-live-applied-breathe {
+  0%, 100% {
+    box-shadow:
+      0 0 6px 1px rgba(255, 211, 74, 0.90),
+      0 0 16px 4px rgba(255, 211, 74, 0.60),
+      0 0 28px 8px rgba(255, 229, 107, 0.40);
+  }
+  50% {
+    box-shadow:
+      0 0 8px 2px rgba(255, 224, 90, 0.95),
+      0 0 22px 6px rgba(255, 211, 74, 0.75),
+      0 0 36px 12px rgba(255, 229, 107, 0.50);
+  }
+}
+
+.atr-table :deep(.el-table__body tr.is-live-applied > td.el-table__cell),
+.atr-table :deep(.el-table__fixed-right .el-table__body tr.is-live-applied > td.el-table__cell) {
+  box-shadow: none !important;
+  animation: none !important;
+}
+
+.atr-table :deep(.el-table__body-wrapper tbody tr.is-live-applied),
+.atr-table :deep(.el-table__fixed-right tbody tr.is-live-applied) {
+  position: relative;
+  z-index: 8;
+}
+
+/* 主表：从首格拉出覆盖到固定列左侧的整行矩形（中间格子不再各自描边） */
+.atr-table :deep(.el-table__body-wrapper tbody tr.is-live-applied > td.el-table__cell:first-child) {
+  position: relative;
+  z-index: 8;
+  overflow: visible;
+}
+
+.atr-table :deep(.el-table__body-wrapper tbody tr.is-live-applied > td.el-table__cell:first-child::after) {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  width: var(--atr-live-frame-width, 100%);
+  box-sizing: border-box;
+  pointer-events: none;
+  z-index: 12;
+  border: 3px solid #ffd34a;
+  border-right: none;
+  box-shadow:
+    0 0 6px 1px rgba(255, 211, 74, 0.90),
+    0 0 16px 4px rgba(255, 211, 74, 0.60),
+    0 0 28px 8px rgba(255, 229, 107, 0.40);
+  animation: atr-live-applied-breathe 2.4s ease-in-out infinite;
+}
+
+/* 固定操作列：同一条框的右半段，不画左边框，也不给按钮格单独描边 */
+.atr-table :deep(.el-table__fixed-right tbody tr.is-live-applied > td.el-table__cell) {
+  position: relative;
+  z-index: 9;
+  overflow: visible;
+}
+
+.atr-table :deep(.el-table__fixed-right tbody tr.is-live-applied > td.el-table__cell::after) {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  pointer-events: none;
+  z-index: 12;
+  border: 3px solid #ffd34a;
+  border-left: none;
+  box-shadow:
+    0 0 6px 1px rgba(255, 211, 74, 0.90),
+    0 0 16px 4px rgba(255, 211, 74, 0.60),
+    0 0 28px 8px rgba(255, 229, 107, 0.40);
+  animation: atr-live-applied-breathe 2.4s ease-in-out infinite;
+}
+
+.atr-table :deep(.el-table__fixed-right),
+.atr-table :deep(.el-table__fixed-right-patch) {
+  overflow: visible !important;
+}
+
+html.dark .atr-table :deep(.el-table__body-wrapper tbody tr.is-live-applied > td.el-table__cell:first-child::after),
+html.dark .atr-table :deep(.el-table__fixed-right tbody tr.is-live-applied > td.el-table__cell::after),
+.dark .atr-compare-root .atr-table :deep(.el-table__body-wrapper tbody tr.is-live-applied > td.el-table__cell:first-child::after),
+.dark .atr-compare-root .atr-table :deep(.el-table__fixed-right tbody tr.is-live-applied > td.el-table__cell::after) {
+  border-color: #ffe56b;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atr-table :deep(.el-table__body-wrapper tbody tr.is-live-applied > td.el-table__cell:first-child::after),
+  .atr-table :deep(.el-table__fixed-right tbody tr.is-live-applied > td.el-table__cell::after) {
+    animation: none;
+  }
 }
 
 </style>
