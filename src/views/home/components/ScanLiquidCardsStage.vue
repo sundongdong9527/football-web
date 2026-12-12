@@ -47,46 +47,68 @@
                   'is-leaving': leavingIds.has(card.id),
                   'is-fly': phase === 'flyin',
                   'is-swept': sweptIds.has(card.id),
-                  'is-ghost': !slotShown(card.id),
                 },
               ]"
               :style="chipStyle(card, idx)"
               :title="chipTitle(card)"
               @click="onCardClick(card)"
             >
-              <span class="sra-chip__head">
+              <span class="sra-chip__shine" aria-hidden="true" />
+              <!-- t192: 上排币名左、方向右；中排价格左、涨跌幅右；下排状态左对齐。预留位仍用 visibility 占位。 -->
+              <span class="sra-chip__row sra-chip__row--top">
+                <span class="sra-chip__sym">{{ card.symbol }}</span>
+                <span
+                  class="sra-chip__sides"
+                  :class="{ 'is-reserved': !(card.sides && card.sides.length) }"
+                  :aria-hidden="!(card.sides && card.sides.length)"
+                >
+                  <span
+                    v-for="s in card.sides || []"
+                    :key="s.side + (s.cancelled ? '-x' : '')"
+                    class="sra-chip__side"
+                    :class="{
+                      'is-long': s.side === 'LONG',
+                      'is-short': s.side === 'SHORT',
+                      'is-cancelled': !!s.cancelled,
+                      'is-winner': !!s.winner,
+                    }"
+                  >{{ s.label }}<template v-if="s.winner">·先</template><template v-if="s.cancelled">·消</template></span>
+                  <span v-if="!(card.sides && card.sides.length)" class="sra-chip__side">多</span>
+                </span>
+              </span>
+              <span class="sra-chip__row sra-chip__row--mid">
                 <span class="sra-chip__px">
-                  <em v-if="card.lastPx != null">{{ formatPx(card.lastPx) }}</em>
+                  <em :class="{ 'is-reserved': card.lastPx == null }">{{ card.lastPx != null ? formatPx(card.lastPx) : '0.0000' }}</em>
                 </span>
                 <span
-                  v-if="card.m5Pct != null"
                   class="sra-chip__pct"
                   :class="{
-                    'is-up': card.m5Pct > 0,
-                    'is-down': card.m5Pct < 0,
+                    'is-up': card.m5Pct != null && card.m5Pct > 0,
+                    'is-down': card.m5Pct != null && card.m5Pct < 0,
                     'is-flat': card.m5Pct === 0,
+                    'is-reserved': card.m5Pct == null,
                   }"
-                  :title="'最近已收盘 5m 涨跌幅 ' + formatPct(card.m5Pct)"
-                >{{ formatPct(card.m5Pct) }}</span>
+                  :title="'最近已收盘 5m 涨跌幅 ' + formatPct(card.m5Pct ?? 0)"
+                >{{ formatPct(card.m5Pct ?? 0) }}</span>
               </span>
-              <span class="sra-chip__sym">{{ card.symbol }}</span>
-              <span v-if="card.finalCat === 'waiting'" class="sra-chip__tag">等信号</span>
-              <span v-else-if="card.finalCat && chipCat(card) !== 'scan'" class="sra-chip__tag">{{ catLabel(card.finalCat) }}</span>
+              <span class="sra-chip__tag" :class="{ 'is-reserved': !tagShown(card) }">{{
+                card.finalCat ? catLabel(card.finalCat) : catLabel('armed')
+              }}</span>
             </button>
           </div>
         </div>
 
         <div v-if="phase === 'hold' && !survivorCount" class="sra__empty">
-          本轮没有等信号 / 等触价 / 等确认 / 挂单 / 持仓
+          {{ legendEmptyText }}
         </div>
       </div>
 
       <div class="sra__legend">
-        <span class="sra-leg is-waiting"><i />等信号 {{ countCat('waiting') }}</span>
-        <span class="sra-leg is-armed"><i />等触价 {{ countCat('armed') }}</span>
-        <span class="sra-leg is-confirm"><i />等确认 {{ countCat('confirm') }}</span>
-        <span class="sra-leg is-order"><i />挂单 {{ countCat('order') }}</span>
-        <span class="sra-leg is-position"><i />持仓 {{ countCat('position') }}</span>
+        <span class="sra-leg is-waiting"><i />{{ catLabel('waiting') }} {{ countCat('waiting') }}</span>
+        <span class="sra-leg is-armed"><i />{{ catLabel('armed') }} {{ countCat('armed') }}</span>
+        <span class="sra-leg is-confirm"><i />{{ catLabel('confirm') }} {{ countCat('confirm') }}</span>
+        <span class="sra-leg is-order"><i />{{ catLabel('order') }} {{ countCat('order') }}</span>
+        <span class="sra-leg is-position"><i />{{ catLabel('position') }} {{ countCat('position') }}</span>
       </div>
 
     </div>
@@ -129,6 +151,14 @@ type Card = {
   m5Pct: number | null;
   /** t171: local order row snapshot (pending or open position) for this token, if any. */
   localOrder?: Record<string, unknown> | null;
+  sides?: {
+    side: string;
+    label: string;
+    targetPx?: unknown;
+    status: string;
+    cancelled?: boolean;
+    winner?: boolean;
+  }[];
 };
 
 const props = defineProps<{
@@ -137,10 +167,21 @@ const props = defineProps<{
   pending?: any[];
   opens?: any[];
   actions?: { kind?: string; instId?: string | null; reason?: string; ts?: string }[];
+  firstTouchCancels?: {
+    instId?: string;
+    side?: string;
+    limitPx?: unknown;
+    entryTargetPx?: unknown;
+    reason?: string;
+    why?: string;
+    cancelledAt?: string;
+  }[];
   klines?: any;
   /** Stable id of the live trading scan round (prefer header.lastLoopAt). */
   roundKey?: string | null;
   active?: boolean;
+  /** Rule-derived scan labels from current applied strategy (header.scanDisplay / data.scanDisplay). */
+  scanDisplay?: Record<string, unknown> | null;
 }>();
 
 const emit = defineEmits<{
@@ -173,7 +214,7 @@ const WAVE_DEFS = [
   {
     key: 'rule4h',
     label: '雷达 1 · 4h 开仓规则',
-    hint: '不符合已收盘 4h 开仓规则的慢慢消失（持仓/挂单链路保留）',
+    hint: '不符合已收盘 4h 开仓规则的慢慢消失（持仓/监控链路保留）',
   },
   {
     key: 'skipmiss',
@@ -183,9 +224,22 @@ const WAVE_DEFS = [
   {
     key: 'inactive',
     label: '雷达 3 · 未进入触价监控',
-    hint: '仅有信号或仍在等待池、尚未进入等触价/确认/挂单/持仓的慢慢消失',
+    hint: '仅有信号、尚未进入触价监控链路的慢慢消失；本道若无人可排除会注明',
   },
 ] as const;
+
+function scanDisp(): Record<string, unknown> {
+  const d = props.scanDisplay;
+  return d && typeof d === 'object' ? d : {};
+}
+function scanDispStr(key: string, fallback: string): string {
+  const v = scanDisp()[key];
+  if (v == null) return fallback;
+  const s = String(v).trim();
+  return s || fallback;
+}
+const legendEmptyText = computed(() => scanDispStr('legendEmptyText', '本轮没有保留的代币'));
+
 
 function shortInst(instId: unknown): string {
   return String(instId ?? '').replace(/-USDT-SWAP$/i, '') || '—';
@@ -401,10 +455,84 @@ const allCards = computed<Card[]>(() => {
     }
   }
 
+  const pendingByInst = new Map<string, any[]>();
   for (const row of props.pending || []) {
     const instId = String(row?.instId || '').trim();
     if (!instId) continue;
-    const symbol = String(row?.symbol || shortInst(instId));
+    if (!pendingByInst.has(instId)) pendingByInst.set(instId, []);
+    pendingByInst.get(instId)!.push(row);
+  }
+  const cancelByInst = new Map<string, any[]>();
+  for (const c of props.firstTouchCancels || []) {
+    const instId = String(c?.instId || '').trim();
+    if (!instId) continue;
+    if (!cancelByInst.has(instId)) cancelByInst.set(instId, []);
+    cancelByInst.get(instId)!.push(c);
+  }
+
+  function normalizeSide(side: unknown): string {
+    const s = String(side ?? '').toUpperCase();
+    if (s === 'SELL' || s === 'SHORT') return 'SHORT';
+    if (s === 'BUY' || s === 'LONG') return 'LONG';
+    return '';
+  }
+  function sideLabel(side: string): string {
+    return side === 'SHORT' ? '空' : side === 'LONG' ? '多' : '?';
+  }
+  function pendingStatusOf(row: any, instId: string): { cat: FinalCat; badge: string; detail: string } {
+    const hold = String(row?.localHoldReason || '').trim();
+    const note = String(row?.note || '').trim();
+    const market =
+      scanDisp()['marketEntry'] === true ||
+      row?.y15MarketEntry === true ||
+      truthy(row?.entryGateLatched) ||
+      truthy(row?.limitFrozenByGate) ||
+      note.includes('市价') ||
+      note.includes('触价');
+    const pxLabel = scanDispStr('pxLabel', market ? '目标价' : '限价');
+    if (isOnExchange(row)) {
+      return {
+        cat: 'order',
+        badge: scanDispStr('orderBadgeExchange', market ? '待市价 · 交易所' : '挂单'),
+        detail:
+          note ||
+          pxLabel + ' ' + String(row?.entryTargetPx ?? row?.limitPx ?? '—') + ' · 已挂交易所',
+      };
+    }
+    if (entryGatePassed(row, instId)) {
+      return {
+        cat: 'order',
+        badge: scanDispStr('orderBadgeLatched', market ? '确认完成 · 待市价' : '确认完成 · 待挂出'),
+        detail:
+          note ||
+          hold ||
+          scanDispStr('orderBadgeLatched', '确认完成') +
+            ' · ' +
+            pxLabel +
+            ' ' +
+            String(row?.entryTargetPx ?? row?.targetPx ?? row?.limitPx ?? '—'),
+      };
+    }
+    if (isWaitingConfirm(row, instId)) {
+      return {
+        cat: 'confirm',
+        badge: scanDispStr('confirmCatLabel', '等确认'),
+        detail: note || scanDispStr('confirmWaitDetail', '已触价，等待确认'),
+      };
+    }
+    return {
+      cat: 'armed',
+      badge: hold
+        ? scanDispStr('armedCatLabel', '等触价') + ' · 本地盯'
+        : truthy(row?.approachedLimit)
+          ? scanDispStr('armedCatLabel', '等触价') + ' · 接近'
+          : scanDispStr('armedCatLabel', '等触价'),
+      detail: hold || note || scanDispStr('armedWatchDetail', '本地监控中'),
+    };
+  }
+
+  for (const [instId, rows] of pendingByInst) {
+    const symbol = String(rows[0]?.symbol || shortInst(instId));
     if (!map.has(instId)) {
       const q = quoteByInst.value[instId];
       map.set(instId, {
@@ -419,61 +547,94 @@ const allCards = computed<Card[]>(() => {
         badge: '',
         detail: '',
         dieAtWave: Number.POSITIVE_INFINITY,
-        lastPx: q?.lastPx ?? fallbackPx(instId, row?.lastPx),
+        lastPx: q?.lastPx ?? fallbackPx(instId, rows[0]?.lastPx),
         m5Dir: q?.m5Dir ?? null,
         m5Pct: q?.m5Pct ?? null,
+        sides: [],
       });
     }
     const card = map.get(instId)!;
     card.dieAtWave = Number.POSITIVE_INFINITY;
-    // t171: same row shape the 本地订单 tab builds for a pending order (pendingLocalRows).
+    const sides: NonNullable<Card['sides']> = [];
+    let best = pendingStatusOf(rows[0], instId);
+    let primary = rows[0];
+    const rank: Record<string, number> = { position: 5, order: 4, confirm: 3, armed: 2, waiting: 1 };
+    for (const row of rows) {
+      const side = normalizeSide(row?.side);
+      const st = pendingStatusOf(row, instId);
+      if ((rank[st.cat] || 0) >= (rank[best.cat] || 0)) {
+        best = st;
+        primary = row;
+      }
+      sides.push({
+        side: side || 'UNKNOWN',
+        label: sideLabel(side),
+        targetPx: row?.entryTargetPx ?? row?.targetPx ?? row?.limitPx,
+        status: st.badge,
+        cancelled: false,
+        winner: false,
+      });
+      const px = numOrNull(row?.lastPx);
+      if (px != null) card.lastPx = px;
+    }
+    const liveSides = new Set(sides.map((s) => s.side));
+    for (const c of cancelByInst.get(instId) || []) {
+      const side = normalizeSide(c?.side);
+      if (!side || liveSides.has(side)) continue;
+      sides.push({
+        side,
+        label: sideLabel(side),
+        targetPx: c?.entryTargetPx ?? c?.limitPx,
+        status: '已取消',
+        cancelled: true,
+        winner: false,
+      });
+    }
+    if (sides.some((s) => s.cancelled) && sides.filter((s) => !s.cancelled).length === 1) {
+      for (const s of sides) if (!s.cancelled) s.winner = true;
+    }
+    card.sides = sides.length ? sides : undefined;
+    card.finalCat = best.cat;
+    card.badge = best.badge;
+    card.detail = best.detail;
+    const side = normalizeSide(primary?.side);
     card.localOrder = {
       status: 'PENDING',
-      sleeve: String(row?.sleeve ?? '').trim() || undefined,
+      sleeve: String(primary?.sleeve ?? '').trim() || undefined,
       instId,
-      side: row?.side ?? 'LONG',
-      openPrice: row?.limitPx,
-      openTime: row?.signalTime,
+      side: side || undefined,
+      openPrice: primary?.entryTargetPx ?? primary?.targetPx ?? primary?.limitPx,
+      openTime: primary?.signalTime,
       closeTime: null,
-      windowEnd: row?.windowEnd,
-      exchangeOrdId: row?.exchOrdId,
-      onExchange: row?.onExchange === true || String(row?.exchOrdId ?? '').trim() !== '',
+      windowEnd: primary?.windowEnd,
+      exchangeOrdId: primary?.exchOrdId,
+      onExchange: primary?.onExchange === true || String(primary?.exchOrdId ?? '').trim() !== '',
       localHoldReason:
-        row?.localHoldReason != null && String(row.localHoldReason).trim() !== ''
-          ? String(row.localHoldReason).trim()
+        primary?.localHoldReason != null && String(primary.localHoldReason).trim() !== ''
+          ? String(primary.localHoldReason).trim()
           : null,
     };
-    const hold = String(row?.localHoldReason || '').trim();
-    const note = String(row?.note || '').trim();
-    const px = numOrNull(row?.lastPx);
-    if (px != null) card.lastPx = px;
+  }
 
-    if (isOnExchange(row)) {
-      card.finalCat = 'order';
-      card.badge = '挂单';
-      card.detail = note || `限价 ${row?.limitPx ?? '—'} · 已挂交易所`;
-    } else if (entryGatePassed(row, instId)) {
-      // 确认已过、限价还在本地、尚未上交易所 → 归入挂单（不新增第五色，也不叫等触价/等确认）
-      card.finalCat = 'order';
-      card.badge = '挂单 · 本地';
-      card.detail =
-        note ||
-        hold ||
-        `确认已过、限价还在本地、尚未上交易所 · 限价 ${row?.limitPx ?? '—'}`;
-    } else if (isWaitingConfirm(row, instId)) {
-      card.finalCat = 'confirm';
-      card.badge = '等确认';
-      card.detail = note || '已触及目标，等待连续 2 根已收盘同向 5m';
-    } else {
-      // 未触价、未上交易所、门未过 → 等触价
-      card.finalCat = 'armed';
-      card.badge = hold
-        ? '等触价 · 本地盯'
-        : truthy(row?.approachedLimit)
-          ? '等触价 · 接近'
-          : '等触价';
-      card.detail = hold || note || '本地监控，等待触价';
+  for (const [instId, cancels] of cancelByInst) {
+    if (pendingByInst.has(instId)) continue;
+    if (!map.has(instId)) continue;
+    const card = map.get(instId)!;
+    const sides = [...(card.sides || [])];
+    const have = new Set(sides.map((s) => s.side));
+    for (const c of cancels) {
+      const side = normalizeSide(c?.side);
+      if (!side || have.has(side)) continue;
+      sides.push({
+        side,
+        label: sideLabel(side),
+        targetPx: c?.entryTargetPx ?? c?.limitPx,
+        status: '已取消',
+        cancelled: true,
+        winner: false,
+      });
     }
+    if (sides.length) card.sides = sides;
   }
 
   for (const row of props.opens || []) {
@@ -507,7 +668,7 @@ const allCards = computed<Card[]>(() => {
       id: String(row?.id ?? '').trim() || undefined,
       sleeve: String(row?.sleeve ?? '').trim() || undefined,
       instId,
-      side: row?.side ?? 'LONG',
+      side: normalizeSide(row?.side) || undefined,
       openPrice: row?.openPrice ?? row?.avgPx,
       openTime: row?.openTime ?? row?.cTime,
       closeTime: null,
@@ -531,7 +692,7 @@ const allCards = computed<Card[]>(() => {
     if (card.result === 'no_signal' || card.result === 'no_long') {
       card.finalCat = 'waiting';
       card.dieAtWave = Number.POSITIVE_INFINITY;
-      card.badge = '等信号';
+      card.badge = scanDispStr('waitingCatLabel', '等信号');
       card.detail = card.reason || '最近一次已收盘 4h 无开仓信号，等待下一根 4h 信号';
     }
   }
@@ -556,31 +717,49 @@ const gridRows = computed(() => {
 
 const survivorCount = computed(() => allCards.value.filter((c) => c.finalCat != null).length);
 
+const lastEliminateEmpty = ref(false);
+
 const phaseLabel = computed(() => {
   if (phase.value === 'idle') return '等待扫描轮次…';
   if (phase.value === 'clear') return '清空面板…';
   if (phase.value === 'flyin') return '代币飞入…';
   if (phase.value === 'radar' || phase.value === 'eliminate') {
     const w = WAVE_DEFS[waveIndex.value];
-    return w ? w.label : '雷达扫描…';
+    const base = w ? w.label : '雷达扫描…';
+    if (phase.value === 'eliminate' && lastEliminateEmpty.value) {
+      return base + ' · 本道无排除';
+    }
+    return base;
   }
-  if (phase.value === 'hold') return '本轮结果 · 等信号 / 等触价 / 等确认 / 挂单 / 持仓';
+  if (phase.value === 'hold') return scanDispStr('phaseHoldLabel', '本轮结果');
   return '';
 });
 
-function catLabel(cat: FinalCat): string {
-  if (cat === 'waiting') return '等信号';
-  if (cat === 'armed') return '等触价';
-  if (cat === 'confirm') return '等确认';
-  if (cat === 'order') return '挂单';
-  return '持仓';
+/** t191: status tag is visible for 等信号 always, and for other states once the radar revealed them (or at hold). */
+function tagShown(card: Card): boolean {
+  if (!card.finalCat) return false;
+  if (card.finalCat === 'waiting') return true;
+  return chipCat(card) !== 'scan';
 }
 
+function catLabel(cat: FinalCat): string {
+  if (cat === 'waiting') return scanDispStr('waitingCatLabel', '等信号');
+  if (cat === 'armed') return scanDispStr('armedCatLabel', '等触价');
+  if (cat === 'confirm') return scanDispStr('confirmCatLabel', '等确认');
+  if (cat === 'order') return scanDispStr('orderCatLabel', '待市价');
+  return scanDispStr('positionCatLabel', '持仓');
+}
+
+/** Coins whose row the radar has already swept this round. */
+const legendReadyIds = ref<Set<string>>(new Set());
+
 function countCat(cat: FinalCat): number {
-  if (phase.value === 'hold') {
-    return allCards.value.filter((c) => c.finalCat === cat && visibleIds.value.includes(c.id)).length;
-  }
-  return allCards.value.filter((c) => c.finalCat === cat).length;
+  return allCards.value.filter((c) => {
+    if (c.finalCat !== cat) return false;
+    if (!visibleIds.value.includes(c.id)) return false;
+    if (phase.value === 'hold') return true;
+    return legendReadyIds.value.has(c.id);
+  }).length;
 }
 
 /** t170: cards whose status color was revealed when a radar wave passed their row. */
@@ -598,16 +777,22 @@ function chipCat(card: Card): string {
 function revealSwept(ids: Set<string>) {
   if (!ids.size) return;
   const next = new Set(revealedIds.value);
+  const ready = new Set(legendReadyIds.value);
   let changed = false;
+  let readyChanged = false;
   for (const id of ids) {
+    if (!ready.has(id)) {
+      ready.add(id);
+      readyChanged = true;
+    }
     const c = allCards.value.find((x) => x.id === id);
-    // t173: 等触价 turns light blue when the wave passes its row; 等信号 never changes.
     if (c && c.finalCat && c.finalCat !== 'waiting' && !next.has(id)) {
       next.add(id);
       changed = true;
     }
   }
   if (changed) revealedIds.value = next;
+  if (readyChanged) legendReadyIds.value = ready;
 }
 
 function slotAlive(id: string): boolean {
@@ -721,6 +906,7 @@ async function runRadarWave(token: number, wi: number, slow: boolean) {
     const c = allCards.value.find((x) => x.id === id);
     return c != null && c.finalCat == null && c.dieAtWave === wi;
   });
+  lastEliminateEmpty.value = doomed.length === 0;
   if (doomed.length) {
     leavingIds.value = new Set(doomed);
     await wait(slow ? 120 : 850);
@@ -758,6 +944,7 @@ async function playRound(token: number) {
 
   // 2) fly in all scan tokens into fixed slots
   revealedIds.value = new Set();
+  legendReadyIds.value = new Set();
   phase.value = 'flyin';
   visibleIds.value = [...ids];
   await wait(slow ? 200 : Math.min(1400, 420 + ids.length * 28));
@@ -776,7 +963,7 @@ async function playRound(token: number) {
   });
   if (stray.length) {
     leavingIds.value = new Set(stray);
-    await wait(slow ? 100 : 700);
+    await wait(slow ? 100 : 780);
     if (token !== playToken || props.active === false) return;
     const drop = new Set(stray);
     visibleIds.value = visibleIds.value.filter((id) => !drop.has(id));
@@ -1037,8 +1224,8 @@ onBeforeUnmount(() => {
   position: absolute;
   left: 0;
   right: 0;
-  top: -10px;
-  height: 10px;
+  top: -6px;
+  height: 6px;
   z-index: 3;
   --sra-beam-a: 0, 200, 255;
   --sra-beam-b: 120, 90, 255;
@@ -1060,8 +1247,8 @@ onBeforeUnmount(() => {
   position: absolute;
   left: 0;
   right: 0;
-  top: 3px;
-  bottom: 2px;
+  top: 1px;
+  bottom: 1px;
   background: linear-gradient(
     180deg,
     rgba(var(--sra-beam-b), 0) 0%,
@@ -1074,24 +1261,24 @@ onBeforeUnmount(() => {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -2px;
-  height: 6px;
+  bottom: -1px;
+  height: 3px;
   background: linear-gradient(
     90deg,
-    rgba(var(--sra-beam-a), 0.55),
-    rgba(var(--sra-beam-b), 0.6) 50%,
-    rgba(var(--sra-beam-c), 0.55)
+    rgba(var(--sra-beam-a), 0.45),
+    rgba(var(--sra-beam-b), 0.5) 50%,
+    rgba(var(--sra-beam-c), 0.45)
   );
-  filter: blur(2px);
+  filter: blur(1.2px);
 }
-/* 亮芯：2px 细线 */
+/* 亮芯：1px 细线，保持绚丽但更细 */
 .sra__radar-core {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  height: 2px;
-  border-radius: 2px;
+  height: 1px;
+  border-radius: 1px;
   background: linear-gradient(
     90deg,
     rgb(var(--sra-beam-a)) 0%,
@@ -1102,9 +1289,9 @@ onBeforeUnmount(() => {
   );
   background-size: 200% 100%;
   box-shadow:
-    0 0 2px rgba(255, 255, 255, 0.95),
-    0 0 4px rgba(var(--sra-beam-a), 0.95),
-    0 0 6px rgba(var(--sra-beam-c), 0.7);
+    0 0 1px rgba(255, 255, 255, 0.95),
+    0 0 3px rgba(var(--sra-beam-a), 0.9),
+    0 0 5px rgba(var(--sra-beam-c), 0.65);
   animation: sra-radar-shimmer 0.9s linear infinite;
 }
 .sra__grid {
@@ -1141,62 +1328,58 @@ onBeforeUnmount(() => {
   position: relative;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: stretch;
   justify-content: center;
-  gap: 2px;
+  gap: 4px;
   flex: 1;
   width: 100%;
   min-height: 64px;
-  padding: 8px 10px;
+  padding: 9px 11px;
   border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.75);
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.38));
-  box-shadow: 0 8px 18px rgba(60, 40, 20, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(10px) saturate(1.2);
-  -webkit-backdrop-filter: blur(10px) saturate(1.2);
-  color: #1b2735;
+  /* t192: 贴合全局暖色玻璃主题（--lp-glass / --lp-ink），半透明、不黑、不过浅、不闪变色 */
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: linear-gradient(160deg, rgba(255, 252, 248, 0.74), rgba(255, 244, 232, 0.46));
+  box-shadow: 0 8px 18px rgba(90, 58, 36, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(10px) saturate(1.12);
+  -webkit-backdrop-filter: blur(10px) saturate(1.12);
+  color: #3a2c24;
   cursor: pointer;
   text-align: left;
   transition:
-    transform 0.45s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.45s ease,
-    filter 0.45s ease,
     box-shadow 0.25s ease,
     border-color 0.25s ease,
-    background 0.25s ease;
+    background 0.25s ease,
+    color 0.25s ease;
 }
 .sra-chip.is-fly {
   animation: sra-fly-in 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
   animation-delay: var(--sra-delay, 0ms);
 }
+/* t192: 消失用关键动画（淡出+轻微下移+模糊），不用 scale，块宽高不变；原位留空 */
 .sra-chip.is-leaving {
-  opacity: 0;
-  transform: translateY(14px) scale(0.86);
-  filter: blur(5px);
-  pointer-events: none;
-}
-.sra-chip.is-ghost {
-  opacity: 0;
+  animation: sra-leave 0.72s cubic-bezier(0.4, 0, 0.2, 1) forwards;
   pointer-events: none;
 }
 /* t171: mouse hover shows the same highlight as a radar sweep. */
-.sra-chip:hover:not(.is-leaving):not(.is-ghost),
+.sra-chip:hover:not(.is-leaving),
 .sra-chip.is-swept {
-  border-color: rgba(120, 220, 255, 0.95);
-  box-shadow:
-    0 0 0 1px rgba(120, 220, 255, 0.55),
-    0 10px 22px rgba(64, 180, 255, 0.28),
-    inset 0 0 18px rgba(120, 220, 255, 0.22);
-  filter: brightness(1.12) saturate(1.15);
-  transform: translateY(-2px) scale(1.03);
+  border-color: rgba(58, 175, 154, 0.75);
+  /* t190: 扫过/悬停只改边框颜色，不再向外加一圈描边和光晕，避免看起来变大一圈。 */
+  box-shadow: 0 8px 18px rgba(90, 58, 36, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.78);
 }
-.sra-chip__head {
+.sra-chip__row {
   display: flex;
   width: 100%;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 8px;
   min-height: 16px;
+}
+.sra-chip__row--top {
+  min-height: 18px;
+}
+.sra-chip__row--mid {
+  min-height: 15px;
 }
 /* t172: price is always visible and larger; 5m change shown as %. */
 .sra-chip__px {
@@ -1207,7 +1390,8 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
   opacity: 1;
   line-height: 1;
-  color: #1b2735;
+  color: #3a2c24;
+  min-width: 0;
 }
 .sra-chip__px em {
   font-style: normal;
@@ -1219,70 +1403,155 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
   line-height: 1;
   white-space: nowrap;
-  color: #4b5968;
+  color: #8b6a55;
+  margin-left: auto;
 }
-.sra-chip__pct.is-up { color: #0a7d58; }
-.sra-chip__pct.is-down { color: #c2410c; }
-.sra-chip__pct.is-flat { color: #4b5968; }
+.sra-chip__pct.is-up { color: #2eae96; }
+.sra-chip__pct.is-down { color: #ee7c68; }
+.sra-chip__pct.is-flat { color: #8b6a55; }
 .sra-chip__arrow {
   font-style: normal;
   font-size: 9px;
 }
 .sra-chip__px.is-up {
-  color: #0a7d58;
+  color: #2eae96;
 }
 .sra-chip__px.is-down {
-  color: #c2410c;
+  color: #ee7c68;
 }
 .sra-chip__px.is-flat {
-  color: #4b5968;
+  color: #8b6a55;
 }
 .sra-chip__sym {
   font-weight: 800;
   font-size: 13px;
   letter-spacing: 0.02em;
   color: inherit;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .sra-chip__tag {
+  display: block;
+  width: 100%;
   font-size: 11px;
   font-weight: 700;
-  opacity: 1;
+  opacity: 0.92;
+  line-height: 1.2;
+  text-align: left;
+}
+/* t191: reserved slots keep their size but stay invisible until the content appears. */
+.sra-chip .is-reserved {
+  visibility: hidden;
 }
 .sra-chip.is-scan {
-  border-color: rgba(140, 160, 185, 0.6);
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.72), rgba(226, 236, 248, 0.4));
-  color: #1b2735;
+  border-color: rgba(255, 255, 255, 0.72);
+  background: linear-gradient(160deg, rgba(255, 252, 248, 0.74), rgba(255, 244, 232, 0.46));
+  color: #3a2c24;
 }
-/* t173: 等信号 keeps the white glass of the initial fly-in. */
+/* t173/t192: 等信号 = 暖白玻璃，与飞入一致 */
 .sra-chip.is-waiting {
-  border-color: rgba(140, 160, 185, 0.6);
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.72), rgba(226, 236, 248, 0.4));
-  color: #1b2735;
+  border-color: rgba(255, 255, 255, 0.72);
+  background: linear-gradient(160deg, rgba(255, 252, 248, 0.74), rgba(255, 244, 232, 0.46));
+  color: #3a2c24;
 }
 /* t173: 等触价 is light blue glass. */
 .sra-chip.is-armed {
-  border-color: rgba(96, 165, 250, 0.7);
-  box-shadow: 0 8px 18px rgba(96, 165, 250, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  background: linear-gradient(160deg, rgba(191, 219, 254, 0.66), rgba(147, 197, 253, 0.36));
+  border-color: rgba(96, 165, 250, 0.65);
+  box-shadow: 0 8px 18px rgba(96, 165, 250, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  background: linear-gradient(160deg, rgba(219, 234, 254, 0.62), rgba(191, 219, 254, 0.34));
   color: #0b3a6e;
 }
 .sra-chip.is-confirm {
-  border-color: rgba(240, 160, 32, 0.75);
-  box-shadow: 0 8px 18px rgba(240, 160, 32, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  background: linear-gradient(160deg, rgba(255, 214, 130, 0.66), rgba(245, 180, 70, 0.36));
+  border-color: rgba(240, 160, 32, 0.7);
+  box-shadow: 0 8px 18px rgba(240, 160, 32, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  background: linear-gradient(160deg, rgba(255, 236, 179, 0.6), rgba(251, 191, 36, 0.3));
   color: #5a3500;
 }
 .sra-chip.is-order {
-  border-color: rgba(18, 184, 134, 0.7);
-  box-shadow: 0 8px 18px rgba(18, 184, 134, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  background: linear-gradient(160deg, rgba(140, 230, 200, 0.62), rgba(60, 200, 160, 0.34));
+  border-color: rgba(46, 174, 150, 0.65);
+  box-shadow: 0 8px 18px rgba(46, 174, 150, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  background: linear-gradient(160deg, rgba(167, 243, 208, 0.55), rgba(46, 174, 150, 0.28));
   color: #06402f;
 }
 .sra-chip.is-position {
-  border-color: rgba(132, 94, 247, 0.7);
-  box-shadow: 0 8px 18px rgba(132, 94, 247, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  background: linear-gradient(160deg, rgba(196, 176, 255, 0.64), rgba(150, 120, 245, 0.36));
+  border-color: rgba(132, 94, 247, 0.65);
+  box-shadow: 0 8px 18px rgba(132, 94, 247, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  background: linear-gradient(160deg, rgba(221, 214, 254, 0.58), rgba(167, 139, 250, 0.3));
   color: #2a1466;
+}
+.sra-chip__shine {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  opacity: 0;
+}
+.sra-chip__shine::after {
+  content: '';
+  position: absolute;
+  top: -20%;
+  left: -40%;
+  width: 45%;
+  height: 140%;
+  background: linear-gradient(
+    110deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.55) 45%,
+    rgba(180, 230, 255, 0.35) 55%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  transform: translateX(-120%) skewX(-18deg);
+}
+.sra-chip.is-swept .sra-chip__shine,
+.sra-chip:hover:not(.is-leaving) .sra-chip__shine {
+  opacity: 1;
+}
+.sra-chip.is-swept .sra-chip__shine::after,
+.sra-chip:hover:not(.is-leaving) .sra-chip__shine::after {
+  animation: sra-chip-shine 0.7s ease-out;
+}
+@keyframes sra-chip-shine {
+  from { transform: translateX(-120%) skewX(-18deg); }
+  to { transform: translateX(280%) skewX(-18deg); }
+}
+.sra-chip__sides {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 3px;
+  margin-top: 0;
+  flex-shrink: 0;
+}
+.sra-chip__side {
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(224, 200, 176, 0.55);
+  background: rgba(255, 252, 248, 0.55);
+  color: #5a4e45;
+}
+.sra-chip__side.is-long {
+  border-color: rgba(16, 185, 129, 0.55);
+  color: #065f46;
+  background: rgba(167, 243, 208, 0.45);
+}
+.sra-chip__side.is-short {
+  border-color: rgba(244, 63, 94, 0.55);
+  color: #9f1239;
+  background: rgba(254, 205, 211, 0.5);
+}
+.sra-chip__side.is-winner {
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.45);
+  font-weight: 700;
+}
+.sra-chip__side.is-cancelled {
+  opacity: 0.55;
+  text-decoration: line-through;
+  filter: grayscale(0.35);
 }
 .sra__legend {
   display: flex;
@@ -1303,8 +1572,8 @@ onBeforeUnmount(() => {
   display: inline-block;
 }
 .sra-leg.is-waiting i {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.95), rgba(226, 236, 248, 0.8));
-  border: 1px solid rgba(140, 160, 185, 0.7);
+  background: linear-gradient(160deg, rgba(255, 252, 248, 0.95), rgba(255, 244, 232, 0.8));
+  border: 1px solid rgba(224, 200, 176, 0.55);
   box-sizing: border-box;
 }
 .sra-leg.is-armed i {
@@ -1339,6 +1608,12 @@ onBeforeUnmount(() => {
 .sra.is-reduced .sra__radar {
   animation: none !important;
 }
+.sra.is-reduced .sra-chip.is-leaving {
+  animation: none !important;
+  opacity: 0;
+  filter: blur(2px);
+  transform: translateY(6px);
+}
 
 @keyframes sra-radar-shimmer {
   0% { background-position: 0% 0; }
@@ -1349,16 +1624,28 @@ onBeforeUnmount(() => {
   8% { opacity: 1; }
   100% { top: 96%; opacity: 0.75; }
 }
+/* t190: 飞入只做位移和淡入，不加模糊，边缘从一开始就是正常大小。 */
 @keyframes sra-fly-in {
   0% {
     opacity: 0;
-    transform: translateY(-28px) scale(0.6) rotate(-3deg);
-    filter: blur(5px);
+    transform: translateY(-16px);
   }
   100% {
     opacity: 1;
-    transform: translateY(0) scale(1) rotate(0);
+    transform: translateY(0);
+  }
+}
+/* t192: 消失动画不用 scale，避免块看起来变小；布局占位宽高不变。 */
+@keyframes sra-leave {
+  0% {
+    opacity: 1;
     filter: blur(0);
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    filter: blur(6px);
+    transform: translateY(10px);
   }
 }
 

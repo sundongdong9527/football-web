@@ -2604,7 +2604,7 @@ async function confirmApplyLiveStrategy(row: RunRow) {
   }
   try {
     await ElMessageBox.confirm(
-      `确认将实盘策略切换为${target.name}？\n现有持仓会保留，不平时、不改张数和方向，也不按新规则重开。未成交的开仓限价（含本地远限价）会取消，以免在新规则下误成交。持仓上的保护止损/止盈不会因切换被撤销。`,
+      `确认将实盘策略切换为${target.name}？\n现有持仓会保留，不平时、不改张数和方向，也不按新规则重开。未成交的开仓限价（含本地远限价监控）不会取消，会继续按原监控走。持仓上的保护止损/止盈不会因切换被撤销。`,
       '确认',
       {
         confirmButtonText: '确认',

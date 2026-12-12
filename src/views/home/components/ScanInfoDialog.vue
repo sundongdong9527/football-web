@@ -39,8 +39,10 @@
           :pending="pending"
           :opens="opens"
           :actions="rawScanActions"
+          :first-touch-cancels="(data && data.firstTouchCancels) || []"
           :klines="klines"
           :round-key="animRoundKey"
+          :scan-display="scanDisplay"
           @open-curve="onLiquidOpenCurve"
         />
 
@@ -219,29 +221,41 @@
 
         <section class="lp-scan-sec">
           <div class="lp-scan-sec__head">
-            <h3>Y15 限价（含本地监控）</h3>
+            <h3>{{ pendingSectionTitle }}</h3>
+            <p v-if="pendingSectionHint" class="lp-scan-sec__hint">{{ pendingSectionHint }}</p>
           </div>
-          <div v-if="!pending.length" class="lp-scan-empty">当前没有本地监控或已挂出的限价单</div>
+          <div v-if="!pendingCards.length" class="lp-scan-empty">{{ pendingEmptyText }}</div>
           <div v-else class="lp-scan-cards">
-            <article v-for="row in pending" :key="(row.instId || row.symbol) + String(row.limitPx)" class="lp-scan-card">
+            <article
+              v-for="row in pendingCards"
+              :key="(row.instId || row.symbol) + String(row.side || '') + String(row.limitPx || row.entryTargetPx || '') + (row.cancelled ? '-x' : '')"
+              class="lp-scan-card"
+              :class="{ 'is-cancelled': !!row.cancelled }"
+            >
               <div class="lp-scan-card__top">
                 <strong>{{ row.symbol || shortInst(row.instId) }}</strong>
                 <span class="lp-scan-chip is-info">{{ row.sleeve || 'Y15' }}</span>
-                <el-tag size="small" effect="plain" :type="row.onExchange ? 'warning' : 'info'">
-                  {{ row.onExchange ? '已挂交易所' : '本地监控' }}
+                <el-tag size="small" effect="plain" :type="scanSideTagType(row)">
+                  {{ scanSideLabel(row) }}
+                </el-tag>
+                <el-tag size="small" effect="plain" :type="row.cancelled ? 'info' : (row.onExchange ? 'warning' : 'info')">
+                  {{ pendingStatusLabel(row) }}
                 </el-tag>
                 <el-tag
+                  v-if="!row.cancelled"
                   size="small"
                   effect="plain"
-                  :type="row.touchedLimit ? 'success' : (row.approachedLimit ? 'warning' : 'info')"
+                  :type="pendingTouched(row) ? 'success' : (row.approachedLimit ? 'warning' : 'info')"
                 >
-                  {{ row.touchedLimit ? '已触及限价' : (row.approachedLimit ? '已接近限价' : '尚未接近') }}
+                  {{ pendingTouchLabel(row) }}
                 </el-tag>
+                <el-tag v-if="row.firstTouchWinner" size="small" effect="dark" type="success">先触发</el-tag>
+                <el-tag v-if="row.cancelled" size="small" effect="plain" type="info">已取消</el-tag>
               </div>
               <div class="lp-scan-metrics">
-                <div><span>限价</span><b>{{ formatPx(row.limitPx) }}</b></div>
+                <div><span>{{ pendingPxLabel }}</span><b>{{ formatPx(row.entryTargetPx ?? row.targetPx ?? row.limitPx) }}</b></div>
                 <div><span>现价</span><b>{{ formatPx(row.lastPx) }}</b></div>
-                <div><span>距限价</span><b>{{ row.distanceText || '—' }}</b></div>
+                <div><span>距{{ pendingPxLabel }}</span><b>{{ row.distanceText || '—' }}</b></div>
                 <div><span>到期</span><b>{{ row.windowEnd || '—' }}</b></div>
                 <div><span>还剩</span><b>{{ scanRemain(row) }}</b></div>
               </div>
@@ -299,7 +313,7 @@
         <section class="lp-scan-sec">
           <div class="lp-scan-sec__head">
             <h3>近几轮扫描</h3>
-            <p class="lp-scan-sec__hint">每条约 1 分钟一轮，用来确认循环还在跑。多数轮次只巡检持仓、挂单和 5m 触及。</p>
+            <p class="lp-scan-sec__hint">每条约 {{ loopIntervalHint }} 一轮（按本轮开始时间计），用来确认循环还在跑。多数轮次只巡检持仓、监控和 5m 触价。</p>
           </div>
           <div v-if="!loops.length" class="lp-scan-empty">还没有巡检记录</div>
           <ol v-else class="lp-scan-timeline lp-scan-timeline--loops">
@@ -872,23 +886,167 @@ function scanPendingDirectionRank(row: { side?: unknown } | unknown): number {
   return side === 'SHORT' || side === 'SELL' ? 1 : 0;
 }
 
+/** Current applied-strategy scan labels from backend scanDisplay / ruleConfig. */
+const scanDisplay = computed(() => {
+  const d = props.data as Record<string, unknown> | null | undefined;
+  const h = (d?.header ?? {}) as Record<string, unknown>;
+  const top = d?.scanDisplay;
+  const fromHeader = h.scanDisplay;
+  const raw =
+    (top && typeof top === 'object' ? top : null) ||
+    (fromHeader && typeof fromHeader === 'object' ? fromHeader : null) ||
+    null;
+  if (raw) return raw as Record<string, unknown>;
+  // Fallback from ruleConfig flags if an older jar has not emitted scanDisplay yet.
+  const cfg = (h.ruleConfig || h.rule_config || {}) as Record<string, unknown>;
+  const market =
+    h.y15MarketEntryActive === true ||
+    d?.y15MarketEntryActive === true ||
+    cfg.y15MarketEntry === true ||
+    h.y15MarketEntry === true;
+  const mode = String(h.sameCoinNoHedgeMode || cfg.sameCoinNoHedgeMode || '').trim();
+  const firstTouch =
+    h.sameCoinFirstTouch === true ||
+    d?.sameCoinFirstTouch === true ||
+    mode.toLowerCase() === 'firsttouch';
+  const prox = Number(cfg.y15PlaceProximity ?? 0.05);
+  const proxPct = Number.isFinite(prox) ? Math.round(prox * 100) : 5;
+  const pxLabel = market ? '目标价' : '限价';
+  const hints: string[] = [];
+  if (firstTouch) hints.push('同币可同时监控多空；哪边先触达' + pxLabel + '就只做那边，另一边取消');
+  else if (mode.toLowerCase() === 'skipsignal') hints.push('同币已占用时不再开新信号（方法一跳过信号）');
+  else if (mode.toLowerCase() === 'flownoorder') hints.push('同币已占用时流程可继续，确认后仍占用则不下单（方法二）');
+  else if (cfg.allowSameCoinHedge === true || h.allowSameCoinHedge === true) hints.push('允许同币对冲');
+  if (market) hints.push('触价看已收盘 5m 高低点，连续 2 根同向 5m 确认后市价入场');
+  else hints.push('Y15 先在本地监控，现价离限价不超过 ' + proxPct + '% 才挂到交易所');
+  return {
+    marketEntry: market,
+    firstTouch,
+    sameCoinNoHedgeMode: mode,
+    pxLabel,
+    orderCatLabel: market ? '待市价' : '挂单',
+    pendingSectionTitle: market ? 'Y15 监控（触价确认后市价）' : 'Y15 限价（含本地监控）',
+    pendingSectionHint: hints.length ? hints.join('。') + '。' : '',
+    pendingEmptyText: market
+      ? '当前没有本地监控或待市价入场的意向'
+      : '当前没有本地监控或已挂出的限价单',
+    orderBadgeLatched: market ? '确认完成 · 待市价' : '确认完成 · 待挂出',
+    placeProximityPct: proxPct,
+  } as Record<string, unknown>;
+});
+
+function isMarketEntryScan(): boolean {
+  if (scanDisplay.value.marketEntry === true) return true;
+  const d = props.data as Record<string, unknown> | null | undefined;
+  const h = (d?.header ?? {}) as Record<string, unknown>;
+  if (h.y15MarketEntryActive === true || d?.y15MarketEntryActive === true) return true;
+  const rows = (d?.pending as Array<Record<string, unknown>> | undefined) || [];
+  return rows.some((r) => r?.y15MarketEntry === true);
+}
+
+function isFirstTouchScan(): boolean {
+  if (scanDisplay.value.firstTouch === true) return true;
+  const mode = String(scanDisplay.value.sameCoinNoHedgeMode || '').toLowerCase();
+  if (mode === 'firsttouch') return true;
+  const d = props.data as Record<string, unknown> | null | undefined;
+  const h = (d?.header ?? {}) as Record<string, unknown>;
+  if (h.sameCoinFirstTouch === true || d?.sameCoinFirstTouch === true) return true;
+  const rows = (d?.pending as Array<Record<string, unknown>> | undefined) || [];
+  return rows.some((r) => r?.sameCoinFirstTouch === true);
+}
+
+const pendingSectionTitle = computed(() =>
+  String(scanDisplay.value.pendingSectionTitle || (isMarketEntryScan() ? 'Y15 监控（触价确认后市价）' : 'Y15 限价（含本地监控）')),
+);
+const pendingSectionHint = computed(() => String(scanDisplay.value.pendingSectionHint || ''));
+const pendingEmptyText = computed(() =>
+  String(
+    scanDisplay.value.pendingEmptyText ||
+      (isMarketEntryScan() ? '当前没有本地监控或待市价入场的意向' : '当前没有本地监控或已挂出的限价单'),
+  ),
+);
+const pendingPxLabel = computed(() =>
+  String(scanDisplay.value.pxLabel || (isMarketEntryScan() ? '目标价' : '限价')),
+)
+const loopIntervalHint = computed(() => {
+  const sec = Number((props.data as any)?.header?.loopIntervalSec);
+  if (Number.isFinite(sec) && sec > 0) {
+    if (sec < 60) return sec + ' 秒';
+    if (sec % 60 === 0) return sec / 60 + ' 分钟';
+    return sec + ' 秒';
+  }
+  return '30 秒';
+});
+
+function scanSideLabel(row: { side?: unknown } | unknown): string {
+  const side = String((row as { side?: unknown } | undefined)?.side ?? '').toUpperCase();
+  if (side === 'SHORT' || side === 'SELL') return '空';
+  if (side === 'LONG' || side === 'BUY') return '多';
+  return '方向?';
+}
+function scanSideTagType(row: { side?: unknown } | unknown): 'danger' | 'success' | 'info' {
+  const side = String((row as { side?: unknown } | undefined)?.side ?? '').toUpperCase();
+  if (side === 'SHORT' || side === 'SELL') return 'danger';
+  if (side === 'LONG' || side === 'BUY') return 'success';
+  return 'info';
+}
+function pendingTouched(row: Record<string, unknown>): boolean {
+  if (row?.entryTargetTouched === true) return true;
+  if (row?.touchedLimit === true) return true;
+  return false;
+}
+function pendingTouchLabel(row: Record<string, unknown>): string {
+  const px = pendingPxLabel.value;
+  if (pendingTouched(row)) return '已触及' + px;
+  if (row?.approachedLimit) return '已接近' + px;
+  return '尚未触达';
+}
+function pendingStatusLabel(row: Record<string, unknown>): string {
+  if (row?.cancelled) return '已取消（先触发另一边）';
+  if (isScanPendingOnExchange(row)) return isMarketEntryScan() ? '交易所挂单' : '已挂交易所';
+  if (row?.entryGateLatched || row?.limitFrozenByGate)
+    return String(scanDisplay.value.orderBadgeLatched || (isMarketEntryScan() ? '确认完成 · 待市价' : '确认完成 · 待挂出'));
+  if (pendingTouched(row) && isMarketEntryScan()) return '等确认';
+  return '本地监控';
+}
+
 function scanPendingNote(row: {
   note?: unknown;
   onExchange?: unknown;
   exchOrdId?: unknown;
   localHoldReason?: unknown;
   approachedLimit?: unknown;
+  cancelled?: unknown;
+  reason?: unknown;
+  y15MarketEntry?: unknown;
+  entryGateLatched?: unknown;
+  limitFrozenByGate?: unknown;
+  entryTargetTouched?: unknown;
 } | unknown): string {
-  const r = (row ?? {}) as {
-    note?: unknown;
-    localHoldReason?: unknown;
-    approachedLimit?: unknown;
-  };
-  if (isScanPendingOnExchange(row)) return String(r.note ?? '').trim() || '已挂到交易所';
+  const r = (row ?? {}) as Record<string, unknown>;
+  if (r.cancelled) return String(r.note ?? r.reason ?? '').trim() || '同币另一方向先触发价格，本方向已取消';
+  if (isScanPendingOnExchange(row)) {
+    return String(r.note ?? '').trim() || (isMarketEntryScan() ? '已挂到交易所（待成交）' : '已挂到交易所');
+  }
   const hold = String(r.localHoldReason ?? '').trim();
   if (hold) return hold;
-  if (r.approachedLimit) return '已接近限价，未挂到交易所，继续本地监控';
-  return String(r.note ?? '').trim() || '本地监控，现价离限价不超过5%才挂上';
+  const note = String(r.note ?? '').trim();
+  if (note) return note;
+  if (isMarketEntryScan()) {
+    if (r.entryGateLatched || r.limitFrozenByGate)
+      return String(scanDisplay.value.orderBadgeLatched || '确认完成 · 待市价');
+    if (r.entryTargetTouched)
+      return String(scanDisplay.value.confirmWaitDetail || '已触价，等待确认');
+    if (isFirstTouchScan()) {
+      const armed = String(scanDisplay.value.armedWatchDetail || '').trim();
+      return armed || String(scanDisplay.value.pendingSectionHint || '同币双向监控·先触发价格');
+    }
+    return String(scanDisplay.value.armedWatchDetail || '本地监控，等待触达目标价后确认市价入场');
+  }
+  if (r.approachedLimit) return '已接近' + pendingPxLabel.value + '，未挂到交易所，继续本地监控';
+  const prox = scanDisplay.value.placeProximityPct;
+  const proxTxt = prox != null && String(prox).trim() !== '' ? String(prox) : '5';
+  return '本地监控，现价离限价不超过' + proxTxt + '%才挂上';
 }
 
 const pending = computed(() => {
@@ -900,6 +1058,62 @@ const pending = computed(() => {
   });
   return rows;
 });
+
+const pendingCards = computed(() => {
+  const live = pending.value.map((r: any) => ({ ...r, cancelled: false }));
+  const cancels = Array.isArray((props.data as any)?.firstTouchCancels)
+    ? ((props.data as any).firstTouchCancels as any[])
+    : [];
+  const liveKeys = new Set(
+    live.map((r: any) => String(r.instId || '') + '|' + String(r.side || '').toUpperCase()),
+  );
+  const dualInst = new Set<string>();
+  const byInst = new Map<string, any[]>();
+  for (const r of live) {
+    const id = String(r.instId || '');
+    if (!id) continue;
+    if (!byInst.has(id)) byInst.set(id, []);
+    byInst.get(id)!.push(r);
+  }
+  for (const [id, rows] of byInst) {
+    const sides = new Set(rows.map((x) => String(x.side || '').toUpperCase()));
+    if (sides.has('LONG') && sides.has('SHORT')) dualInst.add(id);
+  }
+  const cancelRows: any[] = [];
+  for (const c of cancels) {
+    const id = String(c?.instId || '').trim();
+    const side = String(c?.side || '').toUpperCase();
+    if (!id || !side) continue;
+    const key = id + '|' + side;
+    if (liveKeys.has(key)) continue;
+    cancelRows.push({
+      ...c,
+      cancelled: true,
+      onExchange: false,
+      note: c?.reason || c?.why || '同币另一方向先触发价格，本方向已取消',
+      entryTargetPx: c?.entryTargetPx ?? c?.limitPx,
+      limitPx: c?.limitPx ?? c?.entryTargetPx,
+    });
+  }
+  const winnerInst = new Set<string>();
+  for (const c of cancelRows) winnerInst.add(String(c.instId || ''));
+  for (const r of live) {
+    const id = String(r.instId || '');
+    if (winnerInst.has(id) && !dualInst.has(id)) r.firstTouchWinner = true;
+    if (dualInst.has(id)) r.dualMonitor = true;
+  }
+  const merged = [...live, ...cancelRows];
+  merged.sort((a: any, b: any) => {
+    const ia = String(a.instId || '');
+    const ib = String(b.instId || '');
+    if (ia !== ib) return ia.localeCompare(ib);
+    const ca = a.cancelled ? 1 : 0;
+    const cb = b.cancelled ? 1 : 0;
+    return ca - cb || scanPendingDirectionRank(a) - scanPendingDirectionRank(b);
+  });
+  return merged;
+});
+
 const opens = computed(() => props.data?.opens || []);
 const LOOP_DISPLAY_LIMIT = 5;
 const ACTION_DISPLAY_LIMIT = 5;
@@ -1424,6 +1638,15 @@ function tidyReason(reason?: string): string {
   font-variant-numeric: tabular-nums;
   color: var(--el-text-color-primary);
   word-break: break-word;
+}
+.lp-scan-card.is-cancelled {
+  opacity: 0.55;
+  filter: grayscale(0.25);
+}
+.lp-scan-card.is-cancelled strong,
+.lp-scan-card.is-cancelled .lp-scan-metrics b,
+.lp-scan-card.is-cancelled .lp-scan-card__note {
+  text-decoration: line-through;
 }
 .lp-scan-card__note {
   margin: 12px 0 0;
