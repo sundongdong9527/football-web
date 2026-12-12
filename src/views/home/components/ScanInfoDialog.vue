@@ -1,7 +1,7 @@
 <template>
   <el-dialog
     :model-value="modelValue"
-    width="980px"
+    width="1180px"
     top="4vh"
     append-to-body
     destroy-on-close
@@ -18,13 +18,33 @@
             {{ data.generatedAt }}（Asia/Shanghai）
           </span>
         </div>
-        <el-button size="small" :loading="loading" @click="emit('refresh')">刷新</el-button>
+        <div class="lp-scan-dialog__header-actions">
+          <el-radio-group v-model="scanViewMode" size="small" class="lp-scan-view-toggle">
+            <el-radio-button label="anim">动画</el-radio-button>
+            <el-radio-button label="classic">经典</el-radio-button>
+          </el-radio-group>
+          <el-button size="small" :loading="loading" @click="emit('refresh')">刷新</el-button>
+        </div>
       </div>
     </template>
 
     <div v-loading="loading" class="lp-scan">
       <div v-if="error" class="lp-scan-banner lp-scan-banner--error">{{ error }}</div>
       <template v-else-if="data">
+        <ScanLiquidCardsStage
+          v-if="scanViewMode === 'anim' && animReady !== false"
+          :active="modelValue && scanViewMode === 'anim'"
+          :universe="universeList"
+          :closes="closes"
+          :pending="pending"
+          :opens="opens"
+          :actions="rawScanActions"
+          :klines="klines"
+          :round-key="animRoundKey"
+          @open-curve="onLiquidOpenCurve"
+        />
+
+        <template v-if="scanViewMode === 'classic'">
         <p v-if="data.note" class="lp-scan-note">{{ data.note }}</p>
 
         <div class="lp-scan-status">
@@ -37,7 +57,7 @@
           <div class="lp-scan-stat">
             <span class="lp-scan-stat__label">最近一轮</span>
             <span class="lp-scan-stat__value">
-              {{ header.lastLoopAt || '—' }}
+              {{ header.lastLoopStartAt || header.lastLoopAt || '—' }}
               <em v-if="header.lastLoopAgeSec != null">{{ scanAge(header.lastLoopAgeSec) }}</em>
             </span>
           </div>
@@ -284,11 +304,12 @@
           <div v-if="!loops.length" class="lp-scan-empty">还没有巡检记录</div>
           <ol v-else class="lp-scan-timeline lp-scan-timeline--loops">
             <li v-for="(a, i) in loops" :key="i">
-              <span class="lp-scan-timeline__time">{{ a.ts }}</span>
+              <span class="lp-scan-timeline__time">{{ a.startTs || a.ts }}</span>
               <span class="lp-scan-timeline__text">{{ a.summary }}</span>
             </li>
           </ol>
         </section>
+        </template>
       </template>
       <div v-else class="lp-scan-empty">暂无扫描数据</div>
     </div>
@@ -377,6 +398,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import ScanLiquidCardsStage from './ScanLiquidCardsStage.vue';
 import { ElMessage } from 'element-plus';
 import { getToken } from '@/utils/auth';
 
@@ -392,6 +414,8 @@ const props = defineProps<{
   modelValue: boolean;
   data?: any;
   loading?: boolean;
+  /** t168: false until the fetch started when the dialog opened has finished. */
+  animReady?: boolean;
   error?: string;
   variant?: string;
   allowUniverseEdit?: boolean;
@@ -402,6 +426,8 @@ export type ScanCurvePayload = {
   symbol?: string | null;
   asOf?: string | null;
   barOpen?: string | null;
+  /** t171: local order snapshot from the animation tab, if the token has one. */
+  localOrder?: Record<string, unknown> | null;
 };
 
 const emit = defineEmits<{
@@ -411,6 +437,29 @@ const emit = defineEmits<{
   closed: [];
   'open-curve': [row: ScanCurvePayload];
 }>();
+
+const scanViewMode = ref<'anim' | 'classic'>('anim');
+
+const rawScanActions = computed(() => (Array.isArray(props.data?.actions) ? props.data.actions : []) as ScanAction[]);
+
+function onLiquidOpenCurve(row: {
+  instId?: string | null;
+  symbol?: string | null;
+  asOf?: string | null;
+  barOpen?: string | null;
+  localOrder?: Record<string, unknown> | null;
+}) {
+  const instId = String(row?.instId ?? '').trim();
+  const symbol = String(row?.symbol ?? '').trim();
+  if (!instId && !symbol) return;
+  emit('open-curve', {
+    instId: instId || null,
+    symbol: symbol || null,
+    asOf: row?.asOf ?? null,
+    barOpen: row?.barOpen ?? null,
+    localOrder: row?.localOrder ?? null,
+  });
+}
 
 function openCoinCurve(row: any, close: any) {
   const instId = String(row?.instId ?? '').trim();
@@ -426,6 +475,18 @@ function openCoinCurve(row: any, close: any) {
 
 const header = computed(() => props.data?.header || {});
 const klines = computed(() => props.data?.klines || {});
+/** Prefer lastLoopAt so silent polls (new generatedAt) do not replay the radar. */
+const animRoundKey = computed(() => {
+  // t172: key rounds by the loop start time when the backend provides it (stable 30s cadence).
+  const loopStart = String(header.value?.lastLoopStartAt || '').trim();
+  if (loopStart) return loopStart;
+  const loopAt = String(header.value?.lastLoopAt || '').trim();
+  if (loopAt) return loopAt;
+  // Never fall back to generatedAt: it changes on every fetch and would replay the animation.
+  const loops = Array.isArray(props.data?.loops) ? props.data.loops : [];
+  const latest = String(loops[0]?.ts || '').trim();
+  return latest ? `loop:${latest}` : '';
+});
 function isOffMonthlyList(row: any): boolean {
   const text = String(row?.resultText || '');
   const reason = String(row?.reason || '');
@@ -1002,6 +1063,27 @@ function tidyReason(reason?: string): string {
   width: 100%;
   padding-right: 28px;
 }
+.lp-scan-dialog__header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.lp-scan-view-toggle {
+  margin-right: 2px;
+}
+.lp-scan-universe-slim {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.45);
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
 .lp-scan-dialog__title-main {
   display: flex;
   align-items: baseline;
@@ -1511,7 +1593,7 @@ function tidyReason(reason?: string): string {
 
 <style>
 .lp-scan-dialog {
-  width: min(980px, 94vw) !important;
+  width: min(1180px, 96vw) !important;
   max-width: 94vw;
   max-height: 100%;
   display: flex;

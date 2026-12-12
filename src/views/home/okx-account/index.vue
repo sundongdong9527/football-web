@@ -90,12 +90,14 @@
           <button
             type="button"
             class="lp-hero-num"
+            :class="equityDayChangeClass"
             :disabled="loading || amountRefreshing"
-            title="点击刷新账面金额、持仓和挂单"
+            title="点击刷新账面金额、持仓和挂单。颜色和涨跌百分比相对今日 0 点账面权益。"
             aria-label="点击刷新账面金额、持仓和挂单"
             @click="onAmountRefresh"
           >
-            {{ formatMoney(usdtTotalEq) }}
+            <span class="lp-hero-num__amt">{{ formatMoney(usdtTotalEq) }}</span>
+            <span v-if="equityDayChangePct != null" class="lp-hero-num__pct">{{ formatPnlPct(equityDayChangePct) }}</span>
           </button>
           <div
             class="lp-seg"
@@ -110,11 +112,14 @@
               <button
                 type="button"
                 class="lp-seg__tick"
-                :class="{
-                  'is-on': tick.kind === 'open',
-                  'is-pending': tick.kind === 'pending',
-                  'is-clickable': !!tick.row,
-                }"
+                :class="[
+                  {
+                    'is-on': tick.kind === 'open',
+                    'is-pending': tick.kind === 'pending',
+                    'is-clickable': !!tick.row,
+                  },
+                  tick.kind === 'open' ? pnlClass(tick.row?.upl) : '',
+                ]"
                 :disabled="!tick.row"
                 :title="tick.row ? shortInst(tick.row.instId) : undefined"
                 @click="tick.row && openLocalOrderChart(tick.row)"
@@ -161,7 +166,9 @@
 
         <section class="lp-card lp-card--chart">
           <div class="lp-card-kicker">资产总额曲线</div>
-          <div ref="equityChartRef" class="lp-hero-chart"></div>
+          <div class="lp-hero-chart-wrap">
+            <div ref="equityChartRef" class="lp-hero-chart"></div>
+          </div>
         </section>
         </div>
 
@@ -270,14 +277,18 @@
             <div class="okx-stats-grid">
               <section class="lp-card okx-stats-card">
                 <div class="lp-card-kicker">每日交易次数</div>
-                <div
-                  ref="dailyCountChartRef"
-                  class="okx-stats-chart okx-stats-chart--clickable"
-                ></div>
+                <div class="okx-stats-chart-wrap">
+                  <div
+                    ref="dailyCountChartRef"
+                    class="okx-stats-chart okx-stats-chart--clickable"
+                  ></div>
+                </div>
               </section>
               <section class="lp-card okx-stats-card">
                 <div class="lp-card-kicker">近30天盈亏</div>
-                <div ref="pnlRatioChartRef" class="okx-stats-chart"></div>
+                <div class="okx-stats-chart-wrap">
+                  <div ref="pnlRatioChartRef" class="okx-stats-chart"></div>
+                </div>
               </section>
             </div>
           </div>
@@ -390,14 +401,14 @@
                     <span v-else class="pnl-cell pnl-cell--muted">—</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="平仓收益" min-width="118" sortable :sort-method="sortByClosingPnl">
+                <el-table-column label="平仓收益" min-width="118" sortable :sort-method="sortByClosingPnlPct">
                   <template #default="{ row }">
                     <span
-                      v-if="rowClosingPnl(row) != null"
+                      v-if="rowClosingPnlPct(row) != null"
                       class="pnl-cell"
-                      :class="pnlClass(rowClosingPnl(row))"
+                      :class="pnlClass(rowClosingPnlPct(row))"
                     >
-                      {{ formatPnl(rowClosingPnl(row)) }}
+                      {{ formatPnlPct(rowClosingPnlPct(row)) }}
                     </span>
                     <span v-else class="pnl-cell pnl-cell--muted">—</span>
                   </template>
@@ -514,6 +525,18 @@
                       @click.stop="cancelOneExchangePending(row)"
                     >
                       取消
+                    </el-button>
+                    <el-button
+                      v-else-if="row.status === 'CLOSED'"
+                      type="danger"
+                      link
+                      size="small"
+                      :loading="isDeletingClosed(row)"
+                      :disabled="!row.id || isDeletingClosed(row)"
+                      title="只删除这一条已平仓本地记录，不会向交易所下单、撤单或平仓"
+                      @click.stop="deleteOneClosedLocal(row)"
+                    >
+                      删除
                     </el-button>
                     <span v-else class="pnl-cell pnl-cell--muted">—</span>
                   </template>
@@ -836,6 +859,7 @@
         class="atr-chart-body"
         v-loading="chartLoading"
         element-loading-text="加载 K 线…"
+        element-loading-background="rgba(255, 250, 245, 0.62)"
       >
         <TradeKlinePanel
           v-if="chartVisible && chartDetail"
@@ -902,6 +926,7 @@
       v-model="scanVisible"
       :data="scanData"
       :loading="scanLoading"
+      :anim-ready="scanOpenLoaded"
       :error="scanError"
       :allow-universe-edit="true"
       @refresh="loadScanLog"
@@ -1013,6 +1038,7 @@ type ClosedOrderItem = {
   fundingFee?: number | string | null;
   notional?: number | string | null;
   margin?: number | string | null;
+  leverage?: number | string | null;
   openPrice?: number | string | null;
   closePrice?: number | string | null;
   size?: number | string | null;
@@ -1078,7 +1104,7 @@ let equityChartRo: ResizeObserver | null = null;
 
 function bindEquityChartResize() {
   if (!equityChartRef.value || equityChartRo) return;
-  equityChartRo = new ResizeObserver(() => equityChart?.resize());
+  equityChartRo = new ResizeObserver(() => resizeLiveChartsSafe());
   equityChartRo.observe(equityChartRef.value);
 }
 let dailyCountChart: ECharts | null = null;
@@ -1126,6 +1152,12 @@ function formatPnl(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return '—';
   const t = roundTowardZero2(v);
   return `${t >= 0 ? '+' : ''}${t.toFixed(2)}`;
+}
+
+/** 平仓收益率，已是百分数。例如 +12.34% / -3.21%。 */
+function formatPnlPct(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return '—';
+  return `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`;
 }
 
 function formatFee2(v: number | null | undefined): string {
@@ -1379,6 +1411,7 @@ const localClosedRowsAll = computed<LocalOrderRow[]>(() => {
         size: item.size,
         notional: item.notional,
         margin: (item as any).margin,
+        leverage: (item as any).leverage,
         closeReason: item.closeReason ?? item.close_reason,
         openTime: item.openTime,
         closeTime: item.closeTime,
@@ -1830,6 +1863,10 @@ function sortByClosingPnl(a: LocalOrderRow, b: LocalOrderRow) {
   return (rowClosingPnl(a) ?? 0) - (rowClosingPnl(b) ?? 0);
 }
 
+function sortByClosingPnlPct(a: LocalOrderRow, b: LocalOrderRow) {
+  return (rowClosingPnlPct(a) ?? 0) - (rowClosingPnlPct(b) ?? 0);
+}
+
 function rowFeeTotal(row: LocalOrderRow): number {
   return (row.feeOpen ?? 0) + (row.feeClose ?? 0);
 }
@@ -1838,6 +1875,17 @@ function rowClosingPnl(row: LocalOrderRow): number | null {
   if (row.closePnl != null) return row.closePnl;
   if (row.displayPnl == null) return null;
   return money2(row.displayPnl + rowFeeTotal(row) + (row.fundingFee ?? 0));
+}
+
+/**
+ * 平仓收益率（百分数）= 平仓收益(closePnl 毛利，缺省时回退原公式) / 该笔开仓保证金。
+ * 保证金优先用行内 margin，否则名义 / 杠杆（默认 2x）。挂单/未平仓没有平仓收益时返回 null。
+ */
+function rowClosingPnlPct(row: LocalOrderRow): number | null {
+  const pnl = rowClosingPnl(row);
+  const margin = displayMargin(row);
+  if (pnl == null || margin == null || !(margin > 0)) return null;
+  return (pnl / margin) * 100;
 }
 
 function localOrderRowClass({ row }: { row: LocalOrderRow }) {
@@ -2060,20 +2108,6 @@ function isClearingOne(row: LocalOrderRow): boolean {
 
 async function clearLocalMonitored() {
   if (clearingLocal.value) return;
-  try {
-    await ElMessageBox.confirm(
-      '将清除所有「本地监控」订单，并撤销交易所上仍在「挂单中」的限价单，成功后再从本地账本清除。不会平掉已成交的「持仓中」仓位，也不会删除已平仓历史或扫描名单。被清除的本通道单号会写入忽略列表，对账不会再纳入监控。若某笔撤单失败，该笔本地记录会保留并提示错误。确认继续？',
-      '清除本地监控订单',
-      {
-        type: 'warning',
-        confirmButtonText: '确认清除并撤销挂单',
-        cancelButtonText: '取消',
-        confirmButtonClass: 'el-button--danger',
-      },
-    );
-  } catch {
-    return;
-  }
   clearingLocal.value = true;
   try {
     const res = await post<{ data?: any; result?: boolean; msg?: string }>({
@@ -2089,15 +2123,13 @@ async function clearLocalMonitored() {
     const pendings = Number(data?.clearedPendings ?? 0);
     const cancelled = Number(data?.cancelledExchangePendings ?? 0);
     const localOnly = Number(data?.clearedLocalPendings ?? 0);
-    const note =
-      data?.note
-      || `已清除本地监控 ${localOnly} 笔，已撤销并清除挂单中 ${cancelled} 笔（合计 ${pendings}）。未平掉持仓中仓位。`;
+    const note = `已清除本地监控 ${localOnly} 笔，已撤销挂单中 ${cancelled} 笔`;
     if (data?.partial) {
       ElMessage.warning(String(note));
     } else {
       ElMessage.success(String(note));
     }
-    await refreshAll({ refresh: true, blockPage: true, includeClosed: true });
+    await refreshAll({ refresh: false, blockPage: false, includeClosed: false });
   } catch (e: any) {
     ElMessage.error(e?.message || '清除本地监控订单失败');
   } finally {
@@ -2134,27 +2166,12 @@ async function clearOneLocalMonitored(row: LocalOrderRow) {
     ElMessage.error('缺少合约，无法清除这一条本地监控');
     return;
   }
-  try {
-    await ElMessageBox.confirm(
-      '只清除这一条「本地监控」订单，不会撤交易所单，也不会平掉已成交的「持仓中」仓位，也不会清掉其它订单。被清除的本通道单号（如有）会写入忽略列表，对账不会再纳入监控。确认清除？',
-      '清除这一条本地监控',
-      {
-        type: 'warning',
-        confirmButtonText: '确认清除这一条',
-        cancelButtonText: '取消',
-        confirmButtonClass: 'el-button--danger',
-      },
-    );
-  } catch {
-    return;
-  }
   clearingLocalOneKey.value = key;
   try {
-    const data = await postClearOrCancelOne(row, inst);
-    ElMessage.success(
-      data?.note || `已清除 ${inst} 这一条本地监控。未撤交易所单，也未平掉持仓。`,
-    );
-    await refreshAll({ refresh: true, blockPage: true, includeClosed: true });
+    await postClearOrCancelOne(row, inst);
+    removePendingRowLocally(row);
+    ElMessage.success(`已清除 ${inst} 这一条本地监控`);
+    await refreshAll({ refresh: false, blockPage: false, includeClosed: false });
   } catch (e: any) {
     ElMessage.error(e?.message || '清除这一条本地监控失败');
   } finally {
@@ -2173,12 +2190,12 @@ async function cancelOneExchangePending(row: LocalOrderRow) {
   }
   try {
     await ElMessageBox.confirm(
-      '将向交易所撤销这一条「挂单中」限价单，成功后再从本地账本清除，并写入忽略列表，对账不会再纳入监控。不会平掉已成交的「持仓中」仓位，也不会改动其它订单。若撤单失败，本地记录会保留。确认取消？',
-      '取消这一条挂单',
+      '确认撤销这一条挂单？不会平掉已成交持仓。',
+      '撤销挂单',
       {
         type: 'warning',
-        confirmButtonText: '确认取消挂单',
-        cancelButtonText: '返回',
+        confirmButtonText: '确认',
+        cancelButtonText: '取消',
         confirmButtonClass: 'el-button--danger',
       },
     );
@@ -2187,15 +2204,78 @@ async function cancelOneExchangePending(row: LocalOrderRow) {
   }
   clearingLocalOneKey.value = key;
   try {
-    const data = await postClearOrCancelOne(row, inst);
-    ElMessage.success(
-      data?.note || `已撤销 ${inst} 这一条交易所挂单并清除本地记录。未平掉持仓。`,
-    );
-    await refreshAll({ refresh: true, blockPage: true, includeClosed: true });
+    await postClearOrCancelOne(row, inst);
+    removePendingRowLocally(row);
+    ElMessage.success(`已撤销 ${inst} 这一条挂单`);
+    await refreshAll({ refresh: false, blockPage: false, includeClosed: false });
   } catch (e: any) {
-    ElMessage.error(e?.message || '取消这一条挂单失败');
+    ElMessage.error(e?.message || '撤销这一条挂单失败');
   } finally {
     clearingLocalOneKey.value = '';
+  }
+}
+
+const deletingClosedIds = ref<Record<string, boolean>>({});
+
+function isDeletingClosed(row: LocalOrderRow): boolean {
+  return !!(row.id && deletingClosedIds.value[row.id]);
+}
+
+function removeClosedRowLocally(orderId: string) {
+  closedOrders.value = closedOrders.value.filter((r) => String((r as any).idStr ?? (r as any).id ?? '').trim() !== orderId);
+  if (Array.isArray(overview.localClosedOrders)) {
+    overview.localClosedOrders = overview.localClosedOrders.filter(
+      (r: any) => String(r?.idStr ?? r?.id ?? '').trim() !== orderId,
+    );
+  }
+  bookClosedAll.value = bookClosedAll.value.filter((r) => String(r.id ?? '').trim() !== orderId);
+}
+
+/** 删除一条「已平仓」本地记录：只改本地库记录，不向交易所下单、撤单、撤止盈止损或平仓。二次确认一次。 */
+async function deleteOneClosedLocal(row: LocalOrderRow) {
+  const orderId = String(row.id ?? '').trim();
+  if (row.status !== 'CLOSED' || !orderId) {
+    ElMessage.warning('只能删除已平仓的本地记录');
+    return;
+  }
+  if (deletingClosedIds.value[orderId]) return;
+  const sideText = isLongSide(row.side) ? '做多' : '做空';
+  const sleeveText = row.sleeve ? ' ' + row.sleeve : '';
+  try {
+    await ElMessageBox.confirm(
+      '确认删除 ' + (row.instId || '') + ' ' + sideText + sleeveText + ' 这一条已平仓本地记录？只从本地订单列表去掉，不会向交易所下单、撤单或平仓。',
+      '删除本地记录',
+      {
+        type: 'warning',
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+        confirmButtonClass: 'el-button--danger',
+      },
+    );
+  } catch {
+    return;
+  }
+  deletingClosedIds.value = { ...deletingClosedIds.value, [orderId]: true };
+  try {
+    const res = (await post({
+      url: '/okx/okxShare100LiveDeleteClosedOrder',
+      data: { confirm: true, orderId },
+      skipErrorNotify: true,
+    } as any)) as { result?: boolean; message?: string; msg?: string; data?: any };
+    const data = (res as any)?.data ?? res;
+    if (res?.result === false || data?.ok === false) {
+      ElMessage.error(String(res?.msg || res?.message || data?.message || '删除失败'));
+      return;
+    }
+    removeClosedRowLocally(orderId);
+    ElMessage.success('已删除 ' + (row.instId || '') + ' 这一条已平仓本地记录');
+    await refreshAll({ refresh: false, blockPage: false, includeClosed: true });
+  } catch (e: any) {
+    ElMessage.error(e?.message || '删除这一条已平仓本地记录失败');
+  } finally {
+    const next = { ...deletingClosedIds.value };
+    delete next[orderId];
+    deletingClosedIds.value = next;
   }
 }
 
@@ -2224,9 +2304,9 @@ async function stopLive() {
 
 const pageReady = ref(false);
 
-/** 查询按钮：整页遮罩，只读当前账本、已平仓列表和曲线，不去交易所同步订单。 */
+/** 查询按钮：请求进行中整页「正在刷新…」，数据一到立刻拿掉遮罩，再播主页三块图入场动画。只读当前账本，不去交易所同步订单。 */
 function onManualRefresh() {
-  void refreshAll({ refresh: false, blockPage: true, includeClosed: true });
+  void refreshAll({ refresh: false, blockPage: true, includeClosed: true, replayCharts: true });
 }
 
 /** 点击金额：只刷新账面金额、持仓和挂单，区域遮罩；不拉曲线、已平仓和大盘。 */
@@ -2250,33 +2330,47 @@ async function refreshAmount() {
   }
 }
 
+
+function removePendingRowLocally(row: LocalOrderRow) {
+  const key = localMonitoredKey(row);
+  const list = Array.isArray(overview.pending) ? overview.pending : [];
+  overview.pending = list.filter((p) => localMonitoredKey(p as LocalOrderRow) !== key);
+}
+
 async function refreshAll(opts?: {
   refresh?: boolean;
   blockPage?: boolean;
   includeClosed?: boolean;
   includeMarketTrend?: boolean;
+  replayCharts?: boolean;
 }) {
-  const blockPage = opts?.blockPage !== false;
+  const blockPage = opts?.blockPage === true;
   const includeMarketTrend = opts?.includeMarketTrend !== false;
+  const includeClosed = opts?.includeClosed !== false;
+  const replayCharts = opts?.replayCharts === true;
   if (blockPage) loading.value = true;
   suppressLiveChartWatch = true;
   try {
-    await loadOverview({ refresh: !!opts?.refresh, includeClosed: opts?.includeClosed });
-    pageReady.value = true;
-  } catch (e: any) {
-    ElMessage.error(e?.message || '实盘查询失败');
+    try {
+      await loadOverview({ refresh: !!opts?.refresh, includeClosed: opts?.includeClosed });
+      pageReady.value = true;
+    } catch (e: any) {
+      ElMessage.error(e?.message || '实盘查询失败');
+    }
+    const extras: Promise<unknown>[] = [loadEquitySnaps()];
+    if (includeMarketTrend) extras.push(loadMarketTrend());
+    await Promise.all(extras);
   } finally {
+    // 请求一返回就摘掉整页遮罩，不等入场动画、不对账、不垫时。
     if (blockPage) loading.value = false;
     await nextTick();
     suppressLiveChartWatch = false;
-    scheduleLiveCharts({ hero: true, stats: true });
   }
-  const extras: Promise<unknown>[] = [loadEquitySnaps()];
-  if (includeMarketTrend) extras.push(loadMarketTrend());
-  void Promise.all(extras).then(async () => {
-    await nextTick();
-    scheduleLiveCharts({ hero: true, stats: false });
-  });
+  if (replayCharts) {
+    heroChartHasOption = false;
+    statsChartsHaveOption = false;
+  }
+  scheduleLiveCharts({ hero: true, stats: true });
 }
 
 function closeTimeMs(row: LocalOrderRow): number {
@@ -2447,12 +2541,291 @@ let pendingStatsChartRender = false;
 let suppressLiveChartWatch = false;
 let heroChartHasOption = false;
 let statsChartsHaveOption = false;
+/** 资产采样至少拉完一轮后再做资产总额的首次入场，避免先用当前权益单点占位、采样到了再无动画灌满整线。 */
+let equitySnapsLoaded = false;
+
+/** 主页三块图入场时长。约 1 秒，足够看清线/柱长出；自动刷新不走这段。 */
+const MAIN_CHART_ENTER_MS = 1000;
+/** 先把空轴画到屏幕上，再开启动画，避免空数据和满数据挤在同一帧里看起来像整图蹦出。 */
+const MAIN_CHART_ENTER_GAP_MS = 80;
+let liveChartEnterTimers: number[] = [];
+let heroChartAnimatingUntil = 0;
+let statsChartAnimatingUntil = 0;
+let heroEntrancePending = false;
+let statsEntrancePending = false;
+let pendingHeroAfterEntrance = false;
+let pendingStatsAfterEntrance = false;
+let pendingResizeAfterAnim = false;
+let liveChartAnimFlushTimer = 0;
+
+function isLiveChartAnimating() {
+  const now = Date.now();
+  return now < heroChartAnimatingUntil || now < statsChartAnimatingUntil;
+}
+
+function flushPendingLiveChartResize() {
+  if (isLiveChartAnimating()) {
+    const remain = Math.max(heroChartAnimatingUntil, statsChartAnimatingUntil) - Date.now();
+    if (remain > 0) {
+      if (liveChartAnimFlushTimer) window.clearTimeout(liveChartAnimFlushTimer);
+      liveChartAnimFlushTimer = window.setTimeout(flushPendingLiveChartResize, remain + 16);
+    }
+    return;
+  }
+  if (!pendingResizeAfterAnim) return;
+  pendingResizeAfterAnim = false;
+  equityChart?.resize();
+  dailyCountChart?.resize();
+  pnlRatioChart?.resize();
+}
+
+function resizeLiveChartsSafe() {
+  if (isLiveChartAnimating()) {
+    pendingResizeAfterAnim = true;
+    return;
+  }
+  equityChart?.resize();
+  if (activeTab.value === 'stats') {
+    dailyCountChart?.resize();
+    pnlRatioChart?.resize();
+  }
+}
+
+function markLiveChartAnimating(kind: 'hero' | 'stats') {
+  const until = Date.now() + MAIN_CHART_ENTER_GAP_MS + MAIN_CHART_ENTER_MS + 64;
+  if (kind === 'hero') heroChartAnimatingUntil = until;
+  else statsChartAnimatingUntil = until;
+  if (liveChartAnimFlushTimer) window.clearTimeout(liveChartAnimFlushTimer);
+  liveChartAnimFlushTimer = window.setTimeout(flushPendingLiveChartResize, MAIN_CHART_ENTER_GAP_MS + MAIN_CHART_ENTER_MS + 80);
+}
+
+function afterMs(ms: number, fn: () => void) {
+  const id = window.setTimeout(fn, ms);
+  liveChartEnterTimers.push(id);
+  return id;
+}
+
+function clearLiveChartEnterTimers() {
+  for (const id of liveChartEnterTimers) window.clearTimeout(id);
+  liveChartEnterTimers = [];
+}
+
+function chartIsDisposed(chart: ECharts): boolean {
+  return !!(chart as unknown as { isDisposed?: () => boolean }).isDisposed?.();
+}
+
+function optionHasLineSeries(option: Record<string, unknown>): boolean {
+  return Array.isArray(option.series)
+    && (option.series as Array<Record<string, unknown>>).some((s) => s.type === 'line');
+}
+
+function revealDataZoom(end: number, template?: unknown): Record<string, unknown>[] {
+  const base = Array.isArray(template) && template[0] && typeof template[0] === 'object'
+    ? { ...(template[0] as Record<string, unknown>) }
+    : { type: 'inside', zoomLock: true };
+  return [{ ...base, start: 0, end, zoomLock: true }];
+}
+
+/** 只把真正的数字计入纵轴。空桶是 null，Number(null)===0，不能当成 0 权益。 */
+function finiteAxisNumber(raw: unknown): number | null {
+  if (raw == null || raw === '') return null;
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** 按数据高低自适应纵轴，上下各留 8% 边距（单值时留 5% 或至少 1）。不要默认锁到 0。 */
+function paddedValueAxisRange(
+  values: Array<number | null | undefined>,
+  opts?: { includeZero?: boolean },
+): { min: number; max: number } | null {
+  const vals: number[] = [];
+  for (const raw of values) {
+    const n = finiteAxisNumber(raw);
+    if (n != null) vals.push(n);
+  }
+  if (!vals.length) return null;
+  let lo = Math.min(...vals);
+  let hi = Math.max(...vals);
+  if (lo === hi) {
+    const pad = Math.max(Math.abs(lo) * 0.05, 1);
+    lo -= pad;
+    hi += pad;
+  } else {
+    const pad = (hi - lo) * 0.08;
+    lo -= pad;
+    hi += pad;
+  }
+  if (opts?.includeZero) {
+    if (lo > 0) lo = 0;
+    if (hi < 0) hi = 0;
+  }
+  return { min: lo, max: hi };
+}
+
+function lockValueAxisFromData(option: Record<string, unknown>): Record<string, unknown> {
+  const axis = option.yAxis;
+  if (!axis || Array.isArray(axis) || typeof axis !== 'object') return option;
+  const vals: number[] = [];
+  let hasBar = false;
+  if (Array.isArray(option.series)) {
+    for (const s of option.series as Array<Record<string, unknown>>) {
+      if (s.type === 'bar') hasBar = true;
+      if (!Array.isArray(s.data)) continue;
+      for (const raw of s.data as unknown[]) {
+        const n = finiteAxisNumber(raw);
+        if (n != null) vals.push(n);
+      }
+    }
+  }
+  const range = paddedValueAxisRange(vals, { includeZero: hasBar });
+  if (!range) return option;
+  return { ...option, yAxis: { ...(axis as Record<string, unknown>), scale: true, min: range.min, max: range.max } };
+}
+
+function emptiedSeriesOption(option: Record<string, unknown>): Record<string, unknown> {
+  const series = Array.isArray(option.series)
+    ? (option.series as Array<Record<string, unknown>>).map((s) => {
+        const data = Array.isArray(s.data)
+          ? (s.data as unknown[]).map(() => (s.type === 'bar' ? 0 : null))
+          : s.data;
+        return { ...s, data };
+      })
+    : option.series;
+  return { ...option, series, graphic: [] };
+}
+
+function withEntranceAnimation(option: Record<string, unknown>): Record<string, unknown> {
+  const series = Array.isArray(option.series)
+    ? (option.series as Array<Record<string, unknown>>).map((s) => ({
+        ...s,
+        animation: true,
+        animationDuration: MAIN_CHART_ENTER_MS,
+        animationDurationUpdate: MAIN_CHART_ENTER_MS,
+        animationEasing: 'cubicOut',
+        animationEasingUpdate: 'cubicOut',
+      }))
+    : option.series;
+  return {
+    ...option,
+    series,
+    animation: true,
+    animationThreshold: 20000,
+    animationDuration: MAIN_CHART_ENTER_MS,
+    animationDurationUpdate: MAIN_CHART_ENTER_MS,
+    animationEasing: 'cubicOut',
+    animationEasingUpdate: 'cubicOut',
+  };
+}
+
+/**
+ * 主页图入场（资产总额、每日次数、近30天盈亏）：
+ * - 线：先画出坐标轴并把 dataZoom 收到 0（这一帧要真正画到屏幕上），再在约 1 秒内把窗口推到 100%，从左到右长出曲线。
+ * - 柱：先画出高度为 0 的柱，等一帧上屏后，再用 1 秒更新动画把柱子长起来。
+ * 必须等动画结束后再 onDone。t120 在灌数的同一帧就 onDone，后续无动画 setOption / resize 会把入场掐成终帧；
+ * 而且空数据和满数据只隔 1 个 rAF，空轴往往还没画到屏幕，看起来仍是整图蹦出来。
+ */
+function paintMainChartEntrance(
+  chart: ECharts,
+  option: Record<string, unknown>,
+  kind: 'hero' | 'stats',
+  onDone: () => void,
+) {
+  let sizeTries = 0;
+  const finishAfterAnim = () => {
+    afterMs(MAIN_CHART_ENTER_MS + 32, () => {
+      if (!chartIsDisposed(chart)) {
+        chart.setOption(
+          { ...withEntranceAnimation(lockValueAxisFromData(option)), animation: false, animationDuration: 0, animationDurationUpdate: 0 },
+          { notMerge: true, lazyUpdate: true, silent: true },
+        );
+      }
+      onDone();
+    });
+  };
+  const run = () => {
+    if (chartIsDisposed(chart)) {
+      onDone();
+      return;
+    }
+    const width = chart.getWidth();
+    const height = chart.getHeight();
+    if ((width < 8 || height < 8) && sizeTries < 60) {
+      sizeTries += 1;
+      chart.resize();
+      window.requestAnimationFrame(run);
+      return;
+    }
+    const locked = lockValueAxisFromData(option);
+    markLiveChartAnimating(kind);
+    try {
+      chart.clear();
+    } catch {
+      /* ignore */
+    }
+    if (optionHasLineSeries(locked)) {
+      const startOpt = {
+        ...locked,
+        dataZoom: revealDataZoom(0, locked.dataZoom),
+        animation: false,
+        animationDuration: 0,
+        animationDurationUpdate: 0,
+        graphic: [],
+      };
+      chart.setOption(startOpt, { notMerge: true, lazyUpdate: false });
+      afterMs(MAIN_CHART_ENTER_GAP_MS, () => {
+        if (chartIsDisposed(chart)) {
+          onDone();
+          return;
+        }
+        chart.setOption(
+          {
+            yAxis: locked.yAxis,
+            dataZoom: revealDataZoom(100, locked.dataZoom),
+            animation: true,
+            animationThreshold: 20000,
+            animationDuration: MAIN_CHART_ENTER_MS,
+            animationDurationUpdate: MAIN_CHART_ENTER_MS,
+            animationEasing: 'cubicOut',
+            animationEasingUpdate: 'cubicOut',
+          },
+          { notMerge: false, lazyUpdate: false },
+        );
+        finishAfterAnim();
+      });
+      return;
+    }
+    const emptyOpt = emptiedSeriesOption(locked);
+    emptyOpt.animation = false;
+    emptyOpt.animationDuration = 0;
+    emptyOpt.animationDurationUpdate = 0;
+    chart.setOption(emptyOpt, { notMerge: true, lazyUpdate: false });
+    afterMs(MAIN_CHART_ENTER_GAP_MS, () => {
+      if (chartIsDisposed(chart)) {
+        onDone();
+        return;
+      }
+      chart.setOption(withEntranceAnimation(locked), { notMerge: false, lazyUpdate: false });
+      finishAfterAnim();
+    });
+  };
+  chart.resize();
+  window.requestAnimationFrame(() => window.requestAnimationFrame(run));
+}
 
 function applyStaticChartOption(chart: ECharts, option: Record<string, unknown>, first: boolean) {
-  option.animation = false;
-  option.animationDuration = 0;
-  option.animationDurationUpdate = 0;
-  chart.setOption(option, { notMerge: first, lazyUpdate: true, silent: true });
+  if (first) {
+    option.animation = true;
+    option.animationThreshold = 2000;
+    option.animationDuration = 520;
+    option.animationDurationUpdate = 520;
+    option.animationEasing = 'cubicOut';
+    option.animationEasingUpdate = 'cubicOut';
+  } else {
+    option.animation = false;
+    option.animationDuration = 0;
+    option.animationDurationUpdate = 0;
+  }
+  chart.setOption(option, { notMerge: first, lazyUpdate: !first, silent: !first });
 }
 
 function scheduleLiveCharts(opts?: { hero?: boolean; stats?: boolean }) {
@@ -2472,18 +2845,20 @@ function scheduleLiveCharts(opts?: { hero?: boolean; stats?: boolean }) {
 }
 
 function renderHeroEquityChart() {
+  if (!equitySnapsLoaded && !heroChartHasOption) return;
   if (equityChartRef.value && !equityChart) {
     equityChart = echarts.init(equityChartRef.value);
     bindEquityChartResize();
   }
   if (!equityChart) return;
+  if (heroEntrancePending) {
+    pendingHeroAfterEntrance = true;
+    return;
+  }
   const equity = buildEquityCurve();
   const labels = equity.labels;
   const values = equity.values;
-  const first = !heroChartHasOption;
-  applyStaticChartOption(
-    equityChart,
-    {
+  const option: Record<string, unknown> = {
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'line' },
@@ -2523,6 +2898,8 @@ function renderHeroEquityChart() {
       yAxis: {
         type: 'value',
         scale: true,
+        min: paddedValueAxisRange(values)?.min,
+        max: paddedValueAxisRange(values)?.max,
         splitLine: { lineStyle: { color: 'rgba(200, 150, 110, 0.12)', type: 'dashed' } },
         axisLabel: { formatter: (v: number) => v.toFixed(0), color: '#8B6A55', fontSize: 10 },
       },
@@ -2541,11 +2918,21 @@ function renderHeroEquityChart() {
         },
       ],
       graphic: values.length ? [] : emptyGraphic(),
-    },
-    first,
-  );
-  heroChartHasOption = true;
-  if (first) equityChart.resize();
+  };
+  const first = !heroChartHasOption;
+  if (first) {
+    heroEntrancePending = true;
+    paintMainChartEntrance(equityChart, option, 'hero', () => {
+      heroEntrancePending = false;
+      heroChartHasOption = true;
+      if (pendingHeroAfterEntrance) {
+        pendingHeroAfterEntrance = false;
+        renderHeroEquityChart();
+      }
+    });
+    return;
+  }
+  applyStaticChartOption(equityChart, option, false);
 }
 
 function renderStatsCharts() {
@@ -2554,7 +2941,7 @@ function renderStatsCharts() {
 
   const daily = buildDailyOpenCloseCounts();
   const hasFlat = daily.flats.some((n) => n > 0);
-  if (dailyCountChart) applyStaticChartOption(dailyCountChart, {
+  const dailyOption: Record<string, unknown> = {
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
       legend: { data: hasFlat ? ['盈利', '亏损', '持平'] : ['盈利', '亏损'], top: 0, textStyle: { color: '#606266' } },
       grid: { left: 40, right: 16, top: 36, bottom: 28 },
@@ -2586,13 +2973,11 @@ function renderStatsCharts() {
           : []),
       ],
       graphic: daily.dates.length ? [] : emptyGraphic(),
-    },
-    !statsChartsHaveOption,
-  );
+  };
 
   const monthPnl = buildMonthlyDailyPnlCurve();
   const monthHasTrade = monthPnl.values.some((v) => v !== 0);
-  if (pnlRatioChart) applyStaticChartOption(pnlRatioChart, {
+  const pnlOption: Record<string, unknown> = {
       tooltip: {
         trigger: 'axis',
         valueFormatter: (v: number | string) => {
@@ -2635,13 +3020,42 @@ function renderStatsCharts() {
         },
       ],
       graphic: monthPnl.labels.length && monthHasTrade ? [] : emptyGraphic('近30天暂无盈亏'),
-    }, !statsChartsHaveOption);
+  };
+
   const firstStats = !statsChartsHaveOption;
-  statsChartsHaveOption = true;
   if (firstStats) {
-    dailyCountChart?.resize();
-    pnlRatioChart?.resize();
+    if (statsEntrancePending) {
+      pendingStatsAfterEntrance = true;
+      return;
+    }
+    statsEntrancePending = true;
+    let pending = 0;
+    const doneOne = () => {
+      pending -= 1;
+      if (pending > 0) return;
+      statsEntrancePending = false;
+      statsChartsHaveOption = true;
+      if (pendingStatsAfterEntrance) {
+        pendingStatsAfterEntrance = false;
+        renderStatsCharts();
+      }
+    };
+    if (dailyCountChart) {
+      pending += 1;
+      paintMainChartEntrance(dailyCountChart, dailyOption, 'stats', doneOne);
+    }
+    if (pnlRatioChart) {
+      pending += 1;
+      paintMainChartEntrance(pnlRatioChart, pnlOption, 'stats', doneOne);
+    }
+    if (!pending) {
+      statsEntrancePending = false;
+      statsChartsHaveOption = true;
+    }
+    return;
   }
+  if (dailyCountChart) applyStaticChartOption(dailyCountChart, dailyOption, false);
+  if (pnlRatioChart) applyStaticChartOption(pnlRatioChart, pnlOption, false);
 }
 
 function disposeStatsCharts() {
@@ -2649,6 +3063,11 @@ function disposeStatsCharts() {
   equityChartRo = null;
   localOrdersTableRo?.disconnect();
   localOrdersTableRo = null;
+  if (liveChartAnimFlushTimer) {
+    window.clearTimeout(liveChartAnimFlushTimer);
+    liveChartAnimFlushTimer = 0;
+  }
+  clearLiveChartEnterTimers();
   dailyCountChart?.off('click', onDailyCountBarClick);
   equityChart?.dispose();
   dailyCountChart?.dispose();
@@ -2658,13 +3077,17 @@ function disposeStatsCharts() {
   pnlRatioChart = null;
   heroChartHasOption = false;
   statsChartsHaveOption = false;
+  heroEntrancePending = false;
+  statsEntrancePending = false;
+  pendingHeroAfterEntrance = false;
+  pendingStatsAfterEntrance = false;
+  pendingResizeAfterAnim = false;
+  heroChartAnimatingUntil = 0;
+  statsChartAnimatingUntil = 0;
 }
 
 function onStatsResize() {
-  equityChart?.resize();
-  if (activeTab.value !== 'stats') return;
-  dailyCountChart?.resize();
-  pnlRatioChart?.resize();
+  resizeLiveChartsSafe();
 }
 
 watch(activeTab, async (tab) => {
@@ -2709,6 +3132,53 @@ const overviewGrain = ref<'day' | 'month'>('day');
 const bookClosedAll = ref<LocalOrderRow[]>([]);
 const equitySnaps = ref<EquitySnap[]>([]);
 
+/** Asia/Shanghai 当天 00:00（UTC+8，无夏令时）。 */
+function shanghaiDayStartMs(nowMs = Date.now()): number {
+  const offset = 8 * 60 * 60 * 1000;
+  return Math.floor((nowMs + offset) / 86_400_000) * 86_400_000 - offset;
+}
+
+/**
+ * 今日 0 点账面权益基准：与英雄数字同一口径（liveUsdtEq / usdtEq / totalEq）。
+ * 优先用当天 00:00 及之后的第一个有效采样；若当天还没有采样，再用 00:00 之前最后一个有效点。
+ * 空桶/缺失不当成 0。
+ */
+const dayEquityBaseline = computed<number | null>(() => {
+  const start = shanghaiDayStartMs();
+  let firstAfter: { t: number; v: number } | null = null;
+  let lastBefore: { t: number; v: number } | null = null;
+  for (const p of equitySnaps.value) {
+    const t = Number(p.t);
+    const v = snapTotalEq(p);
+    if (!Number.isFinite(t) || t <= 0 || v == null || !Number.isFinite(v)) continue;
+    if (t >= start) {
+      if (!firstAfter || t < firstAfter.t) firstAfter = { t, v };
+    } else if (!lastBefore || t > lastBefore.t) {
+      lastBefore = { t, v };
+    }
+  }
+  if (firstAfter) return firstAfter.v;
+  if (lastBefore) return lastBefore.v;
+  return null;
+});
+
+/** (当前账面权益 - 今日 0 点基准) / 基准 * 100。基准缺失或为 0 时不展示。 */
+const equityDayChangePct = computed<number | null>(() => {
+  const cur = parseOptionalNum(usdtTotalEq.value);
+  const base = dayEquityBaseline.value;
+  if (cur == null || base == null || !Number.isFinite(cur) || !Number.isFinite(base) || base === 0) return null;
+  return ((cur - base) / base) * 100;
+});
+
+const equityDayChangeClass = computed(() => {
+  const cur = parseOptionalNum(usdtTotalEq.value);
+  const base = dayEquityBaseline.value;
+  if (cur == null || base == null || !Number.isFinite(cur) || !Number.isFinite(base) || base === 0) return '';
+  if (cur > base) return 'is-profit';
+  if (cur < base) return 'is-loss';
+  return '';
+});
+
 watch(equitySnaps, () => {
   scheduleLiveCharts({ hero: true, stats: false });
 });
@@ -2735,6 +3205,8 @@ type ScanCurvePayload = {
   symbol?: string | null;
   asOf?: string | null;
   barOpen?: string | null;
+  /** t171: animation tab only; local order snapshot → open local-order curve. */
+  localOrder?: Record<string, unknown> | null;
 };
 
 const chartSource = ref<'order' | 'scan' | 'pending'>('order');
@@ -3198,6 +3670,13 @@ async function fetchInstCurveDetail() {
 }
 
 async function openScanCoinChart(row: ScanCurvePayload) {
+  // t171: animation tab click on a token that has a local order (pending / position)
+  // opens the same curve as clicking that order in 本地订单. Classic tab never sends localOrder.
+  const local = row?.localOrder as LocalOrderRow | null | undefined;
+  if (local && (local.status === 'PENDING' || local.status === 'OPEN')) {
+    await openLocalOrderChart(local);
+    return;
+  }
   const instId = resolveScanInstId(row);
   if (!instId) {
     ElMessage.info('该代币缺少合约编码，无法加载曲线');
@@ -3258,6 +3737,7 @@ function mapClosedItem(item: ClosedOrderItem): LocalOrderRow {
     size: item.size,
     notional: item.notional,
     margin: (item as any).margin,
+    leverage: item.leverage ?? (item as any).leverage,
     closeReason: item.closeReason ?? item.close_reason,
     exchangeCloseOrdId: (item as any).exchangeCloseOrdId ?? (item as any).exchange_close_ord_id,
     openTime: item.openTime,
@@ -3445,6 +3925,8 @@ function ensureOverviewCharts() {
   if (ovDailyCountRef.value && !ovDailyCountChart) ovDailyCountChart = echarts.init(ovDailyCountRef.value);
 }
 
+let ovChartsHaveOption = false;
+
 function disposeOverviewCharts() {
   ovEquityChart?.dispose();
   ovTrendChart?.dispose();
@@ -3452,6 +3934,7 @@ function disposeOverviewCharts() {
   ovEquityChart = null;
   ovTrendChart = null;
   ovDailyCountChart = null;
+  ovChartsHaveOption = false;
 }
 
 function renderOverviewCharts() {
@@ -3461,8 +3944,15 @@ function renderOverviewCharts() {
   const insideZoom = [
     { type: 'inside', zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false, preventDefaultMouseMove: true },
   ];
+  const firstOv = !ovChartsHaveOption;
+  if (firstOv) {
+    ovEquityChart.resize();
+    ovTrendChart.resize();
+    ovDailyCountChart.resize();
+  }
   const equity = buildOvEquityCurve();
-  ovEquityChart.setOption(
+  applyStaticChartOption(
+    ovEquityChart,
     {
       tooltip: {
         trigger: 'axis',
@@ -3521,10 +4011,11 @@ function renderOverviewCharts() {
       ],
       graphic: ovEmptyGraphic(equity.dates.length > 0),
     },
-    true,
+    firstOv,
   );
   const trend = buildOvTrend();
-  ovTrendChart.setOption(
+  applyStaticChartOption(
+    ovTrendChart,
     {
       tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => Number(v).toFixed(2) },
       grid: { left: 52, right: 16, top: 24, bottom: 28 },
@@ -3534,10 +4025,11 @@ function renderOverviewCharts() {
       series: [{ type: 'line', smooth: true, showSymbol: trend.dates.length <= 2, data: trend.values, areaStyle: { opacity: 0.18 } }],
       graphic: ovEmptyGraphic(trend.dates.length > 0),
     },
-    true,
+    firstOv,
   );
   const daily = buildOvDailyCount();
-  ovDailyCountChart.setOption(
+  applyStaticChartOption(
+    ovDailyCountChart,
     {
       tooltip: { trigger: 'axis' },
       legend: { top: 0 },
@@ -3552,20 +4044,25 @@ function renderOverviewCharts() {
       ],
       graphic: ovEmptyGraphic(daily.dates.length > 0),
     },
-    true,
+    firstOv,
   );
+  ovChartsHaveOption = true;
   const resizeAll = () => {
     ovEquityChart?.resize();
     ovTrendChart?.resize();
     ovDailyCountChart?.resize();
   };
-  resizeAll();
-  requestAnimationFrame(() => {
+  if (!firstOv) {
     resizeAll();
-    requestAnimationFrame(resizeAll);
-  });
-  window.setTimeout(resizeAll, 50);
-  window.setTimeout(resizeAll, 200);
+    requestAnimationFrame(() => {
+      resizeAll();
+      requestAnimationFrame(resizeAll);
+    });
+    window.setTimeout(resizeAll, 50);
+    window.setTimeout(resizeAll, 200);
+  } else {
+    window.setTimeout(resizeAll, 520);
+  }
 }
 
 async function fetchEquitySnapsPayload(): Promise<EquitySnap[] | null> {
@@ -3592,6 +4089,8 @@ async function loadEquitySnaps() {
     if (points != null) equitySnaps.value = points;
   } catch {
     equitySnaps.value = [];
+  } finally {
+    equitySnapsLoaded = true;
   }
 }
 
@@ -4005,6 +4504,9 @@ const scanVisible = ref(false);
 const scanLoading = ref(false);
 const scanError = ref('');
 const scanData = ref<ScanPayload | null>(null);
+/** t168: true once the fetch started by this dialog opening has finished; animation waits for it so stale data is not animated. */
+const scanOpenLoaded = ref(false);
+let scanOpenSeq = 0;
 
 
 function authHeaders(): HeadersInit {
@@ -4012,9 +4514,12 @@ function authHeaders(): HeadersInit {
   return token ? { authorization: token } : {};
 }
 
-async function loadScanLog() {
-  scanLoading.value = true;
-  scanError.value = '';
+async function loadScanLog(opts?: { silent?: boolean }) {
+  const silent = opts?.silent === true;
+  if (!silent) {
+    scanLoading.value = true;
+    scanError.value = '';
+  }
   const t = Date.now();
   const urls = [
     `/api/okx/okxShare100LiveScanLog?t=${t}`,
@@ -4041,22 +4546,57 @@ async function loadScanLog() {
       lastErr = e?.message || String(e);
     }
   }
-  if (lastErr && !scanData.value) scanError.value = `读取扫描信息失败：${lastErr}`;
-  scanLoading.value = false;
+  if (lastErr && !scanData.value && !silent) scanError.value = `读取扫描信息失败：${lastErr}`;
+  if (!silent) scanLoading.value = false;
+}
+
+/** While scan dialog is open, poll ~every 8s so animation can key off real ~40s lastLoopAt. */
+let scanPollTimer: ReturnType<typeof setInterval> | null = null;
+
+function stopScanPoll() {
+  if (scanPollTimer != null) {
+    clearInterval(scanPollTimer);
+    scanPollTimer = null;
+  }
+}
+
+function startScanPoll() {
+  stopScanPoll();
+  scanPollTimer = setInterval(() => {
+    if (!scanVisible.value) {
+      stopScanPoll();
+      return;
+    }
+    void loadScanLog({ silent: true });
+  }, 8000);
 }
 
 function openScanDialog() {
   scanVisible.value = true;
-  void loadScanLog();
+  const seq = ++scanOpenSeq;
+  scanOpenLoaded.value = false;
+  void loadScanLog().finally(() => {
+    if (seq === scanOpenSeq) scanOpenLoaded.value = true;
+  });
+  startScanPoll();
 }
 
+watch(scanVisible, (v) => {
+  if (v) {
+    startScanPoll();
+  } else {
+    stopScanPoll();
+  }
+});
+
 onMounted(() => {
-  void refreshAll({ refresh: false, blockPage: true, includeClosed: true });
+  void refreshAll({ refresh: false, blockPage: true, includeClosed: true, replayCharts: true });
   window.addEventListener('resize', onStatsResize);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onStatsResize);
+  stopScanPoll();
   if (liveChartRenderRaf) cancelAnimationFrame(liveChartRenderRaf);
   liveChartRenderRaf = 0;
   disposeStatsCharts();
@@ -4176,7 +4716,27 @@ onBeforeUnmount(() => {
 
 .okx-account-page .lp-hero-num,
 .okx-account-page button.lp-hero-num {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35em;
   font-size: 36px;
+}
+
+.okx-account-page button.lp-hero-num.is-profit,
+.okx-account-page .lp-hero-num.is-profit {
+  color: var(--okx-rise);
+}
+
+.okx-account-page button.lp-hero-num.is-loss,
+.okx-account-page .lp-hero-num.is-loss {
+  color: var(--okx-fall);
+}
+
+.okx-account-page .lp-hero-num__pct {
+  font-size: 0.45em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .okx-account-page .lp-seg {
@@ -4209,6 +4769,25 @@ onBeforeUnmount(() => {
   -webkit-appearance: none;
   cursor: default;
   box-sizing: border-box;
+}
+
+/* 当前持仓方块：盈亏按行内未实现 upl（与「盈亏 / 未实现」同一字段）。
+   覆盖入口 CSS 里未按盈亏区分的 .lp-seg__tick.is-on 绿色渐变。平盈或无数据用中性色，不涂绿/红。挂单仍用金黄。 */
+.okx-account-page .lp-seg__tick.is-on {
+  background: #A89080;
+  box-shadow: none;
+}
+.okx-account-page .lp-seg__tick.is-on.is-profit {
+  background: var(--okx-rise); /* #2EAE96 */
+  box-shadow: none;
+}
+.okx-account-page .lp-seg__tick.is-on.is-loss {
+  background: var(--okx-fall); /* #EE7C68 */
+  box-shadow: none;
+}
+.okx-account-page .lp-seg__tick.is-pending {
+  background: linear-gradient(180deg, #F0C987 0%, #D4A017 100%);
+  box-shadow: none;
 }
 
 .okx-account-page .lp-seg__sym {
@@ -4899,11 +5478,17 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  position: relative;
 
   :deep(.kline-panel) {
     flex: 1;
     min-height: 0;
     height: 100%;
+  }
+
+  :deep(.el-loading-mask) {
+    z-index: 5;
+    border-radius: 12px;
   }
 }
 
@@ -5231,13 +5816,30 @@ onBeforeUnmount(() => {
   min-height: 0;
 }
 
-.okx-account-page.is-stats .lp-hero-chart {
+.okx-account-page.is-stats .lp-hero-chart-wrap {
   flex: 1 1 auto;
   min-height: 0 !important;
   height: calc(100% - 1.6em);
   margin-top: max(6px, calc(0.7vh + 4px));
+  position: relative;
+  display: flex;
+  flex-direction: column;
 }
-
+.okx-account-page.is-stats .lp-hero-chart-wrap .lp-hero-chart {
+  flex: 1 1 auto;
+  min-height: 0 !important;
+  height: 100%;
+  margin-top: 0;
+}
+.lp-hero-chart-wrap,
+.okx-stats-chart-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
 .okx-account-page.is-stats .lp-ctrl-list {
   flex: 1 1 auto;
   min-height: 0;
@@ -5383,12 +5985,17 @@ onBeforeUnmount(() => {
   line-height: 1.25;
 }
 
-.okx-account-page.is-stats .okx-stats-chart,
+.okx-account-page.is-stats .okx-stats-chart-wrap,
 .okx-account-page.is-stats .okx-stats-dual-pie {
   flex: 1 1 auto;
   min-height: 0;
   height: calc(100% - 1.6em);
   margin-top: 0.4%;
+}
+.okx-account-page.is-stats .okx-stats-chart-wrap .okx-stats-chart {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
 }
 
 .okx-account-page.is-stats .okx-stats-chart--half {

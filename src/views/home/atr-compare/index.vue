@@ -36,6 +36,14 @@
           </el-tag>
           <button
             type="button"
+            class="lp-pill-btn atr-fav-filter-btn"
+            :class="{ 'is-on': onlyFavorites }"
+            @click="toggleOnlyFavorites"
+          >
+            只看收藏
+          </button>
+          <button
+            type="button"
             class="lp-pill-btn atr-progress-btn"
             @click="openProgressDialog"
           >
@@ -215,6 +223,23 @@
         :default-sort="{ prop: 'createdAt', order: 'descending' }"
         @sort-change="onRunSortChange"
       >
+        <el-table-column class-name="atr-fav-col" label="" width="52" align="center">
+          <template #default="{ row }">
+            <button
+              type="button"
+              class="atr-fav-btn"
+              :class="{ 'is-on': !!row.favorited }"
+              :title="row.favorited ? '取消收藏' : '收藏'"
+              :aria-label="row.favorited ? '取消收藏' : '收藏'"
+              :aria-pressed="row.favorited ? 'true' : 'false'"
+              @click.stop="toggleFavorite(row)"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 3.2l2.7 5.5 6.1.9-4.4 4.3 1 6.1L12 17.1 6.6 20l1-6.1L3.2 9.6l6.1-.9L12 3.2z" />
+              </svg>
+            </button>
+          </template>
+        </el-table-column>
         <el-table-column prop="label" label="档名" min-width="260" show-overflow-tooltip>
           <template #default="{ row }">
             <el-tag type="warning" effect="plain" class="atr-label-link" @click.stop="openOrders(row)">{{ row.label }}</el-tag>
@@ -596,6 +621,8 @@ type RunRow = {
   ruleProfileId?: string | null;
   liveStrategyKey?: string | null;
   liveStrategyName?: string | null;
+  favorited?: boolean;
+  favoriteKey?: string | null;
   canApply?: boolean;
   applyReady?: boolean;
   cannotApplyReason?: string | null;
@@ -642,6 +669,9 @@ type ComparePayload = {
   note?: string;
   runs?: RunRow[];
   total?: number;
+  totalAll?: number;
+  favoriteKeys?: string[];
+  onlyFavorites?: boolean;
 };
 
 type OrdersPayload = {
@@ -860,6 +890,10 @@ const runTotal = ref(0);
 const runTotalAll = ref(0);
 const runSortProp = ref('createdAt');
 const runSortOrder = ref<'ascending' | 'descending' | null>('descending');
+const onlyFavorites = ref(false);
+const favoriteKeys = ref<string[]>([]);
+let onlyFavoritesHydrated = false;
+let favBusy = false;
 let compareReqSeq = 0;
 let filterDebounce: ReturnType<typeof setTimeout> | null = null;
 
@@ -2407,7 +2441,7 @@ function sortByDrawdown(a: RunRow, b: RunRow) {
   return numOrNeg(a.maxDrawdownPct) - numOrNeg(b.maxDrawdownPct);
 }
 
-type LiveApplyTarget = { key: string; name: string };
+type LiveApplyTarget = { key: string; name: string; ruleProfileId?: string; };
 
 const LIVE_APPLY_Y = new Set(['m12y90d3m', 'm12y_live30d', 'm12y_live1113', 'm12y_lmt1113', 'm12y_lmt3m', 'm12y']);
 const LIVE_APPLY_MF = new Set(['lmty0c1mf', 'lmty0c1mfj8']);
@@ -2425,12 +2459,14 @@ function applyDisabledReason(row: Pick<RunRow, 'runId' | 'cannotApplyReason' | '
 }
 
 /** 优先用汇总表的规则配置：可落地且当前实盘包已支持的才能点应用。 */
-function liveApplyTarget(row: Pick<RunRow, 'runId' | 'canApply' | 'applyReady' | 'liveStrategyKey' | 'liveStrategyName'> | null | undefined): LiveApplyTarget | null {
+function liveApplyTarget(row: Pick<RunRow, 'runId' | 'canApply' | 'applyReady' | 'liveStrategyKey' | 'liveStrategyName' | 'ruleProfileId'> | null | undefined): LiveApplyTarget | null {
   if (!row) return null;
-  const keyFromRow = String(row.liveStrategyKey || '').trim();
+  // Prefer this row's own ruleProfileId so apply lands the same rules the backtest row used.
+  const profileFromRow = String((row as any).ruleProfileId || '').trim();
+  const keyFromRow = String(profileFromRow || row.liveStrategyKey || '').trim();
   const nameFromRow = String(row.liveStrategyName || '').trim();
   if (row.canApply && row.applyReady && keyFromRow) {
-    return { key: keyFromRow, name: nameFromRow || keyFromRow };
+    return { key: keyFromRow, name: nameFromRow || keyFromRow, ruleProfileId: profileFromRow || keyFromRow };
   }
   if (row.canApply && row.applyReady === false) {
     return null;
@@ -2465,14 +2501,16 @@ function canonicalLiveStrategyKey(raw: string | null | undefined): string {
   return s;
 }
 
-function rowLiveStrategyKey(row: Pick<RunRow, 'runId' | 'liveStrategyKey'> | null | undefined): string {
+function rowLiveStrategyKey(row: Pick<RunRow, 'runId' | 'liveStrategyKey' | 'ruleProfileId'> | null | undefined): string {
   if (!row) return '';
+  const fromProfile = canonicalLiveStrategyKey((row as any).ruleProfileId);
+  if (fromProfile) return fromProfile;
   const fromField = canonicalLiveStrategyKey(row.liveStrategyKey);
   if (fromField) return fromField;
   return canonicalLiveStrategyKey(row.runId);
 }
 
-function isLiveAppliedRun(row: Pick<RunRow, 'runId' | 'liveStrategyKey'> | null | undefined): boolean {
+function isLiveAppliedRun(row: Pick<RunRow, 'runId' | 'liveStrategyKey' | 'ruleProfileId'> | null | undefined): boolean {
   const cur = canonicalLiveStrategyKey(liveAppliedStrategyKey.value);
   const rowKey = rowLiveStrategyKey(row);
   return Boolean(cur && rowKey && rowKey === cur);
@@ -2566,7 +2604,7 @@ async function confirmApplyLiveStrategy(row: RunRow) {
   }
   try {
     await ElMessageBox.confirm(
-      `确认将实盘策略切换为${target.name}？`,
+      `确认将实盘策略切换为${target.name}？\n现有持仓会保留，不平时、不改张数和方向，也不按新规则重开。未成交的开仓限价（含本地远限价）会取消，以免在新规则下误成交。持仓上的保护止损/止盈不会因切换被撤销。`,
       '确认',
       {
         confirmButtonText: '确认',
@@ -2581,7 +2619,7 @@ async function confirmApplyLiveStrategy(row: RunRow) {
   try {
     const res = await post<ApiEnvelope<{ switched?: boolean; message?: string; strategyName?: string }>>({
       url: '/okx/okxShare100LiveSwitchStrategy',
-      data: { runId: row.runId, strategyKey: target.key },
+      data: { runId: row.runId, strategyKey: target.key, ruleProfileId: (target as any).ruleProfileId || target.key || (row as any).ruleProfileId },
       skipErrorNotify: true,
     });
     if (res?.result === false) {
@@ -2964,6 +3002,55 @@ async function withSleeves(runId: string, list: OrderRow[]): Promise<OrderRow[]>
   return applySleevesToList(runId, list);
 }
 
+async function postFavorites(payload: Record<string, unknown>) {
+  const res = await fetch('/reports/atr-compare/favorites', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    cache: 'no-store',
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as { ok?: boolean; keys?: string[]; onlyFavorites?: boolean; message?: string };
+  if (data && data.ok === false) {
+    throw new Error(String(data.message || '收藏更新失败'));
+  }
+  if (Array.isArray(data.keys)) favoriteKeys.value = data.keys;
+  if (typeof data.onlyFavorites === 'boolean') onlyFavorites.value = data.onlyFavorites;
+  return data;
+}
+
+async function toggleOnlyFavorites() {
+  const next = !onlyFavorites.value;
+  onlyFavorites.value = next;
+  onlyFavoritesHydrated = true;
+  runPage.value = 1;
+  try {
+    await postFavorites({ onlyFavorites: next });
+    await loadCompare();
+  } catch (e: any) {
+    onlyFavorites.value = !next;
+    ElMessage.error(`切换收藏筛选失败：${e?.message || e}`);
+  }
+}
+
+async function toggleFavorite(row: RunRow) {
+  if (!row?.runId || favBusy) return;
+  const next = !row.favorited;
+  favBusy = true;
+  row.favorited = next;
+  try {
+    await postFavorites({ runId: row.runId, favorite: next });
+    await loadCompare();
+  } catch (e: any) {
+    row.favorited = !next;
+    ElMessage.error(`收藏失败：${e?.message || e}`);
+  } finally {
+    favBusy = false;
+  }
+}
+
 async function loadCompare() {
   loading.value = true;
   void refreshLiveAppliedStrategy();
@@ -2979,6 +3066,9 @@ async function loadCompare() {
   if (hi) params.set('finalMax', hi);
   if (runSortProp.value) params.set('sortProp', runSortProp.value);
   if (runSortOrder.value) params.set('sortOrder', runSortOrder.value);
+  if (onlyFavoritesHydrated) {
+    params.set('favoritesOnly', onlyFavorites.value ? '1' : '0');
+  }
   try {
     const res = await fetch(`/reports/atr-compare/runs?${params.toString()}`, { cache: 'no-store' });
     if (!res.ok) {
@@ -2989,6 +3079,8 @@ async function loadCompare() {
       totalAll?: number;
       page?: number;
       runs?: RunRow[];
+      favoriteKeys?: string[];
+      onlyFavorites?: boolean;
     };
     if (seq !== compareReqSeq) return;
     meta.value = {
@@ -2998,6 +3090,13 @@ async function loadCompare() {
       note: data.note,
     };
     const nextRuns = Array.isArray(data.runs) ? data.runs : [];
+    if (Array.isArray(data.favoriteKeys)) {
+      favoriteKeys.value = data.favoriteKeys;
+    }
+    if (typeof data.onlyFavorites === 'boolean' && !onlyFavoritesHydrated) {
+      onlyFavorites.value = data.onlyFavorites;
+    }
+    onlyFavoritesHydrated = true;
     const prev = currentRun.value;
     const prevFp = prev ? runCacheFp(prev) : null;
     runs.value = nextRuns;
@@ -3696,6 +3795,67 @@ onBeforeUnmount(() => {
 .atr-equity-sep {
   color: var(--lp-muted, var(--el-text-color-secondary));
   font-size: 13px;
+}
+
+.atr-head-actions .atr-fav-filter-btn.is-on {
+  background: #f3d7a0;
+  border-color: #e0b34a;
+  color: #5a3d12;
+  font-weight: 650;
+}
+
+.atr-fav-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  margin: 0;
+  padding: 0;
+  width: 32px;
+  height: 32px;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: #b08960;
+  box-shadow: none;
+}
+
+.atr-fav-btn svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.atr-fav-btn.is-on {
+  color: #d4920f;
+}
+
+.atr-fav-btn.is-on svg {
+  fill: #ffc94a;
+  stroke: #d4920f;
+}
+
+/* 星标不要悬停变色，已收藏/未收藏只靠实心与空心区分 */
+.atr-fav-btn:hover,
+.atr-fav-btn:focus,
+.atr-fav-btn:focus-visible,
+.atr-fav-btn.is-on:hover,
+.atr-fav-btn.is-on:focus,
+.atr-fav-btn.is-on:focus-visible {
+  background: transparent !important;
+  box-shadow: none !important;
+  filter: none !important;
+  outline: none;
+}
+
+.atr-table :deep(td.atr-fav-col .cell) {
+  padding-left: 4px;
+  padding-right: 4px;
 }
 
 .atr-title {

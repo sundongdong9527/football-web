@@ -1300,6 +1300,8 @@ function resetChartAfterLive() {
   } catch {
     /* ignore */
   }
+  klineEntered = false;
+  pendingLoadAnimation = true;
 }
 
 function setDrawSrMode(mode: DrawSrMode) {
@@ -1330,9 +1332,17 @@ defineExpose({
   playAppendLoadAnimation,
 });
 
-/** 仅首次加载可走一轮 ECharts 入场动画；追加/重绘不再播 520ms。 */
-let pendingLoadAnimation = false;
+/** 实例首次绘制、切周期、从实时切回时走一轮 520ms 入场动画；追加/止损等重绘不再播。 */
+let pendingLoadAnimation = true;
 let klineEntered = false;
+let loadAnimPinTimer: ReturnType<typeof setTimeout> | 0 = 0;
+
+function clearLoadAnimPinTimer() {
+  if (loadAnimPinTimer) {
+    clearTimeout(loadAnimPinTimer);
+    loadAnimPinTimer = 0;
+  }
+}
 
 function unwrapZoomPercent(raw: unknown, fallback: number): number {
   if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
@@ -4843,9 +4853,17 @@ function render() {
     lazyUpdate: !withLoadAnim,
     silent: !withLoadAnim,
   });
-  // setOption(notMerge) 后强制再钉一次窗口，防止入场动画/内部校正改缩放
+  // 入场动画期间立刻 dispatch dataZoom 会把 520ms 动画掐掉；动画结束后再钉窗口。
+  clearLoadAnimPinTimer();
   if (pin) {
-    c.dispatchAction({ type: 'dataZoom', start: pin.start, end: pin.end });
+    if (withLoadAnim) {
+      loadAnimPinTimer = window.setTimeout(() => {
+        loadAnimPinTimer = 0;
+        chart.value?.dispatchAction({ type: 'dataZoom', start: pin.start, end: pin.end });
+      }, 520);
+    } else {
+      c.dispatchAction({ type: 'dataZoom', start: pin.start, end: pin.end });
+    }
   }
   pendingDataZoom = null;
   panExtendInFlight = false;
@@ -4895,6 +4913,7 @@ onBeforeUnmount(() => {
   if (srOverlayRaf) cancelAnimationFrame(srOverlayRaf);
   srOverlayRaf = 0;
   pendingLoadAnimation = false;
+  clearLoadAnimPinTimer();
   onBracketDragEnd();
   onStopLinePointerUp({ pointerId: stopDragPointerId ?? 0 } as PointerEvent);
   window.removeEventListener('keydown', onGestureKeyDown);
@@ -4983,6 +5002,8 @@ watch(
     emit('update:selectedChartTime', null);
     preserveDataZoom.value = false;
     pendingDataZoom = null;
+    klineEntered = false;
+    pendingLoadAnimation = true;
   },
 );
 
