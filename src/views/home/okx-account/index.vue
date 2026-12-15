@@ -515,7 +515,7 @@
                       清除
                     </el-button>
                     <el-button
-                      v-else-if="isExchangePendingRow(row)"
+                      v-else-if="isExchangePendingRow(row) && row.manualExchange !== true"
                       type="danger"
                       link
                       size="small"
@@ -1077,6 +1077,7 @@ type LocalOrderRow = {
   closePnl?: number | null;
   displayPnl?: number | null;
   onExchange?: boolean;
+  manualExchange?: boolean;
   localHoldReason?: string | null;
   leverage?: unknown;
   clOrdId?: unknown;
@@ -1491,9 +1492,15 @@ const pendingLocalRows = computed<LocalOrderRow[]>(() =>
     clOrdId: row.clOrdId,
     signalMs: parseOptionalNum(row.signalMs),
     onExchange: row.onExchange === true || String(row.exchOrdId ?? '').trim() !== '',
-    localHoldReason: row.localHoldReason != null && String(row.localHoldReason).trim() !== ''
-      ? String(row.localHoldReason).trim()
-      : null,
+    manualExchange: row.manualExchange === true,
+    localHoldReason: (() => {
+      const hold = row.localHoldReason != null && String(row.localHoldReason).trim() !== ''
+        ? String(row.localHoldReason).trim()
+        : '';
+      const note = row.note != null && String(row.note).trim() !== '' ? String(row.note).trim() : '';
+      if (row.manualExchange === true) return note || hold || '交易所手动挂单';
+      return hold || null;
+    })(),
     size: row.size ?? row.liveContracts,
     notional: row.notional,
     margin: row.margin,
@@ -1610,6 +1617,9 @@ function nearExpectedLimit(row: LocalOrderRow): boolean {
 }
 
 function pendingReasonText(row: LocalOrderRow): string {
+  if (row.manualExchange === true) {
+    return String(row.localHoldReason || '交易所手动挂单').trim() || '交易所手动挂单';
+  }
   const until = formatTime(row.windowEnd);
   if (isOnExchangePending(row)) return `挂单至 ${until}`;
   const hold = String(row.localHoldReason ?? '').trim();
@@ -1620,10 +1630,13 @@ function pendingReasonText(row: LocalOrderRow): string {
 
 function statusText(rowOrStatus: unknown): string {
   if (rowOrStatus != null && typeof rowOrStatus === 'object') {
-    const row = rowOrStatus as { status?: unknown; onExchange?: unknown; exchangeOrdId?: unknown };
+    const row = rowOrStatus as { status?: unknown; onExchange?: unknown; exchangeOrdId?: unknown; manualExchange?: unknown };
     const v = String(row.status ?? '').toUpperCase();
     if (v === 'OPEN') return '持仓中';
-    if (v === 'PENDING') return isOnExchangePending(row) ? '挂单中' : '本地监控';
+    if (v === 'PENDING') {
+      if ((row as { manualExchange?: unknown }).manualExchange === true) return '挂单中·手动';
+      return isOnExchangePending(row) ? '挂单中' : '本地监控';
+    }
     return '已平仓';
   }
   const v = String(rowOrStatus ?? '').toUpperCase();
@@ -2079,7 +2092,8 @@ function isLocalMonitoredRow(row: LocalOrderRow): boolean {
 }
 
 function isExchangePendingRow(row: LocalOrderRow): boolean {
-  return statusText(row) === '挂单中';
+  const t = statusText(row);
+  return t === '挂单中' || t === '挂单中·手动';
 }
 
 function localMonitoredKey(row: LocalOrderRow): string {
